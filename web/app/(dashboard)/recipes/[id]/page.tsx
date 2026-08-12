@@ -1,0 +1,135 @@
+/* eslint-disable @typescript-eslint/no-explicit-any */
+"use client";
+
+import { useEffect, useState } from 'react';
+import { api } from '@/lib/api';
+import { useParams } from 'next/navigation';
+import Link from 'next/link';
+
+export default function MasterRecipeDetailPage() {
+  const params = useParams();
+  const id = params.id as string;
+
+  const [recipe, setRecipe] = useState<any>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    if (id) {
+      setLoading(true);
+      api.get(`/recipes/${id}`)
+        .then((res: any) => {
+          setRecipe(res.data);
+          setError('');
+        })
+        .catch((err: any) => {
+          setError(err.response?.data?.message || 'Failed to load recipe detail');
+        })
+        .finally(() => setLoading(false));
+    }
+  }, [id]);
+
+  if (loading) {
+    return <div className="p-8 text-center text-slate-500">Loading master recipe...</div>;
+  }
+
+  if (error || !recipe) {
+    return (
+      <div className="p-6">
+        <div className="p-4 bg-red-50 text-red-700 rounded border border-red-200 mb-4">{error || 'Recipe not found'}</div>
+        <Link href="/recipes" className="text-blue-600 hover:underline">← Back to Master Recipes</Link>
+      </div>
+    );
+  }
+
+  return (
+    <div className="p-6 max-w-7xl mx-auto space-y-6">
+      {/* Header */}
+      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+        <div>
+          <div className="flex items-center gap-3">
+            <h1 className="text-2xl font-bold text-slate-900 font-mono">{recipe.recipe_id}</h1>
+            <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800 border border-emerald-300">
+              {recipe.status}
+            </span>
+            <span className="px-2 py-0.5 rounded text-xs font-bold bg-slate-200 text-slate-700">
+              Rev {recipe.revision_no}
+            </span>
+          </div>
+          <p className="text-sm text-slate-500 mt-1">Approved Master Dyeing Recipe</p>
+        </div>
+        <Link href="/recipes" className="text-sm text-slate-600 hover:text-slate-900 font-medium">
+          ← Back to Master Recipes
+        </Link>
+      </div>
+
+      {/* Recipe Header Overview Card */}
+      <div className="bg-white rounded-lg shadow border border-slate-200 p-6 grid grid-cols-2 md:grid-cols-4 gap-6">
+        <div>
+          <span className="text-xs uppercase font-semibold text-slate-400">Recipe ID</span>
+          <p className="text-base font-bold font-mono text-emerald-700 mt-1">{recipe.recipe_id}</p>
+        </div>
+        <div>
+          <span className="text-xs uppercase font-semibold text-slate-400">Revision</span>
+          <p className="text-base font-bold text-slate-900 mt-1">Revision {recipe.revision_no}</p>
+        </div>
+        <div>
+          <span className="text-xs uppercase font-semibold text-slate-400">Approved Date</span>
+          <p className="text-sm font-semibold text-slate-900 mt-1">
+            {recipe.approved_at ? new Date(recipe.approved_at).toLocaleString() : 'N/A'}
+          </p>
+        </div>
+        <div>
+          <span className="text-xs uppercase font-semibold text-slate-400">Status</span>
+          <p className="text-sm font-bold text-emerald-700 mt-1">{recipe.status}</p>
+        </div>
+      </div>
+
+      {/* Cloned Process Steps & Chemicals List */}
+      <div className="bg-white rounded-lg shadow border border-slate-200 p-6 space-y-6">
+        <div className="border-b pb-4">
+          <h2 className="text-lg font-bold text-slate-900">Approved Cloned Recipe Steps ({recipe.steps?.length || 0})</h2>
+          <p className="text-xs text-slate-500">Immutable cloned steps and chemical dosings attached to this master recipe revision</p>
+        </div>
+
+        {!recipe.steps || recipe.steps.length === 0 ? (
+          <p className="text-sm text-slate-400 py-8 text-center">No steps attached to this recipe.</p>
+        ) : (
+          <div className="space-y-4">
+            {recipe.steps.map((step: any, idx: number) => (
+              <div key={step.id} className="border border-slate-200 rounded-lg p-4 bg-slate-50 space-y-3">
+                <div className="flex items-center gap-3">
+                  <span className="w-7 h-7 bg-emerald-700 text-white rounded-full flex items-center justify-center text-xs font-bold">
+                    {step.sequence_no || idx + 1}
+                  </span>
+                  <span className="font-bold text-slate-900 text-base">Step {step.sequence_no}: {step.process_id}</span>
+                </div>
+
+                {/* Step Parameters */}
+                <div className="grid grid-cols-3 gap-4 text-xs bg-white p-3 rounded border border-slate-200 text-slate-700">
+                  <div>Temp Target: <span className="font-semibold text-slate-900">{step.temperature_target ? `${step.temperature_target} °C` : 'N/A'}</span></div>
+                  <div>Ramp Rate: <span className="font-semibold text-slate-900">{step.ramp_rate ? `${step.ramp_rate} °C/min` : 'N/A'}</span></div>
+                  <div>Dwell Time: <span className="font-semibold text-slate-900">{step.dwell_time ? `${step.dwell_time} min` : 'N/A'}</span></div>
+                </div>
+
+                {/* Chemical Dosings */}
+                {step.chemicals && step.chemicals.length > 0 && (
+                  <div className="pl-4 border-l-2 border-emerald-400 space-y-1 text-xs">
+                    <span className="font-semibold text-emerald-900 uppercase">Chemical Dosing:</span>
+                    <div className="flex flex-wrap gap-2 mt-1">
+                      {step.chemicals.map((c: any) => (
+                        <span key={c.id} className="bg-emerald-100 text-emerald-900 px-2.5 py-1 rounded font-semibold border border-emerald-200">
+                          {c.chemical_id} — <span className="font-mono text-emerald-800">{c.dosage} {c.unit}</span>
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

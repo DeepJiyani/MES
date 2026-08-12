@@ -1,0 +1,40 @@
+import { pgTable, uuid, varchar, integer, numeric, timestamp } from 'drizzle-orm/pg-core';
+import { customers, weavers, qualities, colors, processes } from './masters.schema';
+import { users } from './security.schema';
+import { lab_trials } from './lab.schema';
+import { chemicals } from './chemicals.schema';
+
+export const recipes = pgTable('recipes', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  recipe_id: varchar('recipe_id', { length: 32 }).notNull().unique(),
+  customer_id: uuid('customer_id').references(() => customers.id),
+  weaver_id: uuid('weaver_id').references(() => weavers.id),
+  quality_id: uuid('quality_id').references(() => qualities.id),
+  color_id: uuid('color_id').references(() => colors.id),
+  revision_no: integer('revision_no').notNull(),
+  status: varchar('status', { length: 32 }).notNull(),
+  approved_by: uuid('approved_by').references(() => users.id),
+  approved_at: timestamp('approved_at', { withTimezone: true }),
+  created_at: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updated_at: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const recipe_steps = pgTable('recipe_steps', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  recipe_id: uuid('recipe_id').references(() => recipes.id),
+  revision_no: integer('revision_no').notNull(),
+  sequence_no: integer('sequence_no').notNull(),
+  process_id: uuid('process_id').references(() => processes.id),
+  temperature_target: numeric('temperature_target', { precision: 8, scale: 2 }),
+  ramp_rate: numeric('ramp_rate', { precision: 8, scale: 3 }),
+  dwell_time: numeric('dwell_time', { precision: 10, scale: 2 }),
+  lab_trial_id: uuid('lab_trial_id').references(() => lab_trials.id),
+});
+
+export const recipe_chemicals = pgTable('recipe_chemicals', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  recipe_step_id: uuid('recipe_step_id').references(() => recipe_steps.id),
+  chemical_id: uuid('chemical_id').references(() => chemicals.id),
+  dosage: numeric('dosage', { precision: 12, scale: 3 }).notNull(),
+  unit: varchar('unit', { length: 32 }).notNull(),
+});

@@ -1,0 +1,1 @@
+ALTER TABLE weavers ALTER COLUMN quality_rating TYPE VARCHAR(16);

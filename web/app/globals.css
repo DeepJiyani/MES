@@ -1,0 +1,47 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --background: #f8fafc;
+  --foreground: #0f172a;
+}
+
+body {
+  color: var(--foreground);
+  background: var(--background);
+  font-family: Inter, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+}
+
+@layer base {
+  body {
+    @apply text-slate-900 bg-slate-50;
+  }
+  h1, h2, h3, h4, h5, h6 {
+    @apply text-slate-900 font-bold;
+  }
+  p, label {
+    @apply text-slate-700;
+  }
+  table {
+    @apply text-slate-800;
+  }
+  th {
+    @apply text-slate-700 font-semibold bg-slate-100 border-b border-slate-200;
+  }
+  td {
+    @apply text-slate-800 border-b border-slate-100;
+  }
+  input, select, textarea {
+    @apply text-slate-900 bg-white border border-slate-300 placeholder-slate-400 focus:border-blue-600 focus:ring-blue-600;
+  }
+  label {
+    @apply text-slate-700 font-medium;
+  }
+}
+
+@layer utilities {
+  .text-balance {
+    text-wrap: balance;
+  }
+}
