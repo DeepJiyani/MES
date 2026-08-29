@@ -1,7 +1,8 @@
-import { Controller, Get, Post, Body, Put, Patch, Param, UseGuards } from '@nestjs/common';
+import { Controller, Get, Post, Body, Put, Patch, Delete, Param, UseGuards } from '@nestjs/common';
 import { ProcesssService } from './processes.service';
 import { CreateProcessDto } from './dto/create-process.dto';
 import { UpdateProcessDto } from './dto/update-process.dto';
+import { CreateParameterDto } from './dto/create-parameter.dto';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
 import { Roles } from '../common/decorators/roles.decorator';
@@ -24,6 +25,18 @@ export class ProcesssController {
     return this.service.findAll();
   }
 
+  @Get(['parameter-catalog', 'technical-parameters'])
+  @Roles('MILL_MASTER', 'GATE_CLERK', 'LAB_ASSISTANT', 'PRODUCTION_PLANNER', 'DISPATCH_BILLING', 'HR_ADMIN')
+  getParameterCatalog() {
+    return this.service.getParameterCatalog();
+  }
+
+  @Post(['parameter-catalog', 'technical-parameters'])
+  @Roles('MILL_MASTER', 'LAB_ASSISTANT', 'PRODUCTION_PLANNER')
+  createParameter(@Body() dto: CreateParameterDto, @CurrentUser() user: any) {
+    return this.service.createParameter(dto, user?.userId);
+  }
+
   @Get(':id')
   @Roles('MILL_MASTER', 'GATE_CLERK', 'LAB_ASSISTANT', 'PRODUCTION_PLANNER', 'DISPATCH_BILLING', 'HR_ADMIN')
   findOne(@Param('id') id: string) {
@@ -40,5 +53,17 @@ export class ProcesssController {
   @Roles('MILL_MASTER')
   deactivate(@Param('id') id: string, @CurrentUser() user: any) {
     return this.service.deactivate(id, user.userId);
+  }
+
+  @Patch(':id/reactivate')
+  @Roles('MILL_MASTER')
+  reactivate(@Param('id') id: string, @CurrentUser() user: any) {
+    return this.service.reactivate(id, user.userId);
+  }
+
+  @Delete(':id')
+  @Roles('MILL_MASTER')
+  remove(@Param('id') id: string, @CurrentUser() user: any) {
+    return this.service.remove(id, user.userId);
   }
 }

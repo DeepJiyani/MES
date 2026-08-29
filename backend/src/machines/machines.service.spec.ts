@@ -121,4 +121,56 @@ describe('MachinesService Optimistic Locking & CRUD', () => {
       expect.objectContaining({ action: 'DEACTIVATE_MACHINE', entityId: 'mac-1' })
     );
   });
+
+  describe('Machine Classes', () => {
+    it('should return all machine classes from DB or fallback', async () => {
+      mockDb.select = jest.fn().mockReturnValue({
+        from: jest.fn().mockReturnValue({
+          where: jest.fn().mockReturnValue({
+            orderBy: jest.fn().mockResolvedValue([
+              { id: 'mc-1', class_name: 'JET_DYEING' },
+              { id: 'mc-2', class_name: 'STENTER' },
+            ]),
+          }),
+        }),
+      });
+
+      const classes = await service.findAllClasses();
+      expect(classes.length).toBe(2);
+      expect(classes[0].class_name).toBe('JET_DYEING');
+    });
+
+    it('should create a new machine class with normalized uppercase name', async () => {
+      mockDb.select = jest.fn().mockReturnValue({
+        from: jest.fn().mockReturnValue({
+          where: jest.fn().mockResolvedValue([]), // not existing
+        }),
+      });
+      mockDb.insert = jest.fn().mockReturnValue({
+        values: jest.fn().mockReturnValue({
+          returning: jest.fn().mockResolvedValue([
+            { id: 'mc-new', class_name: 'FINISHING_SPECIAL' },
+          ]),
+        }),
+      });
+
+      const result = await service.createClass('finishing special', 'user-1');
+      expect(result.class_name).toBe('FINISHING_SPECIAL');
+      expect(mockDb.insert).toHaveBeenCalled();
+    });
+
+    it('should throw BadRequestException if class name is empty', async () => {
+      await expect(service.createClass('   ', 'user-1')).rejects.toThrow();
+    });
+
+    it('should throw ConflictException if class already exists', async () => {
+      mockDb.select = jest.fn().mockReturnValue({
+        from: jest.fn().mockReturnValue({
+          where: jest.fn().mockResolvedValue([{ id: 'mc-1', class_name: 'FINISHING_SPECIAL' }]),
+        }),
+      });
+
+      await expect(service.createClass('FINISHING_SPECIAL', 'user-1')).rejects.toThrow(ConflictException);
+    });
+  });
 });

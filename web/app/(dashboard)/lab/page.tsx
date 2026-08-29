@@ -1,28 +1,29 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 "use client";
 
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useMemo } from 'react';
 import { api } from '@/lib/api';
 import Link from 'next/link';
 import { useAuth } from '@/lib/auth/AuthContext';
+import { StatusFilter } from '@/components/ui/StatusFilter';
+import { Copy } from 'lucide-react';
 
 export default function LabPage() {
   const { user } = useAuth();
   const [data, setData] = useState<any[]>([]);
-  const [filteredData, setFilteredData] = useState<any[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [actionSuccess, setActionSuccess] = useState('');
 
-  const canCreate = user && ['MILL_MASTER', 'LAB_ASSISTANT'].includes(user.role);
+  const canManage = user && ['MILL_MASTER', 'LAB_ASSISTANT'].includes(user.role);
 
   const fetchItems = () => {
     setLoading(true);
     api.get('/lab-trials')
       .then((res: any) => {
         setData(res.data);
-        setFilteredData(res.data);
         setError('');
       })
       .catch((err: any) => {
@@ -35,21 +36,44 @@ export default function LabPage() {
     fetchItems();
   }, []);
 
-  useEffect(() => {
-    let result = data;
-    if (statusFilter !== 'ALL') {
-      result = result.filter((item: any) => item.status === statusFilter);
-    }
-    if (searchQuery.trim()) {
-      const query = searchQuery.toLowerCase();
-      result = result.filter((item: any) => {
+  const counts = useMemo(() => {
+    const total = data.length;
+    const pending = data.filter((i) => i.status === 'PENDING').length;
+    const approved = data.filter((i) => i.status === 'APPROVED').length;
+    const rejected = data.filter((i) => i.status === 'REJECTED').length;
+    return { total, pending, approved, rejected };
+  }, [data]);
+
+  const filteredData = useMemo(() => {
+    return data.filter((item: any) => {
+      // Status filter
+      if (statusFilter !== 'ALL' && item.status !== statusFilter) return false;
+
+      // Search Query
+      if (searchQuery.trim()) {
+        const query = searchQuery.toLowerCase();
         const idVal = (item.lab_process_id || '').toString().toLowerCase();
         const targetVal = (item.target_color || '').toString().toLowerCase();
         return idVal.includes(query) || targetVal.includes(query);
-      });
+      }
+      return true;
+    });
+  }, [data, statusFilter, searchQuery]);
+
+  const handleDelete = async (id: string, code: string) => {
+    if (!confirm(`Permanently delete Lab Trial "${code}"?\n\nDraft trials in PENDING or REJECTED status with zero production references can be deleted.`)) {
+      return;
     }
-    setFilteredData(result);
-  }, [searchQuery, statusFilter, data]);
+    setError('');
+    setActionSuccess('');
+    try {
+      await api.delete(`/lab-trials/${id}`);
+      setActionSuccess(`Lab Trial "${code}" deleted successfully.`);
+      fetchItems();
+    } catch (err: any) {
+      setError(err.response?.data?.message || 'Deletion failed.');
+    }
+  };
 
   const getStatusBadge = (status: string) => {
     switch (status) {
@@ -69,56 +93,78 @@ export default function LabPage() {
           <h1 className="text-2xl font-bold text-slate-900">Lab Process Trials</h1>
           <p className="text-sm text-slate-500 mt-1">Formulate dyeing recipes and submit for Mill Master approval</p>
         </div>
-        <div className="flex items-center gap-3 w-full sm:w-auto">
-          <select
+        <div className="flex flex-wrap items-center gap-3 w-full sm:w-auto">
+          <StatusFilter
             value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value)}
-            className="border border-slate-300 text-slate-900 bg-white rounded px-3 py-1.5 text-sm"
-          >
-            <option value="ALL">All Statuses</option>
-            <option value="PENDING">Pending Approval</option>
-            <option value="APPROVED">Approved</option>
-            <option value="REJECTED">Rejected</option>
-          </select>
+            onChange={setStatusFilter}
+            options={[
+              { label: 'All', value: 'ALL', count: counts.total },
+              { label: 'Pending', value: 'PENDING', count: counts.pending },
+              { label: 'Approved', value: 'APPROVED', count: counts.approved },
+              { label: 'Rejected', value: 'REJECTED', count: counts.rejected },
+            ]}
+          />
 
           <input
             type="text"
             placeholder="Search trial code, color..."
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            className="border border-slate-300 text-slate-900 bg-white rounded px-3 py-1.5 text-sm w-full sm:w-64"
+            className="border border-slate-300 text-slate-900 bg-white rounded px-3 py-1.5 text-sm w-full sm:w-64 focus:ring-blue-500 focus:border-blue-500 shadow-sm"
           />
 
-          {canCreate && (
-            <Link href="/lab/new" className="px-4 py-2 bg-blue-600 text-white rounded hover:bg-blue-700 transition font-medium whitespace-nowrap">
+          {canManage && (
+            <Link href="/lab/new" className="px-4 py-2 bg-blue-600 text-white rounded hover:bg-blue-700 transition font-medium whitespace-nowrap shadow-sm">
               + New Lab Trial
             </Link>
           )}
         </div>
       </div>
 
-      {error && <div className="mb-4 p-4 bg-red-50 text-red-700 rounded border border-red-200">{error}</div>}
-
-      {loading ? (
-        <div className="p-8 text-center text-slate-500">Loading lab trials...</div>
-      ) : filteredData.length === 0 ? (
-        <div className="p-8 text-center bg-white rounded shadow text-slate-500 border border-slate-200">
-          No lab trials found.
+      {actionSuccess && (
+        <div className="mb-4 p-4 bg-emerald-50 text-emerald-800 rounded border border-emerald-200 flex justify-between items-center text-sm font-medium">
+          <span>{actionSuccess}</span>
+          <button onClick={() => setActionSuccess('')} className="text-emerald-600 hover:text-emerald-900 font-bold ml-4">✕</button>
         </div>
-      ) : (
-        <div className="overflow-x-auto bg-white rounded shadow border border-slate-200">
-          <table className="min-w-full divide-y divide-slate-200">
-            <thead className="bg-slate-100">
+      )}
+
+      {error && (
+        <div className="mb-4 p-4 bg-red-50 text-red-700 rounded border border-red-200 flex justify-between items-center text-sm font-medium">
+          <span>{error}</span>
+          <button onClick={() => setError('')} className="text-red-600 hover:text-red-900 font-bold ml-4">✕</button>
+        </div>
+      )}
+
+      <div className="overflow-x-auto bg-white rounded shadow border border-slate-200">
+        <table className="min-w-full divide-y divide-slate-200">
+          <thead className="bg-slate-100">
+            <tr>
+              <th className="px-6 py-3 text-left text-xs font-semibold text-slate-700 uppercase tracking-wider">Lab Process ID</th>
+              <th className="px-6 py-3 text-left text-xs font-semibold text-slate-700 uppercase tracking-wider">Target Shade</th>
+              <th className="px-6 py-3 text-left text-xs font-semibold text-slate-700 uppercase tracking-wider">Color Density</th>
+              <th className="px-6 py-3 text-left text-xs font-semibold text-slate-700 uppercase tracking-wider">Status</th>
+              <th className="px-6 py-3 text-right text-xs font-semibold text-slate-700 uppercase tracking-wider">Actions</th>
+            </tr>
+          </thead>
+          <tbody className="bg-white divide-y divide-slate-200">
+            {loading ? (
+              [1, 2, 3, 4].map((i) => (
+                <tr key={i} className="animate-pulse">
+                  <td className="px-6 py-4"><div className="h-5 bg-slate-200 rounded w-28"></div></td>
+                  <td className="px-6 py-4"><div className="h-5 bg-slate-200 rounded w-24"></div></td>
+                  <td className="px-6 py-4"><div className="h-5 bg-slate-200 rounded w-16"></div></td>
+                  <td className="px-6 py-4"><div className="h-5 bg-slate-100 rounded w-20"></div></td>
+                  <td className="px-6 py-4 text-right"><div className="h-5 bg-slate-200 rounded w-16 ml-auto"></div></td>
+                </tr>
+              ))
+            ) : filteredData.length === 0 ? (
               <tr>
-                <th className="px-6 py-3 text-left text-xs font-semibold text-slate-700 uppercase tracking-wider">Lab Process ID</th>
-                <th className="px-6 py-3 text-left text-xs font-semibold text-slate-700 uppercase tracking-wider">Target Shade</th>
-                <th className="px-6 py-3 text-left text-xs font-semibold text-slate-700 uppercase tracking-wider">Color Density</th>
-                <th className="px-6 py-3 text-left text-xs font-semibold text-slate-700 uppercase tracking-wider">Status</th>
-                <th className="px-6 py-3 text-right text-xs font-semibold text-slate-700 uppercase tracking-wider">Action</th>
+                <td colSpan={5} className="px-6 py-8 text-center text-slate-500">
+                  No lab trials found matching the selected filters.
+                </td>
               </tr>
-            </thead>
-            <tbody className="bg-white divide-y divide-slate-200">
-              {filteredData.map((item: any) => (
+            ) : (
+              filteredData.map((item: any) => (
                 <tr key={item.id} className="hover:bg-slate-50 text-slate-800">
                   <td className="px-6 py-4 whitespace-nowrap text-sm font-medium">
                     <span className="font-mono text-purple-700 font-bold bg-purple-50 px-2 py-1 rounded">{item.lab_process_id}</span>
@@ -135,16 +181,38 @@ export default function LabPage() {
                     </span>
                   </td>
                   <td className="px-6 py-4 whitespace-nowrap text-right text-sm font-medium">
-                    <Link href={`/lab/${item.id}`} className="text-blue-600 hover:text-blue-900 font-semibold">
-                      View Details
-                    </Link>
+                    <div className="flex items-center justify-end gap-3">
+                      <Link href={`/lab/${item.id}`} className="text-blue-600 hover:text-blue-900 font-semibold">
+                        View
+                      </Link>
+                      {canManage && (
+                        <>
+                          <Link
+                            href={`/lab/new?duplicateTrialId=${item.id}`}
+                            className="text-purple-600 hover:text-purple-900 font-semibold flex items-center gap-1 bg-purple-50 hover:bg-purple-100 px-2.5 py-1 rounded border border-purple-200 transition text-xs"
+                            title="Duplicate Trial"
+                          >
+                            <Copy className="w-3.5 h-3.5" />
+                            Duplicate
+                          </Link>
+                          {item.status !== 'APPROVED' && (
+                            <button
+                              onClick={() => handleDelete(item.id, item.lab_process_id)}
+                              className="text-red-600 hover:text-red-900 font-semibold cursor-pointer text-sm"
+                            >
+                              Delete
+                            </button>
+                          )}
+                        </>
+                      )}
+                    </div>
                   </td>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
+              ))
+            )}
+          </tbody>
+        </table>
+      </div>
     </div>
   );
 }

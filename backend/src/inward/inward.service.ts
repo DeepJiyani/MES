@@ -4,25 +4,46 @@ import { PostgresJsDatabase } from 'drizzle-orm/postgres-js';
 import * as inwardSchema from '../drizzle/schema/inward.schema';
 import * as inventorySchema from '../drizzle/schema/inventory.schema';
 import * as mastersSchema from '../drizzle/schema/masters.schema';
-import { eq, sql } from 'drizzle-orm';
+import * as recipesSchema from '../drizzle/schema/recipes.schema';
+import * as labSchema from '../drizzle/schema/lab.schema';
+import * as programsSchema from '../drizzle/schema/programs.schema';
+import * as outwardSchema from '../drizzle/schema/outward.schema';
+import { eq, sql, inArray, and, or } from 'drizzle-orm';
 import { CreateInwardLotDto } from './dto/create-inward-lot.dto';
+import { CreateMultipleInwardLotsDto } from './dto/create-multiple-inward-lots.dto';
 import { CreateInwardPieceDto } from './dto/create-inward-piece.dto';
+import { UpdateInwardPieceDto } from './dto/update-inward-piece.dto';
+import { SavePiecesBatchDto } from './dto/save-pieces-batch.dto';
 import { CreateShadeSplitDto } from './dto/create-shade-split.dto';
+import { UpdateShadeSplitDto } from './dto/update-shade-split.dto';
 import { AuditService } from '../audit/audit.service';
+import { PlanningGateway } from '../notifications/planning.gateway';
 
 @Injectable()
 export class InwardService implements OnModuleInit {
   constructor(
-    @Inject(DRIZZLE) private db: PostgresJsDatabase<typeof inwardSchema & typeof inventorySchema & typeof mastersSchema>,
-    private auditService: AuditService
+    @Inject(DRIZZLE) private db: PostgresJsDatabase<typeof inwardSchema & typeof inventorySchema & typeof mastersSchema & typeof recipesSchema & typeof programsSchema & typeof outwardSchema>,
+    private auditService: AuditService,
+    private planningGateway: PlanningGateway,
   ) {}
 
   async onModuleInit() {
     try {
       await this.db.execute(sql`CREATE SEQUENCE IF NOT EXISTS lot_id_seq START WITH 1 INCREMENT BY 1;`);
       await this.db.execute(sql`CREATE SEQUENCE IF NOT EXISTS sample_id_seq START WITH 1 INCREMENT BY 1;`);
+      await this.db.execute(sql`CREATE SEQUENCE IF NOT EXISTS inward_receipt_seq START WITH 1 INCREMENT BY 1;`);
+      await this.db.execute(sql`ALTER TABLE inward_lots ADD COLUMN IF NOT EXISTS parent_lot_id uuid REFERENCES inward_lots(id);`);
+      await this.db.execute(sql`
+        CREATE TABLE IF NOT EXISTS shade_split_pieces (
+          id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+          shade_split_id uuid NOT NULL REFERENCES shade_splits(id) ON DELETE CASCADE,
+          piece_id uuid NOT NULL REFERENCES inward_pieces(id),
+          allocated_meters numeric(14, 3) NOT NULL,
+          created_at timestamp with time zone NOT NULL DEFAULT now()
+        );
+      `);
     } catch (err) {
-      console.error('Failed to initialize inward sequences:', err);
+      console.error('Failed to initialize inward sequences/tables:', err);
     }
   }
 
@@ -57,6 +78,7 @@ export class InwardService implements OnModuleInit {
         const generatedSampleId = firstSampleRow?.code || `SMP-${dateStr}-0001`;
 
         const lotPayload = {
+          parent_lot_id: null,
           lot_id: generatedLotId,
           sample_id: generatedSampleId,
           inward_type: createDto.inward_type,
@@ -64,8 +86,8 @@ export class InwardService implements OnModuleInit {
           customer_id: createDto.customer_id,
           weaver_id: createDto.weaver_id,
           quality_id: createDto.quality_id,
-          total_received_meters: createDto.total_received_meters,
-          remaining_unassigned_meters: createDto.total_received_meters,
+          total_received_meters: parseFloat(createDto.total_received_meters).toFixed(3),
+          remaining_unassigned_meters: parseFloat(createDto.total_received_meters).toFixed(3),
           status: 'RECEIVED',
           created_by: userId,
         };
@@ -79,7 +101,7 @@ export class InwardService implements OnModuleInit {
           piece_id: null,
           program_id: null,
           movement_type: 'RECEIPT',
-          quantity_meters: createDto.total_received_meters,
+          quantity_meters: newLot.total_received_meters,
           reference_type: 'INWARD_LOT',
           reference_id: newLot.id,
           created_by: userId,
@@ -104,24 +126,496 @@ export class InwardService implements OnModuleInit {
     });
   }
 
+  async createMultipleLots(createDto: CreateMultipleInwardLotsDto, userId: string) {
+    if (!createDto.lots || createDto.lots.length === 0) {
+      throw new BadRequestException('At least one inward lot row must be provided');
+    }
+
+    // Pre-validate all rows
+    let sumChildMeters = 0;
+    for (let i = 0; i < createDto.lots.length; i++) {
+      const row = createDto.lots[i];
+      if (createDto.inward_type === 'MATERIAL_TRANSFER' && !row.voucher_number?.trim()) {
+        throw new BadRequestException(`Row #${i + 1}: Voucher number is required for Material Transfer`);
+      }
+      const totalMeters = parseFloat(row.total_received_meters);
+      if (isNaN(totalMeters) || totalMeters <= 0) {
+        throw new BadRequestException(`Row #${i + 1}: Total received meters must be positive`);
+      }
+      if (!row.quality_id) {
+        throw new BadRequestException(`Row #${i + 1}: Fabric quality is required`);
+      }
+      sumChildMeters += totalMeters;
+    }
+
+    // Strict Quantity Integrity
+    let parentTotal = sumChildMeters;
+    if (createDto.total_received_meters) {
+      const inputParentTotal = parseFloat(createDto.total_received_meters);
+      if (isNaN(inputParentTotal) || inputParentTotal <= 0) {
+        throw new BadRequestException('Total received meters must be positive');
+      }
+      if (Math.abs(sumChildMeters - inputParentTotal) > 0.0001) {
+        throw new BadRequestException(
+          `Sum of child quality received meters (${sumChildMeters.toFixed(3)}m) must exactly equal total received meters (${inputParentTotal.toFixed(3)}m)`
+        );
+      }
+      parentTotal = inputParentTotal;
+    }
+
+    return await this.db.transaction(async (tx) => {
+      const dateStr = this.formatDatePrefix();
+
+      // 1. Generate Parent Receipt Code
+      const receiptSeqResult = await tx.execute(sql`SELECT 'INW-' || ${dateStr} || '-' || lpad(nextval('inward_receipt_seq')::text, 4, '0') as code`);
+      const firstReceiptRow = (receiptSeqResult && receiptSeqResult[0]) ? (receiptSeqResult[0] as any) : null;
+      const generatedReceiptId = firstReceiptRow?.code || `INW-${dateStr}-0001`;
+
+      const sampleSeqResult = await tx.execute(sql`SELECT 'SMP-' || ${dateStr} || '-' || lpad(nextval('sample_id_seq')::text, 4, '0') as code`);
+      const firstSampleRow = (sampleSeqResult && sampleSeqResult[0]) ? (sampleSeqResult[0] as any) : null;
+      const generatedSampleId = firstSampleRow?.code || `SMP-${dateStr}-0001`;
+
+      // 2. Insert Parent Record (quality_id = null, parent_lot_id = null)
+      const parentPayload = {
+        parent_lot_id: null,
+        lot_id: generatedReceiptId,
+        sample_id: generatedSampleId,
+        inward_type: createDto.inward_type,
+        voucher_number: createDto.lots[0]?.voucher_number?.trim() || null,
+        customer_id: createDto.customer_id,
+        weaver_id: createDto.weaver_id,
+        quality_id: null,
+        total_received_meters: parentTotal.toFixed(3),
+        remaining_unassigned_meters: parentTotal.toFixed(3),
+        status: 'RECEIVED',
+        created_by: userId,
+      };
+
+      const [parentLot] = await tx.insert(inwardSchema.inward_lots).values(parentPayload as any).returning();
+
+      // NOTE: PARENT LOT DOES NOT CREATE AN INVENTORY MOVEMENT.
+      // ONLY CHILD QUALITY LOTS CREATE RECEIVE INVENTORY MOVEMENTS.
+
+      const createdChildren: any[] = [];
+
+      for (const row of createDto.lots) {
+        const lotSeqResult = await tx.execute(sql`SELECT 'LOT-' || ${dateStr} || '-' || lpad(nextval('lot_id_seq')::text, 4, '0') as code`);
+        const firstLotRow = (lotSeqResult && lotSeqResult[0]) ? (lotSeqResult[0] as any) : null;
+        const generatedLotId = firstLotRow?.code || `LOT-${dateStr}-0001`;
+
+        const childPayload = {
+          parent_lot_id: parentLot.id,
+          lot_id: generatedLotId,
+          sample_id: generatedSampleId,
+          inward_type: createDto.inward_type,
+          voucher_number: row.voucher_number?.trim() || row.reference_number?.trim() || null,
+          customer_id: createDto.customer_id,
+          weaver_id: createDto.weaver_id,
+          quality_id: row.quality_id,
+          total_received_meters: parseFloat(row.total_received_meters).toFixed(3),
+          remaining_unassigned_meters: parseFloat(row.total_received_meters).toFixed(3),
+          status: 'RECEIVED',
+          created_by: userId,
+        };
+
+        const [childLot] = await tx.insert(inwardSchema.inward_lots).values(childPayload as any).returning();
+
+        // Transactional inventory RECEIPT creation for CHILD LOT ONLY
+        await tx.insert(inventorySchema.inventory_movements).values({
+          lot_id: childLot.id,
+          piece_id: null,
+          program_id: null,
+          movement_type: 'RECEIPT',
+          quantity_meters: childLot.total_received_meters,
+          reference_type: 'INWARD_LOT',
+          reference_id: childLot.id,
+          created_by: userId,
+        } as any);
+
+        // Audit log for child
+        await this.auditService.logTx(tx, {
+          userId,
+          action: 'CREATE_INWARD_LOT',
+          entityType: 'inward_lots',
+          entityId: childLot.id,
+          newData: childLot,
+        });
+
+        createdChildren.push(childLot);
+      }
+
+      // Audit log for parent
+      await this.auditService.logTx(tx, {
+        userId,
+        action: 'CREATE_PARENT_INWARD',
+        entityType: 'inward_lots',
+        entityId: parentLot.id,
+        newData: { ...parentLot, childrenCount: createdChildren.length },
+      });
+
+      return {
+        ...parentLot,
+        id: parentLot.id,
+        parent: parentLot,
+        children: createdChildren,
+      };
+    });
+  }
+
   async findAllLots() {
-    return this.db.select().from(inwardSchema.inward_lots);
+    // 1. Fetch all lots where parent_lot_id IS NULL (parents and legacy standalone lots)
+    const parents = await this.db
+      .select({
+        id: inwardSchema.inward_lots.id,
+        parent_lot_id: inwardSchema.inward_lots.parent_lot_id,
+        lot_id: inwardSchema.inward_lots.lot_id,
+        inward_type: inwardSchema.inward_lots.inward_type,
+        voucher_number: inwardSchema.inward_lots.voucher_number,
+        sample_id: inwardSchema.inward_lots.sample_id,
+        customer_id: inwardSchema.inward_lots.customer_id,
+        weaver_id: inwardSchema.inward_lots.weaver_id,
+        quality_id: inwardSchema.inward_lots.quality_id,
+        total_received_meters: inwardSchema.inward_lots.total_received_meters,
+        remaining_unassigned_meters: inwardSchema.inward_lots.remaining_unassigned_meters,
+        status: inwardSchema.inward_lots.status,
+        created_by: inwardSchema.inward_lots.created_by,
+        created_at: inwardSchema.inward_lots.created_at,
+        updated_at: inwardSchema.inward_lots.updated_at,
+        customer_name: mastersSchema.customers.company_name,
+        customer_code: mastersSchema.customers.customer_code,
+        weaver_name: mastersSchema.weavers.weaver_name,
+        weaver_code: mastersSchema.weavers.weaver_code,
+        quality_name: mastersSchema.qualities.quality_name,
+        quality_code: mastersSchema.qualities.quality_code,
+      })
+      .from(inwardSchema.inward_lots)
+      .leftJoin(mastersSchema.customers, eq(inwardSchema.inward_lots.customer_id, mastersSchema.customers.id))
+      .leftJoin(mastersSchema.weavers, eq(inwardSchema.inward_lots.weaver_id, mastersSchema.weavers.id))
+      .leftJoin(mastersSchema.qualities, eq(inwardSchema.inward_lots.quality_id, mastersSchema.qualities.id))
+      .where(sql`${inwardSchema.inward_lots.parent_lot_id} IS NULL`)
+      .orderBy(sql`${inwardSchema.inward_lots.created_at} DESC`);
+
+    // 2. Fetch all child lots
+    const allChildren = await this.db
+      .select({
+        id: inwardSchema.inward_lots.id,
+        parent_lot_id: inwardSchema.inward_lots.parent_lot_id,
+        lot_id: inwardSchema.inward_lots.lot_id,
+        quality_id: inwardSchema.inward_lots.quality_id,
+        total_received_meters: inwardSchema.inward_lots.total_received_meters,
+        remaining_unassigned_meters: inwardSchema.inward_lots.remaining_unassigned_meters,
+        status: inwardSchema.inward_lots.status,
+        voucher_number: inwardSchema.inward_lots.voucher_number,
+        quality_name: mastersSchema.qualities.quality_name,
+        quality_code: mastersSchema.qualities.quality_code,
+      })
+      .from(inwardSchema.inward_lots)
+      .leftJoin(mastersSchema.qualities, eq(inwardSchema.inward_lots.quality_id, mastersSchema.qualities.id))
+      .where(sql`${inwardSchema.inward_lots.parent_lot_id} IS NOT NULL`);
+
+    // Map children to parents
+    const childrenByParent = new Map<string, any[]>();
+    for (const c of allChildren) {
+      if (c.parent_lot_id) {
+        const arr = childrenByParent.get(c.parent_lot_id) || [];
+        arr.push(c);
+        childrenByParent.set(c.parent_lot_id, arr);
+      }
+    }
+
+    return parents.map((p) => {
+      const children = childrenByParent.get(p.id) || [];
+      if (children.length > 0) {
+        const qualityNames = Array.from(new Set(children.map((c) => c.quality_name).filter(Boolean)));
+        const remainingSum = children.reduce((sum, c) => sum + parseFloat(c.remaining_unassigned_meters || '0'), 0);
+        return {
+          ...p,
+          is_parent: true,
+          quality_lots_count: children.length,
+          qualities_summary: qualityNames.join(', '),
+          remaining_unassigned_meters: remainingSum.toFixed(3),
+          children,
+        };
+      } else {
+        return {
+          ...p,
+          is_parent: false,
+          quality_lots_count: 1,
+          qualities_summary: p.quality_name || 'N/A',
+          children: [],
+        };
+      }
+    });
   }
 
   async findOneLot(id: string) {
-    const lotResult = await this.db.select().from(inwardSchema.inward_lots).where(eq(inwardSchema.inward_lots.id, id));
+    const lotResult = await this.db
+      .select({
+        id: inwardSchema.inward_lots.id,
+        parent_lot_id: inwardSchema.inward_lots.parent_lot_id,
+        lot_id: inwardSchema.inward_lots.lot_id,
+        inward_type: inwardSchema.inward_lots.inward_type,
+        voucher_number: inwardSchema.inward_lots.voucher_number,
+        sample_id: inwardSchema.inward_lots.sample_id,
+        customer_id: inwardSchema.inward_lots.customer_id,
+        weaver_id: inwardSchema.inward_lots.weaver_id,
+        quality_id: inwardSchema.inward_lots.quality_id,
+        total_received_meters: inwardSchema.inward_lots.total_received_meters,
+        remaining_unassigned_meters: inwardSchema.inward_lots.remaining_unassigned_meters,
+        status: inwardSchema.inward_lots.status,
+        created_by: inwardSchema.inward_lots.created_by,
+        created_at: inwardSchema.inward_lots.created_at,
+        updated_at: inwardSchema.inward_lots.updated_at,
+        customer_name: mastersSchema.customers.company_name,
+        customer_code: mastersSchema.customers.customer_code,
+        weaver_name: mastersSchema.weavers.weaver_name,
+        weaver_code: mastersSchema.weavers.weaver_code,
+        quality_name: mastersSchema.qualities.quality_name,
+        quality_code: mastersSchema.qualities.quality_code,
+      })
+      .from(inwardSchema.inward_lots)
+      .leftJoin(mastersSchema.customers, eq(inwardSchema.inward_lots.customer_id, mastersSchema.customers.id))
+      .leftJoin(mastersSchema.weavers, eq(inwardSchema.inward_lots.weaver_id, mastersSchema.weavers.id))
+      .leftJoin(mastersSchema.qualities, eq(inwardSchema.inward_lots.quality_id, mastersSchema.qualities.id))
+      .where(eq(inwardSchema.inward_lots.id, id));
+
     if (lotResult.length === 0) {
       throw new NotFoundException('Inward lot not found');
     }
 
-    const pieces = await this.db.select().from(inwardSchema.inward_pieces).where(eq(inwardSchema.inward_pieces.lot_id, id));
-    const shadeSplits = await this.db.select().from(inwardSchema.shade_splits).where(eq(inwardSchema.shade_splits.lot_id, id));
+    const currentLot = lotResult[0];
 
-    return {
-      ...lotResult[0],
-      pieces,
-      shade_splits: shadeSplits,
-    };
+    // Check if this is a parent stock receipt
+    const childLots = await this.db
+      .select({
+        id: inwardSchema.inward_lots.id,
+        parent_lot_id: inwardSchema.inward_lots.parent_lot_id,
+        lot_id: inwardSchema.inward_lots.lot_id,
+        inward_type: inwardSchema.inward_lots.inward_type,
+        voucher_number: inwardSchema.inward_lots.voucher_number,
+        sample_id: inwardSchema.inward_lots.sample_id,
+        customer_id: inwardSchema.inward_lots.customer_id,
+        weaver_id: inwardSchema.inward_lots.weaver_id,
+        quality_id: inwardSchema.inward_lots.quality_id,
+        total_received_meters: inwardSchema.inward_lots.total_received_meters,
+        remaining_unassigned_meters: inwardSchema.inward_lots.remaining_unassigned_meters,
+        status: inwardSchema.inward_lots.status,
+        created_at: inwardSchema.inward_lots.created_at,
+        quality_name: mastersSchema.qualities.quality_name,
+        quality_code: mastersSchema.qualities.quality_code,
+      })
+      .from(inwardSchema.inward_lots)
+      .leftJoin(mastersSchema.qualities, eq(inwardSchema.inward_lots.quality_id, mastersSchema.qualities.id))
+      .where(eq(inwardSchema.inward_lots.parent_lot_id, id))
+      .orderBy(inwardSchema.inward_lots.created_at);
+
+    if (childLots.length > 0 || (currentLot.parent_lot_id === null && currentLot.quality_id === null)) {
+      // It's a PARENT RECEIPT
+      const childIds = childLots.map((c) => c.id);
+      let allPieces: any[] = [];
+      let allShadeSplits: any[] = [];
+      let allAllocations: any[] = [];
+
+      if (childIds.length > 0) {
+        allPieces = await this.db
+          .select()
+          .from(inwardSchema.inward_pieces)
+          .where(inArray(inwardSchema.inward_pieces.lot_id, childIds));
+
+        allShadeSplits = await this.db
+          .select({
+            id: inwardSchema.shade_splits.id,
+            lot_id: inwardSchema.shade_splits.lot_id,
+            color_id: inwardSchema.shade_splits.color_id,
+            shade_code: inwardSchema.shade_splits.shade_code,
+            allocated_meters: inwardSchema.shade_splits.allocated_meters,
+            remaining_meters: inwardSchema.shade_splits.remaining_meters,
+            status: inwardSchema.shade_splits.status,
+            created_at: inwardSchema.shade_splits.created_at,
+            updated_at: inwardSchema.shade_splits.updated_at,
+            color_name: mastersSchema.colors.color_name,
+            color_code: mastersSchema.colors.color_code,
+          })
+          .from(inwardSchema.shade_splits)
+          .leftJoin(mastersSchema.colors, eq(inwardSchema.shade_splits.color_id, mastersSchema.colors.id))
+          .where(inArray(inwardSchema.shade_splits.lot_id, childIds));
+
+        const splitIds = allShadeSplits.map((s) => s.id);
+        if (splitIds.length > 0) {
+          allAllocations = await this.db
+            .select({
+              id: inwardSchema.shade_split_pieces.id,
+              shade_split_id: inwardSchema.shade_split_pieces.shade_split_id,
+              piece_id: inwardSchema.shade_split_pieces.piece_id,
+              allocated_meters: inwardSchema.shade_split_pieces.allocated_meters,
+              piece_number: inwardSchema.inward_pieces.piece_number,
+              barcode: inwardSchema.inward_pieces.barcode,
+              original_length_m: inwardSchema.inward_pieces.measured_length_m,
+            })
+            .from(inwardSchema.shade_split_pieces)
+            .leftJoin(inwardSchema.inward_pieces, eq(inwardSchema.shade_split_pieces.piece_id, inwardSchema.inward_pieces.id))
+            .where(inArray(inwardSchema.shade_split_pieces.shade_split_id, splitIds));
+        }
+      }
+
+      // Enrich each child with its pieces and shade splits
+      const enrichedChildren = childLots.map((child) => {
+        const cPieces = allPieces.filter((p) => p.lot_id === child.id);
+        const cSplits = allShadeSplits.filter((s) => s.lot_id === child.id);
+
+        const enrichedPieces = cPieces.map((p) => {
+          const totalAllocated = allAllocations
+            .filter((a) => a.piece_id === p.id)
+            .reduce((sum, a) => sum + parseFloat(a.allocated_meters), 0);
+          const measured = parseFloat(p.measured_length_m);
+          const avail = Math.max(0, measured - totalAllocated);
+          return {
+            ...p,
+            allocated_meters: totalAllocated.toFixed(3),
+            available_meters: avail.toFixed(3),
+          };
+        });
+
+        const pieceAvailMap = new Map(enrichedPieces.map((p) => [p.id, p.available_meters]));
+
+        const enrichedSplits = cSplits.map((s) => {
+          const sAllocations = allAllocations
+            .filter((a) => a.shade_split_id === s.id)
+            .map((a) => ({
+              id: a.id,
+              piece_id: a.piece_id,
+              piece_number: a.piece_number || 'Unknown Roll',
+              barcode: a.barcode || '',
+              original_length_m: a.original_length_m || '0.000',
+              allocated_meters: a.allocated_meters,
+              roll_remaining_meters: pieceAvailMap.get(a.piece_id) || '0.000',
+            }));
+          return {
+            ...s,
+            roll_allocations: sAllocations,
+          };
+        });
+
+        const regMeters = cPieces.reduce((sum, p) => sum + parseFloat(p.measured_length_m || '0'), 0);
+        const childTotal = parseFloat(child.total_received_meters);
+        const isRollsExact = Math.abs(regMeters - childTotal) < 0.0001 && cPieces.length > 0;
+
+        return {
+          ...child,
+          customer_name: currentLot.customer_name,
+          customer_code: currentLot.customer_code,
+          weaver_name: currentLot.weaver_name,
+          weaver_code: currentLot.weaver_code,
+          pieces: enrichedPieces,
+          shade_splits: enrichedSplits,
+          registered_rolls_count: cPieces.length,
+          registered_roll_meters: regMeters.toFixed(3),
+          is_rolls_registered: isRollsExact,
+        };
+      });
+
+      const parentReceived = parseFloat(currentLot.total_received_meters);
+      const childTotal = enrichedChildren.reduce((sum, c) => sum + parseFloat(c.total_received_meters), 0);
+      const diff = parentReceived - childTotal;
+
+      return {
+        ...currentLot,
+        is_parent: true,
+        children: enrichedChildren,
+        summary: {
+          parent_received_meters: parentReceived.toFixed(3),
+          child_allocated_meters: childTotal.toFixed(3),
+          difference_meters: diff.toFixed(3),
+        },
+        pieces: allPieces,
+        shade_splits: allShadeSplits,
+      };
+    } else {
+      // It's a Child Lot or Standalone Legacy Lot
+      const pieces = await this.db.select().from(inwardSchema.inward_pieces).where(eq(inwardSchema.inward_pieces.lot_id, id));
+      const shadeSplits = await this.db
+        .select({
+          id: inwardSchema.shade_splits.id,
+          lot_id: inwardSchema.shade_splits.lot_id,
+          color_id: inwardSchema.shade_splits.color_id,
+          shade_code: inwardSchema.shade_splits.shade_code,
+          allocated_meters: inwardSchema.shade_splits.allocated_meters,
+          remaining_meters: inwardSchema.shade_splits.remaining_meters,
+          status: inwardSchema.shade_splits.status,
+          created_at: inwardSchema.shade_splits.created_at,
+          updated_at: inwardSchema.shade_splits.updated_at,
+          color_name: mastersSchema.colors.color_name,
+          color_code: mastersSchema.colors.color_code,
+        })
+        .from(inwardSchema.shade_splits)
+        .leftJoin(mastersSchema.colors, eq(inwardSchema.shade_splits.color_id, mastersSchema.colors.id))
+        .where(eq(inwardSchema.shade_splits.lot_id, id));
+
+      const splitIds = shadeSplits.map((s) => s.id);
+      let allAllocations: any[] = [];
+      if (splitIds.length > 0) {
+        allAllocations = await this.db
+          .select({
+            id: inwardSchema.shade_split_pieces.id,
+            shade_split_id: inwardSchema.shade_split_pieces.shade_split_id,
+            piece_id: inwardSchema.shade_split_pieces.piece_id,
+            allocated_meters: inwardSchema.shade_split_pieces.allocated_meters,
+            piece_number: inwardSchema.inward_pieces.piece_number,
+            barcode: inwardSchema.inward_pieces.barcode,
+            original_length_m: inwardSchema.inward_pieces.measured_length_m,
+          })
+          .from(inwardSchema.shade_split_pieces)
+          .leftJoin(inwardSchema.inward_pieces, eq(inwardSchema.shade_split_pieces.piece_id, inwardSchema.inward_pieces.id))
+          .where(inArray(inwardSchema.shade_split_pieces.shade_split_id, splitIds));
+      }
+
+      const enrichedPieces = pieces.map((p) => {
+        const totalAllocated = allAllocations
+          .filter((a) => a.piece_id === p.id)
+          .reduce((sum, a) => sum + parseFloat(a.allocated_meters), 0);
+        const measured = parseFloat(p.measured_length_m);
+        const avail = Math.max(0, measured - totalAllocated);
+        return {
+          ...p,
+          allocated_meters: totalAllocated.toFixed(3),
+          available_meters: avail.toFixed(3),
+        };
+      });
+
+      const pieceAvailMap = new Map(enrichedPieces.map((p) => [p.id, p.available_meters]));
+
+      const enrichedShadeSplits = shadeSplits.map((s) => {
+        const sAllocations = allAllocations
+          .filter((a) => a.shade_split_id === s.id)
+          .map((a) => ({
+            id: a.id,
+            piece_id: a.piece_id,
+            piece_number: a.piece_number || 'Unknown Roll',
+            barcode: a.barcode || '',
+            original_length_m: a.original_length_m || '0.000',
+            allocated_meters: a.allocated_meters,
+            roll_remaining_meters: pieceAvailMap.get(a.piece_id) || '0.000',
+          }));
+        return {
+          ...s,
+          roll_allocations: sAllocations,
+        };
+      });
+
+      let parentInfo: any = null;
+      if (currentLot.parent_lot_id) {
+        const parentRes = await this.db.select().from(inwardSchema.inward_lots).where(eq(inwardSchema.inward_lots.id, currentLot.parent_lot_id));
+        if (parentRes.length > 0) parentInfo = parentRes[0];
+      }
+
+      return {
+        ...currentLot,
+        is_parent: false,
+        parent: parentInfo,
+        pieces: enrichedPieces,
+        shade_splits: enrichedShadeSplits,
+      };
+    }
   }
 
   async addPiece(lotId: string, createDto: CreateInwardPieceDto, userId: string) {
@@ -135,25 +629,37 @@ export class InwardService implements OnModuleInit {
 
     const net = gross - tare;
     if (net <= 0) {
-      throw new BadRequestException('Net weight must be positive');
+      throw new BadRequestException('Net weight must be positive (gross weight must be greater than tare weight)');
     }
     if (length <= 0) {
       throw new BadRequestException('Measured length must be positive');
     }
 
     const lot = await this.findOneLot(lotId);
+    if (lot.is_parent || !lot.quality_id) {
+      throw new BadRequestException('Cannot register rolls directly on a parent stock receipt. Please select a child quality lot.');
+    }
+    const existingPieces: any[] = lot.pieces || [];
+    const currentSum = existingPieces.reduce((acc: number, p: any) => acc + parseFloat(p.measured_length_m || '0'), 0);
+    const totalReceived = parseFloat(lot.total_received_meters);
+
+    if (currentSum + length > totalReceived + 0.0001) {
+      throw new BadRequestException(
+        `Total piece meters (${(currentSum + length).toFixed(3)}m) would exceed lot received meters (${totalReceived.toFixed(3)}m)`
+      );
+    }
 
     return await this.db.transaction(async (tx) => {
       try {
-        const barcode = `BAR-${lot.lot_id}-${createDto.piece_number}`;
+        const barcode = `ROLL-${lot.lot_id}-${createDto.piece_number.trim()}`;
 
         const piecePayload = {
           lot_id: lotId,
-          piece_number: createDto.piece_number,
-          gross_weight_kg: createDto.gross_weight_kg,
-          tare_weight_kg: createDto.tare_weight_kg,
+          piece_number: createDto.piece_number.trim(),
+          gross_weight_kg: gross.toFixed(3),
+          tare_weight_kg: tare.toFixed(3),
           net_weight_kg: net.toFixed(3),
-          measured_length_m: createDto.measured_length_m,
+          measured_length_m: length.toFixed(3),
           barcode,
           status: 'ACTIVE',
           lineage_status: 'ACTIVE',
@@ -180,17 +686,190 @@ export class InwardService implements OnModuleInit {
     });
   }
 
+  async updatePiece(lotId: string, pieceId: string, updateDto: UpdateInwardPieceDto, userId: string) {
+    const lot = await this.findOneLot(lotId);
+    const piece = (lot.pieces || []).find((p: any) => p.id === pieceId);
+    if (!piece) {
+      throw new NotFoundException('Piece not found in lot');
+    }
+
+    const gross = updateDto.gross_weight_kg ? parseFloat(updateDto.gross_weight_kg) : parseFloat(piece.gross_weight_kg);
+    const tare = updateDto.tare_weight_kg ? parseFloat(updateDto.tare_weight_kg) : parseFloat(piece.tare_weight_kg);
+    const length = updateDto.measured_length_m ? parseFloat(updateDto.measured_length_m) : parseFloat(piece.measured_length_m);
+
+    if (isNaN(gross) || isNaN(tare) || isNaN(length)) {
+      throw new BadRequestException('Gross weight, tare weight, and length must be numeric');
+    }
+
+    const net = gross - tare;
+    if (net <= 0) {
+      throw new BadRequestException('Net weight must be positive (gross weight must be greater than tare weight)');
+    }
+    if (length <= 0) {
+      throw new BadRequestException('Measured length must be positive');
+    }
+
+    const otherPiecesSum = (lot.pieces || [])
+      .filter((p: any) => p.id !== pieceId)
+      .reduce((sum: number, p: any) => sum + parseFloat(p.measured_length_m || '0'), 0);
+    const totalReceived = parseFloat(lot.total_received_meters);
+
+    if (otherPiecesSum + length > totalReceived + 0.0001) {
+      throw new BadRequestException(
+        `Total piece meters (${(otherPiecesSum + length).toFixed(3)}m) would exceed lot received meters (${totalReceived.toFixed(3)}m)`
+      );
+    }
+
+    const pieceNumber = updateDto.piece_number ? updateDto.piece_number.trim() : piece.piece_number;
+    const barcode = `ROLL-${lot.lot_id}-${pieceNumber}`;
+
+    return await this.db.transaction(async (tx) => {
+      try {
+        const updatePayload: any = {
+          piece_number: pieceNumber,
+          gross_weight_kg: gross.toFixed(3),
+          tare_weight_kg: tare.toFixed(3),
+          net_weight_kg: net.toFixed(3),
+          measured_length_m: length.toFixed(3),
+          barcode,
+        };
+
+        const result = await tx
+          .update(inwardSchema.inward_pieces)
+          .set(updatePayload)
+          .where(eq(inwardSchema.inward_pieces.id, pieceId))
+          .returning();
+
+        const updatedPiece = result[0];
+
+        await this.auditService.logTx(tx, {
+          userId,
+          action: 'INWARD_PIECE_UPDATED',
+          entityType: 'inward_pieces',
+          entityId: pieceId,
+          oldData: piece,
+          newData: updatedPiece,
+        });
+
+        return updatedPiece;
+      } catch (error: any) {
+        if (error.code === '23505') {
+          throw new ConflictException('Piece number or barcode already exists');
+        }
+        throw error;
+      }
+    });
+  }
+
+  async deletePiece(lotId: string, pieceId: string, userId: string) {
+    const lot = await this.findOneLot(lotId);
+    const piece = (lot.pieces || []).find((p: any) => p.id === pieceId);
+    if (!piece) {
+      throw new NotFoundException('Piece not found in lot');
+    }
+
+    return await this.db.transaction(async (tx) => {
+      const result = await tx
+        .delete(inwardSchema.inward_pieces)
+        .where(eq(inwardSchema.inward_pieces.id, pieceId))
+        .returning();
+
+      await this.auditService.logTx(tx, {
+        userId,
+        action: 'INWARD_PIECE_DELETED',
+        entityType: 'inward_pieces',
+        entityId: pieceId,
+        oldData: piece,
+      });
+
+      return result[0];
+    });
+  }
+
+  async savePiecesBatch(lotId: string, batchDto: SavePiecesBatchDto, userId: string) {
+    const lot = await this.findOneLot(lotId);
+    if (lot.is_parent || !lot.quality_id) {
+      throw new BadRequestException('Cannot register rolls directly on a parent stock receipt. Please select a child quality lot.');
+    }
+    const totalReceived = parseFloat(lot.total_received_meters);
+
+    let totalBatchMeters = 0;
+    for (const p of batchDto.pieces) {
+      const g = parseFloat(p.gross_weight_kg);
+      const t = parseFloat(p.tare_weight_kg);
+      const l = parseFloat(p.measured_length_m);
+
+      if (isNaN(g) || isNaN(t) || isNaN(l)) {
+        throw new BadRequestException('All piece weights and lengths must be numeric');
+      }
+      if (g - t <= 0) {
+        throw new BadRequestException(`Piece ${p.piece_number}: Net weight must be positive (gross must be > tare)`);
+      }
+      if (l <= 0) {
+        throw new BadRequestException(`Piece ${p.piece_number}: Measured length must be positive`);
+      }
+      totalBatchMeters += l;
+    }
+
+    if (Math.abs(totalBatchMeters - totalReceived) > 0.001) {
+      throw new BadRequestException(
+        `Total piece meters (${totalBatchMeters.toFixed(3)}m) must exactly equal total received meters (${totalReceived.toFixed(3)}m)`
+      );
+    }
+
+    return await this.db.transaction(async (tx) => {
+      try {
+        // Delete existing pieces for lot
+        await tx.delete(inwardSchema.inward_pieces).where(eq(inwardSchema.inward_pieces.lot_id, lotId));
+
+        const insertedPieces: any[] = [];
+        for (const p of batchDto.pieces) {
+          const g = parseFloat(p.gross_weight_kg);
+          const t = parseFloat(p.tare_weight_kg);
+          const l = parseFloat(p.measured_length_m);
+          const net = g - t;
+          const barcode = `ROLL-${lot.lot_id}-${p.piece_number.trim()}`;
+
+          const payload = {
+            lot_id: lotId,
+            piece_number: p.piece_number.trim(),
+            gross_weight_kg: g.toFixed(3),
+            tare_weight_kg: t.toFixed(3),
+            net_weight_kg: net.toFixed(3),
+            measured_length_m: l.toFixed(3),
+            barcode,
+            status: 'ACTIVE',
+            lineage_status: 'ACTIVE',
+          };
+
+          const res = await tx.insert(inwardSchema.inward_pieces).values(payload as any).returning();
+          insertedPieces.push(res[0]);
+        }
+
+        await this.auditService.logTx(tx, {
+          userId,
+          action: 'INWARD_PIECES_BATCH_SAVED',
+          entityType: 'inward_pieces',
+          entityId: lotId,
+          newData: insertedPieces,
+        });
+
+        return insertedPieces;
+      } catch (error: any) {
+        if (error.code === '23505') {
+          throw new ConflictException('Duplicate piece number or barcode in batch');
+        }
+        throw error;
+      }
+    });
+  }
+
   async findPiecesForLot(lotId: string) {
     await this.findOneLot(lotId);
     return this.db.select().from(inwardSchema.inward_pieces).where(eq(inwardSchema.inward_pieces.lot_id, lotId));
   }
 
   async createShadeSplit(lotId: string, createDto: CreateShadeSplitDto, userId: string) {
-    const allocated = parseFloat(createDto.allocated_meters);
-    if (isNaN(allocated) || allocated <= 0) {
-      throw new BadRequestException('Allocated meters must be positive');
-    }
-
     return await this.db.transaction(async (tx) => {
       // Row-level lock on inward_lots row
       const lockedLotResult = await tx
@@ -204,17 +883,62 @@ export class InwardService implements OnModuleInit {
       }
 
       const lot = lockedLotResult[0];
+      if (!lot.quality_id) {
+        throw new BadRequestException('Cannot create shade split on a parent stock receipt. Please select a child quality lot.');
+      }
       const remainingUnassigned = parseFloat(lot.remaining_unassigned_meters);
 
-      if (allocated > remainingUnassigned) {
-        throw new BadRequestException('Allocated meters exceed remaining unassigned meters');
+      let targetColorId = createDto.color_id;
+      let recipe: any = null;
+
+      // Recipe/Lab Trial is mandatory
+      if (!createDto.recipe_id) {
+        throw new BadRequestException('Recipe/Lab Trial is required');
+      }
+
+      const recipeResult = await tx
+        .select()
+        .from(recipesSchema.recipes)
+        .where(eq(recipesSchema.recipes.id, createDto.recipe_id));
+
+      if (recipeResult.length > 0) {
+        recipe = recipeResult[0];
+      } else {
+        const trialResult = await tx
+          .select()
+          .from(labSchema.lab_trials)
+          .where(eq(labSchema.lab_trials.id, createDto.recipe_id));
+        if (trialResult.length > 0) {
+          recipe = trialResult[0];
+        } else {
+          throw new NotFoundException('Recipe or Lab Trial not found');
+        }
+      }
+
+      // Validate recipe compatibility for master recipes
+      if (
+        recipe.recipe_id &&
+        recipe.recipe_id.startsWith('REC-') &&
+        (
+          recipe.customer_id !== lot.customer_id ||
+          recipe.weaver_id !== lot.weaver_id ||
+          recipe.quality_id !== lot.quality_id
+        )
+      ) {
+        throw new ConflictException('INCOMPATIBLE_RECIPE: Recipe customer, weaver, or fabric quality does not match inward lot');
+      }
+
+      targetColorId = recipe.color_id || targetColorId;
+
+      if (!targetColorId) {
+        throw new BadRequestException('Color or compatible Recipe must be provided');
       }
 
       // Fetch color to derive shade code
       const colorResult = await tx
         .select()
         .from(mastersSchema.colors)
-        .where(eq(mastersSchema.colors.id, createDto.color_id));
+        .where(eq(mastersSchema.colors.id, targetColorId));
 
       if (colorResult.length === 0) {
         throw new NotFoundException('Color not found');
@@ -222,6 +946,94 @@ export class InwardService implements OnModuleInit {
 
       const color = colorResult[0];
       const shadeCode = `SHD-${lot.lot_id}-${color.color_code}`;
+
+      // Lock all pieces of this lot
+      const pieceQuery = tx
+        .select()
+        .from(inwardSchema.inward_pieces)
+        .where(eq(inwardSchema.inward_pieces.lot_id, lotId));
+      const lotPiecesRaw = typeof (pieceQuery as any)?.for === 'function' ? await (pieceQuery as any).for('update') : await pieceQuery;
+      const lotPieces = Array.isArray(lotPiecesRaw) ? lotPiecesRaw : [];
+
+      // Fetch existing allocations across all pieces of this lot
+      let existingAllocations: any[] = [];
+      if (lotPieces.length > 0) {
+        const pieceIds = lotPieces.map((p) => p.id);
+        const allocQuery = tx
+          .select()
+          .from(inwardSchema.shade_split_pieces)
+          .where(inArray(inwardSchema.shade_split_pieces.piece_id, pieceIds));
+        const allocRes = await allocQuery;
+        existingAllocations = Array.isArray(allocRes) ? allocRes : [];
+      }
+
+      // Compute allocation map per piece
+      const pieceAllocMap = new Map<string, number>();
+      for (const p of lotPieces) {
+        const allocSum = existingAllocations
+          .filter((a) => a && a.piece_id === p.id)
+          .reduce((sum, a) => sum + parseFloat(a.allocated_meters || '0'), 0);
+        pieceAllocMap.set(p.id, allocSum);
+      }
+
+      // Extract selected roll IDs
+      let selectedPieceIds: string[] = [];
+      if (createDto.roll_ids && createDto.roll_ids.length > 0) {
+        selectedPieceIds = createDto.roll_ids;
+      } else if (createDto.roll_allocations && createDto.roll_allocations.length > 0) {
+        selectedPieceIds = createDto.roll_allocations.map((a) => a.piece_id);
+      }
+
+      const allocationsToInsert: { piece_id: string; allocated_meters: string }[] = [];
+      let totalAllocatedFromRolls = 0;
+
+      if (selectedPieceIds.length > 0) {
+        for (const pieceId of selectedPieceIds) {
+          const piece = lotPieces.find((p) => p.id === pieceId);
+          if (!piece) {
+            throw new BadRequestException(`Physical roll ${pieceId} does not belong to inward lot ${lot.lot_id}`);
+          }
+
+          // Exclusivity & Concurrency Enforcement
+          const currentAlloc = pieceAllocMap.get(piece.id) || 0;
+          if (currentAlloc > 0.0001) {
+            throw new ConflictException(
+              `CONFLICT: Roll "${piece.piece_number}" is already allocated to another Shade Split.`
+            );
+          }
+
+          const rollLength = parseFloat(piece.measured_length_m);
+          if (rollLength <= 0) {
+            throw new BadRequestException(`Roll ${piece.piece_number} measured length must be positive`);
+          }
+
+          // Whole-roll allocation: entire measured length is allocated
+          totalAllocatedFromRolls += rollLength;
+          pieceAllocMap.set(piece.id, currentAlloc + rollLength);
+
+          allocationsToInsert.push({
+            piece_id: piece.id,
+            allocated_meters: piece.measured_length_m,
+          });
+        }
+      } else if (lotPieces.length > 0) {
+        throw new BadRequestException('Please select at least one physical roll to allocate to this Shade Split.');
+      } else {
+        // Fallback for legacy lot with zero registered physical rolls
+        totalAllocatedFromRolls = parseFloat(createDto.allocated_meters || '0');
+      }
+
+      const allocated = totalAllocatedFromRolls;
+      if (isNaN(allocated) || allocated <= 0) {
+        throw new BadRequestException('Total allocated meters must be positive');
+      }
+
+      if (allocated > remainingUnassigned + 0.0001) {
+        throw new BadRequestException(
+          `Allocated meters (${allocated.toFixed(3)}m) exceed remaining unassigned meters (${remainingUnassigned.toFixed(3)}m) on this quality lot`
+        );
+      }
+
       const newRemaining = (remainingUnassigned - allocated).toFixed(3);
 
       // Atomically update lot remaining_unassigned_meters
@@ -236,31 +1048,532 @@ export class InwardService implements OnModuleInit {
       // Insert shade_splits record
       const splitPayload = {
         lot_id: lotId,
-        color_id: createDto.color_id,
+        color_id: targetColorId,
         shade_code: shadeCode,
-        allocated_meters: createDto.allocated_meters,
-        remaining_meters: createDto.allocated_meters,
+        allocated_meters: allocated.toFixed(3),
+        remaining_meters: recipe ? '0.000' : allocated.toFixed(3),
         status: 'PENDING',
       };
 
       const splitResult = await tx.insert(inwardSchema.shade_splits).values(splitPayload as any).returning();
       const newSplit = splitResult[0];
 
-      // Write transactional audit log
+      // Insert shade_split_pieces records
+      const insertedAllocations: any[] = [];
+      for (const alloc of allocationsToInsert) {
+        const res = await tx
+          .insert(inwardSchema.shade_split_pieces)
+          .values({
+            shade_split_id: newSplit.id,
+            piece_id: alloc.piece_id,
+            allocated_meters: alloc.allocated_meters,
+          } as any)
+          .returning();
+        insertedAllocations.push(res[0]);
+      }
+
+      // Write transactional audit log for Shade Split
       await this.auditService.logTx(tx, {
         userId,
         action: 'SHADE_SPLIT_CREATED',
         entityType: 'shade_splits',
         entityId: newSplit.id,
-        newData: newSplit,
+        newData: {
+          ...newSplit,
+          roll_allocations: insertedAllocations,
+        },
       });
 
-      return newSplit;
+      let createdProgram: any = null;
+
+      // Automatically create Program if recipe is provided
+      if (recipe) {
+        const isRecipeApproved = recipe.status === 'ACTIVE' || recipe.status === 'APPROVED';
+        const programStatus = isRecipeApproved ? 'PENDING_ALLOTMENT' : 'PENDING_RECIPE_APPROVAL';
+        const firstStepStatus = isRecipeApproved ? 'PENDING_ALLOTMENT' : 'PENDING_RECIPE_APPROVAL';
+
+        const now = new Date();
+        const dateStr = this.formatDatePrefix();
+        const seqResult = await tx.execute(sql`SELECT 'PRG-' || ${dateStr} || '-' || lpad(nextval('program_id_seq')::text, 4, '0') as code`);
+        const firstRow = (seqResult && seqResult[0]) ? (seqResult[0] as any) : null;
+        const programCode = firstRow?.code || `PRG-${dateStr}-0001`;
+
+        let expectedCompletionDate: string;
+        if (createDto.expected_completion_date) {
+          expectedCompletionDate = createDto.expected_completion_date.split('T')[0];
+        } else {
+          const futureDate = new Date();
+          futureDate.setDate(futureDate.getDate() + 7);
+          expectedCompletionDate = futureDate.toISOString().split('T')[0];
+        }
+
+        const insertedPrograms = await tx.insert(programsSchema.programs).values({
+          program_id: programCode,
+          lot_id: lot.id,
+          shade_split_id: newSplit.id,
+          recipe_id: recipe.id,
+          assigned_shade_meters: createDto.allocated_meters || allocated.toFixed(3),
+          expected_completion_date: expectedCompletionDate,
+          status: programStatus,
+          priority: createDto.priority ?? 0,
+          created_by: userId,
+          version: 1,
+        } as any).returning();
+        createdProgram = insertedPrograms[0];
+
+        // Fetch recipe steps
+        const steps = await tx
+          .select({
+            sequence_no: recipesSchema.recipe_steps.sequence_no,
+            process_id: recipesSchema.recipe_steps.process_id,
+            required_machine_class: mastersSchema.processes.required_machine_class,
+          })
+          .from(recipesSchema.recipe_steps)
+          .innerJoin(mastersSchema.processes, eq(recipesSchema.recipe_steps.process_id, mastersSchema.processes.id))
+          .where(
+            or(
+              eq(recipesSchema.recipe_steps.recipe_id, recipe.id),
+              eq(recipesSchema.recipe_steps.lab_trial_id, recipe.id)
+            )
+          )
+          .orderBy(recipesSchema.recipe_steps.sequence_no);
+
+        if (steps.length > 0) {
+          const programStepsToInsert = steps.map((s, idx) => ({
+            program_id: createdProgram.id,
+            sequence_no: s.sequence_no,
+            process_id: s.process_id,
+            recipe_revision_no: recipe.revision_no || 1,
+            required_machine_class: s.required_machine_class,
+            status: (idx === 0) ? firstStepStatus : 'PENDING',
+          }));
+
+          await tx.insert(programsSchema.program_steps).values(programStepsToInsert as any);
+        }
+
+        await this.auditService.logTx(tx, {
+          userId,
+          action: 'PROGRAM_CREATED',
+          entityType: 'programs',
+          entityId: createdProgram.id,
+          newData: createdProgram,
+          result: 'SUCCESS',
+        });
+      }
+
+      return {
+        ...newSplit,
+        roll_allocations: insertedAllocations,
+        program: createdProgram,
+      };
+    }).then((res) => {
+      if (res.program && res.program.status === 'PENDING_ALLOTMENT') {
+        this.planningGateway.emitToRoom('planning', 'PROGRAM_CREATED', {
+          programId: res.program.id,
+          programCode: res.program.program_id,
+          shadeSplitId: res.program.shade_split_id,
+          status: 'PENDING_ALLOTMENT',
+        });
+      }
+      return res;
+    });
+  }
+
+  async updateShadeSplit(lotId: string, splitId: string, updateDto: UpdateShadeSplitDto, userId: string) {
+    return await this.db.transaction(async (tx) => {
+      // Row-level lock on lot
+      const lockedLotResult = await tx
+        .select()
+        .from(inwardSchema.inward_lots)
+        .where(eq(inwardSchema.inward_lots.id, lotId))
+        .for('update');
+
+      if (lockedLotResult.length === 0) {
+        throw new NotFoundException('Inward lot not found');
+      }
+
+      const lot = lockedLotResult[0];
+
+      // Lock target shade split
+      const lockedSplitResult = await tx
+        .select()
+        .from(inwardSchema.shade_splits)
+        .where(and(eq(inwardSchema.shade_splits.id, splitId), eq(inwardSchema.shade_splits.lot_id, lotId)))
+        .for('update');
+
+      if (lockedSplitResult.length === 0) {
+        throw new NotFoundException('Shade split not found');
+      }
+
+      const oldSplit = lockedSplitResult[0];
+
+      if (oldSplit.status !== 'PENDING') {
+        throw new ConflictException(`Only PENDING shade splits can be edited (current status: ${oldSplit.status})`);
+      }
+
+      const oldAllocated = parseFloat(oldSplit.allocated_meters);
+
+      // Effective lot balance available before this split was created
+      const effectiveLotRemaining = parseFloat(lot.remaining_unassigned_meters) + oldAllocated;
+
+      // Color and shade code resolution
+      const targetColorId = updateDto.color_id || oldSplit.color_id;
+      let shadeCode = oldSplit.shade_code;
+
+      if (updateDto.color_id && updateDto.color_id !== oldSplit.color_id) {
+        const colorResult = await tx
+          .select()
+          .from(mastersSchema.colors)
+          .where(eq(mastersSchema.colors.id, updateDto.color_id));
+
+        if (colorResult.length === 0) {
+          throw new NotFoundException('Color not found');
+        }
+
+        const color = colorResult[0];
+        shadeCode = `SHD-${lot.lot_id}-${color.color_code}`;
+      }
+
+      // Lock all pieces of this lot
+      const pieceQuery = tx
+        .select()
+        .from(inwardSchema.inward_pieces)
+        .where(eq(inwardSchema.inward_pieces.lot_id, lotId));
+      const lotPiecesRaw = typeof (pieceQuery as any)?.for === 'function' ? await (pieceQuery as any).for('update') : await pieceQuery;
+      const lotPieces = Array.isArray(lotPiecesRaw) ? lotPiecesRaw : [];
+
+      // Fetch existing allocations across all pieces EXCEPT this split's allocations
+      let otherAllocations: any[] = [];
+      if (lotPieces.length > 0) {
+        const pieceIds = lotPieces.map((p) => p.id);
+        const allPieceAllocations = (await tx
+          .select()
+          .from(inwardSchema.shade_split_pieces)
+          .where(inArray(inwardSchema.shade_split_pieces.piece_id, pieceIds))) || [];
+        if (Array.isArray(allPieceAllocations)) {
+          otherAllocations = allPieceAllocations.filter((a) => a && a.shade_split_id !== splitId);
+        }
+      }
+
+      // Extract selected roll IDs
+      let selectedPieceIds: string[] = [];
+      if (updateDto.roll_ids && updateDto.roll_ids.length > 0) {
+        selectedPieceIds = updateDto.roll_ids;
+      } else if (updateDto.roll_allocations && updateDto.roll_allocations.length > 0) {
+        selectedPieceIds = updateDto.roll_allocations.map((a) => a.piece_id);
+      }
+
+      const allocationsToInsert: { piece_id: string; allocated_meters: string }[] = [];
+      let totalAllocatedFromRolls = 0;
+
+      if (selectedPieceIds.length > 0) {
+        for (const pieceId of selectedPieceIds) {
+          const piece = lotPieces.find((p) => p.id === pieceId);
+          if (!piece) {
+            throw new BadRequestException(`Piece ${pieceId} does not belong to inward lot ${lot.lot_id}`);
+          }
+
+          // Check if allocated to other shade splits
+          const isAllocatedToOther = otherAllocations.some((a) => a.piece_id === piece.id);
+          if (isAllocatedToOther) {
+            throw new ConflictException(
+              `CONFLICT: Roll "${piece.piece_number}" is already allocated to another Shade Split.`
+            );
+          }
+
+          const rollLength = parseFloat(piece.measured_length_m);
+          totalAllocatedFromRolls += rollLength;
+          allocationsToInsert.push({
+            piece_id: piece.id,
+            allocated_meters: piece.measured_length_m,
+          });
+        }
+      } else if (lotPieces.length > 0 && (updateDto.roll_ids || updateDto.roll_allocations)) {
+        throw new BadRequestException('Please select at least one physical roll for this Shade Split.');
+      } else {
+        totalAllocatedFromRolls = updateDto.allocated_meters ? parseFloat(updateDto.allocated_meters) : oldAllocated;
+      }
+
+      const newAllocated = totalAllocatedFromRolls;
+      if (isNaN(newAllocated) || newAllocated <= 0) {
+        throw new BadRequestException('Allocated meters must be positive');
+      }
+
+      if (newAllocated > effectiveLotRemaining + 0.0001) {
+        throw new BadRequestException(
+          `Allocated meters (${newAllocated.toFixed(3)}m) exceeds lot available unassigned balance (${effectiveLotRemaining.toFixed(3)}m)`
+        );
+      }
+
+      // Reconcile and update lot remaining_unassigned_meters
+      const newRemaining = (effectiveLotRemaining - newAllocated).toFixed(3);
+      await tx
+        .update(inwardSchema.inward_lots)
+        .set({
+          remaining_unassigned_meters: newRemaining,
+          updated_at: new Date(),
+        })
+        .where(eq(inwardSchema.inward_lots.id, lotId));
+
+      // Delete old shade_split_pieces records for this split
+      await tx
+        .delete(inwardSchema.shade_split_pieces)
+        .where(eq(inwardSchema.shade_split_pieces.shade_split_id, splitId));
+
+      // Insert new shade_split_pieces records
+      const insertedAllocations: any[] = [];
+      for (const alloc of allocationsToInsert) {
+        const res = await tx
+          .insert(inwardSchema.shade_split_pieces)
+          .values({
+            shade_split_id: splitId,
+            piece_id: alloc.piece_id,
+            allocated_meters: alloc.allocated_meters,
+          } as any)
+          .returning();
+        insertedAllocations.push(res[0]);
+      }
+
+      // Update shade_splits row
+      const updatePayload = {
+        color_id: targetColorId,
+        shade_code: shadeCode,
+        allocated_meters: newAllocated.toFixed(3),
+        remaining_meters: newAllocated.toFixed(3),
+        updated_at: new Date(),
+      };
+
+      const updatedSplitResult = await tx
+        .update(inwardSchema.shade_splits)
+        .set(updatePayload as any)
+        .where(eq(inwardSchema.shade_splits.id, splitId))
+        .returning();
+
+      // Update associated programs meters if unallocated
+      await tx
+        .update(programsSchema.programs)
+        .set({
+          assigned_shade_meters: newAllocated.toFixed(3),
+          updated_at: new Date(),
+        })
+        .where(
+          and(
+            eq(programsSchema.programs.shade_split_id, splitId),
+            inArray(programsSchema.programs.status, ['PENDING_ALLOTMENT', 'PENDING_RECIPE_APPROVAL', 'BLOCKED'])
+          )
+        );
+
+      const updatedSplit = updatedSplitResult[0];
+
+      // Audit log
+      await this.auditService.logTx(tx, {
+        userId,
+        action: 'SHADE_SPLIT_UPDATED',
+        entityType: 'shade_splits',
+        entityId: splitId,
+        oldData: oldSplit,
+        newData: {
+          ...updatedSplit,
+          roll_allocations: insertedAllocations,
+        },
+      });
+
+      return {
+        ...updatedSplit,
+        roll_allocations: insertedAllocations,
+      };
+    });
+  }
+
+  async deleteShadeSplit(lotId: string, splitId: string, userId: string) {
+    return await this.db.transaction(async (tx) => {
+      // Row-level lock on lot
+      const lockedLotResult = await tx
+        .select()
+        .from(inwardSchema.inward_lots)
+        .where(eq(inwardSchema.inward_lots.id, lotId))
+        .for('update');
+
+      if (lockedLotResult.length === 0) {
+        throw new NotFoundException('Inward lot not found');
+      }
+
+      const lot = lockedLotResult[0];
+
+      // Lock target shade split
+      const lockedSplitResult = await tx
+        .select()
+        .from(inwardSchema.shade_splits)
+        .where(and(eq(inwardSchema.shade_splits.id, splitId), eq(inwardSchema.shade_splits.lot_id, lotId)))
+        .for('update');
+
+      if (lockedSplitResult.length === 0) {
+        throw new NotFoundException('Shade split not found');
+      }
+
+      const split = lockedSplitResult[0];
+
+      if (split.status !== 'PENDING') {
+        throw new ConflictException(`Only PENDING shade splits can be deleted (current status: ${split.status})`);
+      }
+
+      // Fetch roll allocations for audit log
+      const oldAllocations = await tx
+        .select()
+        .from(inwardSchema.shade_split_pieces)
+        .where(eq(inwardSchema.shade_split_pieces.shade_split_id, splitId));
+
+      // Check and delete any associated unallocated programs
+      const associatedPrograms = await tx
+        .select()
+        .from(programsSchema.programs)
+        .where(eq(programsSchema.programs.shade_split_id, splitId));
+
+      for (const prog of associatedPrograms) {
+        if (
+          prog.status !== 'PENDING_ALLOTMENT' &&
+          prog.status !== 'PENDING_RECIPE_APPROVAL' &&
+          prog.status !== 'BLOCKED'
+        ) {
+          throw new ConflictException(
+            `Cannot delete shade split because associated program ${prog.program_id} is in status ${prog.status}`
+          );
+        }
+
+        // Delete program steps
+        await tx
+          .delete(programsSchema.program_steps)
+          .where(eq(programsSchema.program_steps.program_id, prog.id));
+
+        // Delete program
+        await tx
+          .delete(programsSchema.programs)
+          .where(eq(programsSchema.programs.id, prog.id));
+
+        // Audit log program deletion
+        await this.auditService.logTx(tx, {
+          userId,
+          action: 'PROGRAM_DELETED',
+          entityType: 'programs',
+          entityId: prog.id,
+          oldData: prog,
+        });
+      }
+
+      // Calculate restored unassigned balance
+      const restoredUnassigned = (parseFloat(lot.remaining_unassigned_meters) + parseFloat(split.allocated_meters)).toFixed(3);
+
+      // Update lot remaining_unassigned_meters
+      await tx
+        .update(inwardSchema.inward_lots)
+        .set({
+          remaining_unassigned_meters: restoredUnassigned,
+          updated_at: new Date(),
+        })
+        .where(eq(inwardSchema.inward_lots.id, lotId));
+
+      // Delete shade_split_pieces allocations
+      await tx
+        .delete(inwardSchema.shade_split_pieces)
+        .where(eq(inwardSchema.shade_split_pieces.shade_split_id, splitId));
+
+      // Delete shade split record
+      await tx
+        .delete(inwardSchema.shade_splits)
+        .where(eq(inwardSchema.shade_splits.id, splitId));
+
+      // Audit log
+      await this.auditService.logTx(tx, {
+        userId,
+        action: 'SHADE_SPLIT_DELETED',
+        entityType: 'shade_splits',
+        entityId: splitId,
+        oldData: {
+          ...split,
+          roll_allocations: oldAllocations,
+        },
+      });
+
+      return {
+        message: 'Shade split deleted and meters successfully restored',
+        deleted_shade_split_id: splitId,
+        restored_meters: split.allocated_meters,
+        remaining_unassigned_meters: restoredUnassigned,
+      };
     });
   }
 
   async findShadeSplitsForLot(lotId: string) {
-    await this.findOneLot(lotId);
-    return this.db.select().from(inwardSchema.shade_splits).where(eq(inwardSchema.shade_splits.lot_id, lotId));
+    const lot = await this.findOneLot(lotId);
+    return lot.shade_splits || [];
+  }
+
+  async removeLot(lotId: string, userId: string) {
+    return await this.db.transaction(async (tx) => {
+      const existing = await tx.select().from(inwardSchema.inward_lots).where(eq(inwardSchema.inward_lots.id, lotId));
+      if (existing.length === 0) throw new NotFoundException('Inward lot not found');
+
+      const lot = existing[0];
+
+      // Check if this is a parent stock receipt
+      const childLots = await tx.select().from(inwardSchema.inward_lots).where(eq(inwardSchema.inward_lots.parent_lot_id, lotId));
+      if (childLots.length > 0) {
+        const childIds = childLots.map((c) => c.id);
+        const [pieces, splits, programs, outward] = await Promise.all([
+          tx.select({ id: inwardSchema.inward_pieces.id }).from(inwardSchema.inward_pieces).where(inArray(inwardSchema.inward_pieces.lot_id, childIds)),
+          tx.select({ id: inwardSchema.shade_splits.id }).from(inwardSchema.shade_splits).where(inArray(inwardSchema.shade_splits.lot_id, childIds)),
+          tx.select({ id: programsSchema.programs.id }).from(programsSchema.programs).where(inArray(programsSchema.programs.lot_id, childIds)),
+          tx.select({ id: outwardSchema.outward_bills.id }).from(outwardSchema.outward_bills).where(inArray(outwardSchema.outward_bills.lot_id, childIds)),
+        ]);
+
+        const refCounts: string[] = [];
+        if (pieces.length > 0) refCounts.push(`${pieces.length} physical piece(s)`);
+        if (splits.length > 0) refCounts.push(`${splits.length} shade split(s)`);
+        if (programs.length > 0) refCounts.push(`${programs.length} program(s)`);
+        if (outward.length > 0) refCounts.push(`${outward.length} outward bill(s)`);
+
+        if (refCounts.length > 0) {
+          throw new ConflictException(`Cannot delete parent inward receipt because child quality lots have ${refCounts.join(', ')}.`);
+        }
+
+        // Delete child inventory movements and children
+        await tx.delete(inventorySchema.inventory_movements).where(inArray(inventorySchema.inventory_movements.lot_id, childIds));
+        await tx.delete(inwardSchema.inward_lots).where(inArray(inwardSchema.inward_lots.id, childIds));
+      } else {
+        // Standalone lot or child lot
+        const [pieces, splits, programs, outward] = await Promise.all([
+          tx.select({ id: inwardSchema.inward_pieces.id }).from(inwardSchema.inward_pieces).where(eq(inwardSchema.inward_pieces.lot_id, lotId)),
+          tx.select({ id: inwardSchema.shade_splits.id }).from(inwardSchema.shade_splits).where(eq(inwardSchema.shade_splits.lot_id, lotId)),
+          tx.select({ id: programsSchema.programs.id }).from(programsSchema.programs).where(eq(programsSchema.programs.lot_id, lotId)),
+          tx.select({ id: outwardSchema.outward_bills.id }).from(outwardSchema.outward_bills).where(eq(outwardSchema.outward_bills.lot_id, lotId)),
+        ]);
+
+        const refCounts: string[] = [];
+        if (pieces.length > 0) refCounts.push(`${pieces.length} physical piece(s)`);
+        if (splits.length > 0) refCounts.push(`${splits.length} shade split(s)`);
+        if (programs.length > 0) refCounts.push(`${programs.length} program(s)`);
+        if (outward.length > 0) refCounts.push(`${outward.length} outward bill(s)`);
+
+        if (refCounts.length > 0) {
+          throw new ConflictException(`Cannot delete inward lot because it has ${refCounts.join(', ')}.`);
+        }
+
+        // Delete inventory movements if any draft exists
+        await tx.delete(inventorySchema.inventory_movements).where(eq(inventorySchema.inventory_movements.lot_id, lotId));
+      }
+
+      const deleted = await tx.delete(inwardSchema.inward_lots).where(eq(inwardSchema.inward_lots.id, lotId)).returning();
+
+      await this.auditService.logTx(tx, {
+        userId,
+        action: 'DELETE_INWARD_LOT',
+        entityType: 'inward_lots',
+        entityId: lotId,
+        oldData: lot,
+        newData: null,
+      });
+
+      return { success: true, message: 'Inward lot deleted successfully', deleted: deleted[0] };
+    });
   }
 }

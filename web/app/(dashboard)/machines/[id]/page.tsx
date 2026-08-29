@@ -6,12 +6,24 @@ import { useRouter, useParams } from 'next/navigation';
 import { api } from '@/lib/api';
 import Link from 'next/link';
 
+const DEFAULT_MACHINE_CLASSES = [
+  'JET_DYEING',
+  'JIGGER',
+  'STENTER',
+  'PADDING_MANGLE',
+  'DRYER',
+  'CALENDER',
+  'COMPACTOR',
+  'SINGEING',
+];
+
 export default function EditMachinePage() {
   const router = useRouter();
   const params = useParams();
   const id = params.id as string;
 
   const [formData, setFormData] = useState<any>({});
+  const [machineClasses, setMachineClasses] = useState<string[]>(DEFAULT_MACHINE_CLASSES);
   const [codeValue, setCodeValue] = useState('');
   const [version, setVersion] = useState<number | undefined>(undefined);
   const [loading, setLoading] = useState(true);
@@ -19,6 +31,15 @@ export default function EditMachinePage() {
   const [error, setError] = useState('');
 
   useEffect(() => {
+    api.get('/machines/classes')
+      .then((res: any) => {
+        if (Array.isArray(res.data) && res.data.length > 0) {
+          const names = res.data.map((c: any) => c.class_name || c.name || c).filter(Boolean);
+          setMachineClasses(Array.from(new Set([...DEFAULT_MACHINE_CLASSES, ...names])));
+        }
+      })
+      .catch(() => {});
+
     if (id) {
       api.get(`/machines/${id}`)
         .then((res: any) => {
@@ -123,14 +144,11 @@ export default function EditMachinePage() {
             required
           >
             <option value="">-- Select machine class --</option>
-            <option value="JET_DYEING">JET_DYEING</option>
-            <option value="JIGGER">JIGGER</option>
-            <option value="STENTER">STENTER</option>
-            <option value="PADDING_MANGLE">PADDING_MANGLE</option>
-            <option value="DRYER">DRYER</option>
-            <option value="CALENDER">CALENDER</option>
-            <option value="COMPACTOR">COMPACTOR</option>
-            <option value="SINGEING">SINGEING</option>
+            {machineClasses.map((mc) => (
+              <option key={mc} value={mc}>
+                {mc}
+              </option>
+            ))}
           </select>
         </div>
         <div>

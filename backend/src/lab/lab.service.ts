@@ -5,17 +5,23 @@ import * as labSchema from '../drizzle/schema/lab.schema';
 import * as recipesSchema from '../drizzle/schema/recipes.schema';
 import * as mastersSchema from '../drizzle/schema/masters.schema';
 import * as chemicalsSchema from '../drizzle/schema/chemicals.schema';
-import { eq, and, sql, inArray } from 'drizzle-orm';
+import * as auditSchema from '../drizzle/schema/audit.schema';
+import { eq, and, or, sql, inArray } from 'drizzle-orm';
 import { CreateLabTrialDto } from './dto/create-lab-trial.dto';
 import { UpdateLabTrialDto } from './dto/update-lab-trial.dto';
 import { CreateTrialStepDto } from './dto/create-trial-step.dto';
+import { UpdateTrialStepDto } from './dto/update-trial-step.dto';
 import { CreateStepChemicalDto } from './dto/create-step-chemical.dto';
+import { DuplicateTrialDto } from './dto/duplicate-trial.dto';
 import { AuditService } from '../audit/audit.service';
+
+import * as programsSchema from '../drizzle/schema/programs.schema';
+import * as inwardSchema from '../drizzle/schema/inward.schema';
 
 @Injectable()
 export class LabService implements OnModuleInit {
   constructor(
-    @Inject(DRIZZLE) private db: PostgresJsDatabase<typeof labSchema & typeof recipesSchema & typeof mastersSchema & typeof chemicalsSchema>,
+    @Inject(DRIZZLE) private db: PostgresJsDatabase<typeof labSchema & typeof recipesSchema & typeof mastersSchema & typeof chemicalsSchema & typeof auditSchema & typeof programsSchema & typeof inwardSchema>,
     private auditService: AuditService
   ) {}
 
@@ -36,7 +42,8 @@ export class LabService implements OnModuleInit {
   }
 
   async createTrial(createDto: CreateLabTrialDto, userId: string) {
-    const density = parseFloat(createDto.color_density_percent);
+    const densityStr = createDto.color_density_percent || '0.00';
+    const density = parseFloat(densityStr);
     if (isNaN(density) || density < 0 || density > 100) {
       throw new BadRequestException('Color density percent must be between 0 and 100');
     }
@@ -73,7 +80,7 @@ export class LabService implements OnModuleInit {
           quality_id: createDto.quality_id,
           color_id: createDto.color_id,
           target_color: createDto.target_color,
-          color_density_percent: createDto.color_density_percent,
+          color_density_percent: densityStr,
           lab_assistant_id: userId,
           status: 'PENDING',
         };
@@ -81,15 +88,67 @@ export class LabService implements OnModuleInit {
         const result = await tx.insert(labSchema.lab_trials).values(trialPayload as any).returning();
         const newTrial = result[0];
 
+        // Also create a recipe record with PENDING status
+        await tx.insert(recipesSchema.recipes).values({
+          id: newTrial.id,
+          recipe_id: generatedLabProcessId,
+          customer_id: createDto.customer_id,
+          weaver_id: createDto.weaver_id,
+          quality_id: createDto.quality_id,
+          color_id: createDto.color_id,
+          revision_no: 1,
+          status: 'PENDING',
+        } as any);
+
+        // Insert initial steps if provided
+        const createdSteps: any[] = [];
+        if (createDto.steps && Array.isArray(createDto.steps) && createDto.steps.length > 0) {
+          for (let i = 0; i < createDto.steps.length; i++) {
+            const stepDto = createDto.steps[i];
+            const stepPayload = {
+              lab_trial_id: newTrial.id,
+              recipe_id: newTrial.id,
+              revision_no: 1,
+              sequence_no: stepDto.sequence_no || (i + 1),
+              process_id: stepDto.process_id,
+              temperature_target: stepDto.temperature_target || null,
+              ramp_rate: stepDto.ramp_rate || null,
+              dwell_time: stepDto.dwell_time || null,
+            };
+
+            const stepRes = await tx.insert(recipesSchema.recipe_steps).values(stepPayload as any).returning();
+            const createdStep = stepRes[0];
+
+            if (stepDto.chemicals && Array.isArray(stepDto.chemicals) && stepDto.chemicals.length > 0) {
+              const createdChems: any[] = [];
+              for (const chem of stepDto.chemicals) {
+                const chemRes = await tx.insert(recipesSchema.recipe_chemicals).values({
+                  recipe_step_id: createdStep.id,
+                  chemical_id: chem.chemical_id,
+                  dosage: chem.dosage,
+                  unit: chem.unit,
+                } as any).returning();
+                createdChems.push(chemRes[0]);
+              }
+              createdSteps.push({ ...createdStep, chemicals: createdChems });
+            } else {
+              createdSteps.push(createdStep);
+            }
+          }
+        }
+
         await this.auditService.logTx(tx, {
           userId,
           action: 'LAB_TRIAL_CREATED',
           entityType: 'lab_trials',
           entityId: newTrial.id,
-          newData: newTrial,
+          newData: { ...newTrial, steps: createdSteps },
         });
 
-        return newTrial;
+        return {
+          ...newTrial,
+          steps: createdSteps,
+        };
       } catch (error: any) {
         if (error.code === '23505') {
           throw new ConflictException('Lab Process ID already exists');
@@ -111,16 +170,38 @@ export class LabService implements OnModuleInit {
 
     const steps = await this.findStepsForTrial(id);
 
+    // Retrieve latest rejection reason from audit logs
+    const auditLogs = await this.db
+      .select({
+        action: auditSchema.audit_logs.action,
+        created_at: auditSchema.audit_logs.created_at,
+        new_data: auditSchema.audit_logs.new_data,
+      })
+      .from(auditSchema.audit_logs)
+      .where(
+        and(
+          eq(auditSchema.audit_logs.entity_type, 'lab_trials'),
+          eq(auditSchema.audit_logs.entity_id, id),
+          eq(auditSchema.audit_logs.action, 'LAB_TRIAL_REJECTED')
+        )
+      )
+      .orderBy(sql`${auditSchema.audit_logs.created_at} DESC`);
+
+    const latestRejection = auditLogs.length > 0 ? auditLogs[0] : null;
+    const latestRejectionReason = (latestRejection?.new_data as any)?.rejection_reason || null;
+
     return {
       ...trialResult[0],
       steps,
+      latest_rejection_reason: latestRejectionReason,
+      rejection_history: auditLogs,
     };
   }
 
   async updateTrial(id: string, updateDto: UpdateLabTrialDto, userId: string) {
     const existing = await this.findOneTrial(id);
-    if (existing.status !== 'PENDING') {
-      throw new BadRequestException('Only PENDING lab trials can be updated');
+    if (existing.status !== 'PENDING' && existing.status !== 'REJECTED') {
+      throw new BadRequestException('Only PENDING or REJECTED lab trials can be updated');
     }
 
     if (updateDto.color_density_percent !== undefined) {
@@ -151,10 +232,151 @@ export class LabService implements OnModuleInit {
     });
   }
 
+  async resubmitTrial(trialId: string, userId: string) {
+    const trial = await this.findOneTrial(trialId);
+    if (trial.status !== 'REJECTED') {
+      throw new BadRequestException('Only REJECTED lab trials can be resubmitted for approval');
+    }
+
+    return await this.db.transaction(async (tx) => {
+      const result = await tx
+        .update(labSchema.lab_trials)
+        .set({
+          status: 'PENDING',
+          updated_at: new Date(),
+        })
+        .where(eq(labSchema.lab_trials.id, trialId))
+        .returning();
+
+      await tx
+        .update(recipesSchema.recipes)
+        .set({
+          status: 'PENDING',
+          updated_at: new Date(),
+        })
+        .where(eq(recipesSchema.recipes.id, trialId));
+
+      await this.auditService.logTx(tx, {
+        userId,
+        action: 'LAB_TRIAL_RESUBMITTED',
+        entityType: 'lab_trials',
+        entityId: trialId,
+        oldData: trial,
+        newData: result[0],
+      });
+
+      return result[0];
+    });
+  }
+
+  async duplicateTrial(trialId: string, dto: DuplicateTrialDto, userId: string) {
+    const sourceTrial = await this.findOneTrial(trialId);
+    const sourceSteps = await this.findStepsForTrial(trialId);
+
+    const customerId = dto.customer_id || sourceTrial.customer_id;
+    const weaverId = dto.weaver_id || sourceTrial.weaver_id;
+    const qualityId = dto.quality_id || sourceTrial.quality_id;
+    const colorId = dto.color_id || sourceTrial.color_id;
+    const targetColor = dto.target_color || `${sourceTrial.target_color} (Copy)`;
+    const colorDensityPercent = dto.color_density_percent || sourceTrial.color_density_percent || '0.00';
+
+    if (!customerId || !weaverId || !qualityId || !colorId) {
+      throw new BadRequestException('Duplicate trial requires customer, weaver, quality, and color binding');
+    }
+
+    const existingRecipe = await this.db
+      .select()
+      .from(recipesSchema.recipes)
+      .where(
+        and(
+          eq(recipesSchema.recipes.customer_id, customerId),
+          eq(recipesSchema.recipes.weaver_id, weaverId),
+          eq(recipesSchema.recipes.quality_id, qualityId),
+          eq(recipesSchema.recipes.color_id, colorId),
+          eq(recipesSchema.recipes.status, 'ACTIVE')
+        )
+      );
+
+    if (existingRecipe.length > 0) {
+      throw new ConflictException('An active master recipe already exists for this Customer + Weaver + Quality + Color combination');
+    }
+
+    return await this.db.transaction(async (tx) => {
+      const dateStr = this.formatDatePrefix();
+      const seqResult = await tx.execute(sql`SELECT 'LAB-' || ${dateStr} || '-' || lpad(nextval('lab_process_id_seq')::text, 4, '0') as code`);
+      const firstRow = (seqResult && seqResult[0]) ? (seqResult[0] as any) : null;
+      const generatedLabProcessId = firstRow?.code || `LAB-${dateStr}-0001`;
+
+      const trialPayload = {
+        lab_process_id: generatedLabProcessId,
+        customer_id: customerId,
+        weaver_id: weaverId,
+        quality_id: qualityId,
+        color_id: colorId,
+        target_color: targetColor,
+        color_density_percent: colorDensityPercent,
+        lab_assistant_id: userId,
+        status: 'PENDING',
+      };
+
+      const newTrialRes = await tx.insert(labSchema.lab_trials).values(trialPayload as any).returning();
+      const newTrial = newTrialRes[0];
+
+      const clonedSteps: any[] = [];
+      for (const step of sourceSteps) {
+        const stepPayload = {
+          lab_trial_id: newTrial.id,
+          recipe_id: null,
+          revision_no: 1,
+          sequence_no: step.sequence_no,
+          process_id: step.process_id,
+          temperature_target: step.temperature_target,
+          ramp_rate: step.ramp_rate,
+          dwell_time: step.dwell_time,
+        };
+
+        const clonedStepRes = await tx.insert(recipesSchema.recipe_steps).values(stepPayload as any).returning();
+        const clonedStep = clonedStepRes[0];
+
+        const clonedChems: any[] = [];
+        if (step.chemicals && Array.isArray(step.chemicals)) {
+          for (const chem of step.chemicals) {
+            const chemRes = await tx.insert(recipesSchema.recipe_chemicals).values({
+              recipe_step_id: clonedStep.id,
+              chemical_id: chem.chemical_id,
+              dosage: chem.dosage,
+              unit: chem.unit,
+            } as any).returning();
+            clonedChems.push(chemRes[0]);
+          }
+        }
+
+        clonedSteps.push({ ...clonedStep, chemicals: clonedChems });
+      }
+
+      await this.auditService.logTx(tx, {
+        userId,
+        action: 'LAB_TRIAL_CREATED',
+        entityType: 'lab_trials',
+        entityId: newTrial.id,
+        newData: {
+          ...newTrial,
+          steps: clonedSteps,
+          duplicated_from_trial_id: sourceTrial.lab_process_id,
+        },
+      });
+
+      return {
+        ...newTrial,
+        steps: clonedSteps,
+      };
+    });
+  }
+
   async addStep(trialId: string, createDto: CreateTrialStepDto, userId: string) {
     const trial = await this.findOneTrial(trialId);
-    if (trial.status !== 'PENDING') {
-      throw new BadRequestException('Steps can only be added to PENDING lab trials');
+    if (trial.status !== 'PENDING' && trial.status !== 'REJECTED') {
+      throw new BadRequestException('Steps can only be added to PENDING or REJECTED lab trials');
     }
 
     const processResult = await this.db
@@ -181,42 +403,195 @@ export class LabService implements OnModuleInit {
       const result = await tx.insert(recipesSchema.recipe_steps).values(stepPayload as any).returning();
       const newStep = result[0];
 
+      const createdChems: any[] = [];
+      if (createDto.chemicals && Array.isArray(createDto.chemicals) && createDto.chemicals.length > 0) {
+        for (const chem of createDto.chemicals) {
+          const chemRes = await tx.insert(recipesSchema.recipe_chemicals).values({
+            recipe_step_id: newStep.id,
+            chemical_id: chem.chemical_id,
+            dosage: chem.dosage,
+            unit: chem.unit,
+          } as any).returning();
+          createdChems.push(chemRes[0]);
+        }
+      }
+
       await this.auditService.logTx(tx, {
         userId,
         action: 'LAB_TRIAL_STEP_ADDED',
         entityType: 'recipe_steps',
         entityId: newStep.id,
-        newData: newStep,
+        newData: { ...newStep, chemicals: createdChems },
       });
 
-      return newStep;
+      return { ...newStep, chemicals: createdChems };
+    });
+  }
+
+  async updateStep(trialId: string, stepId: string, updateDto: UpdateTrialStepDto, userId: string) {
+    const trial = await this.findOneTrial(trialId);
+    if (trial.status !== 'PENDING' && trial.status !== 'REJECTED') {
+      throw new BadRequestException('Steps can only be updated on PENDING or REJECTED lab trials');
+    }
+
+    const stepResult = await this.db
+      .select()
+      .from(recipesSchema.recipe_steps)
+      .where(eq(recipesSchema.recipe_steps.id, stepId));
+
+    if (stepResult.length === 0 || stepResult[0].lab_trial_id !== trialId) {
+      throw new NotFoundException('Step not found on this lab trial');
+    }
+
+    if (updateDto.process_id) {
+      const processResult = await this.db
+        .select()
+        .from(mastersSchema.processes)
+        .where(eq(mastersSchema.processes.id, updateDto.process_id));
+
+      if (processResult.length === 0) {
+        throw new NotFoundException('Process not found');
+      }
+    }
+
+    return await this.db.transaction(async (tx) => {
+      const updateData: any = {};
+      if (updateDto.sequence_no !== undefined) updateData.sequence_no = updateDto.sequence_no;
+      if (updateDto.process_id !== undefined) updateData.process_id = updateDto.process_id;
+      if (updateDto.temperature_target !== undefined) updateData.temperature_target = updateDto.temperature_target || null;
+      if (updateDto.ramp_rate !== undefined) updateData.ramp_rate = updateDto.ramp_rate || null;
+      if (updateDto.dwell_time !== undefined) updateData.dwell_time = updateDto.dwell_time || null;
+
+      let result = [stepResult[0]];
+      if (Object.keys(updateData).length > 0) {
+        result = await tx
+          .update(recipesSchema.recipe_steps)
+          .set(updateData)
+          .where(eq(recipesSchema.recipe_steps.id, stepId))
+          .returning();
+      }
+
+      if (updateDto.chemicals !== undefined) {
+        await tx.delete(recipesSchema.recipe_chemicals).where(eq(recipesSchema.recipe_chemicals.recipe_step_id, stepId));
+        if (Array.isArray(updateDto.chemicals) && updateDto.chemicals.length > 0) {
+          for (const chem of updateDto.chemicals) {
+            await tx.insert(recipesSchema.recipe_chemicals).values({
+              recipe_step_id: stepId,
+              chemical_id: chem.chemical_id,
+              dosage: chem.dosage,
+              unit: chem.unit,
+            } as any);
+          }
+        }
+      }
+
+      await this.auditService.logTx(tx, {
+        userId,
+        action: 'LAB_TRIAL_STEP_UPDATED',
+        entityType: 'recipe_steps',
+        entityId: stepId,
+        oldData: stepResult[0],
+        newData: result[0],
+      });
+
+      return result[0];
+    });
+  }
+
+  async reorderSteps(trialId: string, stepIds: string[], userId: string) {
+    const trial = await this.findOneTrial(trialId);
+    if (trial.status !== 'PENDING' && trial.status !== 'REJECTED') {
+      throw new BadRequestException('Steps can only be reordered on PENDING or REJECTED lab trials');
+    }
+
+    const existingSteps = await this.db
+      .select()
+      .from(recipesSchema.recipe_steps)
+      .where(eq(recipesSchema.recipe_steps.lab_trial_id, trialId));
+
+    const existingIds = new Set(existingSteps.map((s) => s.id));
+    for (const sId of stepIds) {
+      if (!existingIds.has(sId)) {
+        throw new BadRequestException(`Step ${sId} does not belong to lab trial ${trialId}`);
+      }
+    }
+
+    return await this.db.transaction(async (tx) => {
+      const updatedList: any[] = [];
+      for (let i = 0; i < stepIds.length; i++) {
+        const stepId = stepIds[i];
+        const res = await tx
+          .update(recipesSchema.recipe_steps)
+          .set({ sequence_no: i + 1 })
+          .where(eq(recipesSchema.recipe_steps.id, stepId))
+          .returning();
+        if (res[0]) updatedList.push(res[0]);
+      }
+
+      await this.auditService.logTx(tx, {
+        userId,
+        action: 'LAB_TRIAL_STEPS_REORDERED',
+        entityType: 'lab_trials',
+        entityId: trialId,
+        newData: { step_ids: stepIds },
+      });
+
+      return updatedList;
     });
   }
 
   async findStepsForTrial(trialId: string) {
     const steps = await this.db
-      .select()
+      .select({
+        id: recipesSchema.recipe_steps.id,
+        recipe_id: recipesSchema.recipe_steps.recipe_id,
+        lab_trial_id: recipesSchema.recipe_steps.lab_trial_id,
+        revision_no: recipesSchema.recipe_steps.revision_no,
+        sequence_no: recipesSchema.recipe_steps.sequence_no,
+        process_id: recipesSchema.recipe_steps.process_id,
+        temperature_target: recipesSchema.recipe_steps.temperature_target,
+        ramp_rate: recipesSchema.recipe_steps.ramp_rate,
+        dwell_time: recipesSchema.recipe_steps.dwell_time,
+        process_name: mastersSchema.processes.process_name,
+        process_code: mastersSchema.processes.process_code,
+        visual_icon: mastersSchema.processes.visual_icon,
+        required_machine_class: mastersSchema.processes.required_machine_class,
+        applicable_parameters: mastersSchema.processes.applicable_parameters,
+      })
       .from(recipesSchema.recipe_steps)
-      .where(eq(recipesSchema.recipe_steps.lab_trial_id, trialId));
+      .leftJoin(mastersSchema.processes, eq(recipesSchema.recipe_steps.process_id, mastersSchema.processes.id))
+      .where(eq(recipesSchema.recipe_steps.lab_trial_id, trialId))
+      .orderBy(sql`${recipesSchema.recipe_steps.sequence_no} ASC`);
 
     if (steps.length === 0) return [];
 
     const stepIds = steps.map((s) => s.id);
     const chemicals = await this.db
-      .select()
+      .select({
+        id: recipesSchema.recipe_chemicals.id,
+        recipe_step_id: recipesSchema.recipe_chemicals.recipe_step_id,
+        chemical_id: recipesSchema.recipe_chemicals.chemical_id,
+        dosage: recipesSchema.recipe_chemicals.dosage,
+        unit: recipesSchema.recipe_chemicals.unit,
+        chemical_name: chemicalsSchema.chemicals.chemical_name,
+        chemical_code: chemicalsSchema.chemicals.chemical_code,
+      })
       .from(recipesSchema.recipe_chemicals)
+      .leftJoin(chemicalsSchema.chemicals, eq(recipesSchema.recipe_chemicals.chemical_id, chemicalsSchema.chemicals.id))
       .where(inArray(recipesSchema.recipe_chemicals.recipe_step_id, stepIds));
+
+    const safeChems = Array.isArray(chemicals) ? chemicals : [];
 
     return steps.map((step) => ({
       ...step,
-      chemicals: chemicals.filter((c) => c.recipe_step_id === step.id),
+      chemicals: safeChems.filter((c) => c.recipe_step_id === step.id),
     }));
   }
 
   async addChemicalToStep(trialId: string, stepId: string, createDto: CreateStepChemicalDto, userId: string) {
     const trial = await this.findOneTrial(trialId);
-    if (trial.status !== 'PENDING') {
-      throw new BadRequestException('Chemicals can only be added to PENDING lab trials');
+    if (trial.status !== 'PENDING' && trial.status !== 'REJECTED') {
+      throw new BadRequestException('Chemicals can only be added to PENDING or REJECTED lab trials');
     }
 
     const stepResult = await this.db
@@ -260,10 +635,43 @@ export class LabService implements OnModuleInit {
     });
   }
 
+  async removeChemicalFromStep(trialId: string, stepId: string, chemicalId: string, userId: string) {
+    const trial = await this.findOneTrial(trialId);
+    if (trial.status !== 'PENDING' && trial.status !== 'REJECTED') {
+      throw new BadRequestException('Chemicals can only be removed from PENDING or REJECTED lab trials');
+    }
+
+    return await this.db.transaction(async (tx) => {
+      const deleted = await tx
+        .delete(recipesSchema.recipe_chemicals)
+        .where(
+          and(
+            eq(recipesSchema.recipe_chemicals.recipe_step_id, stepId),
+            eq(recipesSchema.recipe_chemicals.id, chemicalId)
+          )
+        )
+        .returning();
+
+      if (deleted.length === 0) {
+        throw new NotFoundException('Chemical not found on this step');
+      }
+
+      await this.auditService.logTx(tx, {
+        userId,
+        action: 'RECIPE_CHEMICAL_REMOVED',
+        entityType: 'recipe_chemicals',
+        entityId: chemicalId,
+        oldData: deleted[0],
+      });
+
+      return { message: 'Chemical removed successfully' };
+    });
+  }
+
   async removeStep(trialId: string, stepId: string, userId: string) {
     const trial = await this.findOneTrial(trialId);
-    if (trial.status !== 'PENDING') {
-      throw new BadRequestException('Steps can only be removed from PENDING lab trials');
+    if (trial.status !== 'PENDING' && trial.status !== 'REJECTED') {
+      throw new BadRequestException('Steps can only be removed from PENDING or REJECTED lab trials');
     }
 
     const stepResult = await this.db
@@ -293,6 +701,62 @@ export class LabService implements OnModuleInit {
       });
 
       return { message: 'Step removed successfully' };
+    });
+  }
+
+  async deleteTrial(trialId: string, userId: string) {
+    const trial = await this.findOneTrial(trialId);
+    if (!trial) {
+      throw new NotFoundException('Lab trial not found');
+    }
+
+    if (trial.status === 'APPROVED') {
+      throw new ConflictException('Approved lab trials cannot be deleted as they form core production history');
+    }
+
+    return await this.db.transaction(async (tx) => {
+      // Check references in programs
+      const programsWithRecipe = await tx.select({ id: programsSchema.programs.id }).from(programsSchema.programs).where(
+        or(
+          eq(programsSchema.programs.recipe_id, trialId),
+          trial.lab_process_id ? eq(programsSchema.programs.recipe_id, trial.lab_process_id) : sql`1=0`
+        )
+      );
+
+      if (programsWithRecipe.length > 0) {
+        throw new ConflictException(
+          `Cannot delete lab trial because it is referenced by ${programsWithRecipe.length} production program(s).`
+        );
+      }
+
+      // Find all steps
+      const steps = await tx.select({ id: recipesSchema.recipe_steps.id }).from(recipesSchema.recipe_steps).where(eq(recipesSchema.recipe_steps.lab_trial_id, trialId));
+      for (const step of steps) {
+        await tx.delete(recipesSchema.recipe_chemicals).where(eq(recipesSchema.recipe_chemicals.recipe_step_id, step.id));
+      }
+      await tx.delete(recipesSchema.recipe_steps).where(eq(recipesSchema.recipe_steps.lab_trial_id, trialId));
+
+      // If draft recipe placeholder exists, delete it
+      await tx.delete(recipesSchema.recipes).where(
+        or(
+          eq(recipesSchema.recipes.id, trialId),
+          trial.lab_process_id ? eq(recipesSchema.recipes.recipe_id, trial.lab_process_id) : sql`1=0`
+        )
+      );
+
+      // Delete lab trial
+      const deleted = await tx.delete(labSchema.lab_trials).where(eq(labSchema.lab_trials.id, trialId)).returning();
+
+      await this.auditService.logTx(tx, {
+        userId,
+        action: 'DELETE_LAB_TRIAL',
+        entityType: 'lab_trials',
+        entityId: trialId,
+        oldData: trial,
+        newData: null,
+      });
+
+      return { success: true, message: 'Lab trial deleted successfully', deleted: deleted[0] };
     });
   }
 }

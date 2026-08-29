@@ -1,8 +1,8 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 "use client";
 
-import { useEffect, useState } from 'react';
-import { useRouter } from 'next/navigation';
+import { useEffect, useState, Suspense } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { api } from '@/lib/api';
 import Link from 'next/link';
 
@@ -12,8 +12,12 @@ interface Role {
   name: string;
 }
 
-export default function NewUserPage() {
+function NewUserContent() {
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const returnUrl = searchParams.get('returnUrl');
+  const targetKey = searchParams.get('targetKey');
+
   const [formData, setFormData] = useState({
     username: '',
     password: '',
@@ -51,8 +55,15 @@ export default function NewUserPage() {
         role_id: formData.role_id || undefined,
       };
 
-      await api.post('/users', payload);
-      router.push('/users');
+      const res = await api.post('/users', payload);
+      if (returnUrl) {
+        const delim = returnUrl.includes('?') ? '&' : '?';
+        router.push(
+          `${returnUrl}${delim}created_entity_id=${res.data.id}&target_key=${encodeURIComponent(targetKey || '')}`
+        );
+      } else {
+        router.push('/users');
+      }
     } catch (err: any) {
       if (err.response?.status === 409) {
         setError('Conflict: Username already exists.');
@@ -71,11 +82,15 @@ export default function NewUserPage() {
     setFormData({ ...formData, [e.target.name]: e.target.value });
   };
 
+  const cancelHref = returnUrl || '/users';
+
   return (
     <div className="p-6 max-w-2xl mx-auto">
       <div className="flex justify-between items-center mb-6">
         <h1 className="text-2xl font-bold text-slate-900">Add New User</h1>
-        <Link href="/users" className="text-blue-600 hover:underline font-medium">Back to Users</Link>
+        <Link href={cancelHref} className="text-blue-600 hover:underline font-medium">
+          {returnUrl ? '← Return to Form' : 'Back to Users'}
+        </Link>
       </div>
 
       {error && (
@@ -164,7 +179,7 @@ export default function NewUserPage() {
             {submitting ? 'Creating User...' : 'Create User'}
           </button>
           <Link
-            href="/users"
+            href={cancelHref}
             className="px-4 py-2 bg-slate-100 text-slate-700 font-medium rounded hover:bg-slate-200 text-center w-full transition border border-slate-300"
           >
             Cancel
@@ -172,5 +187,13 @@ export default function NewUserPage() {
         </div>
       </form>
     </div>
+  );
+}
+
+export default function NewUserPage() {
+  return (
+    <Suspense fallback={<div className="p-8 text-center text-slate-500">Loading form...</div>}>
+      <NewUserContent />
+    </Suspense>
   );
 }

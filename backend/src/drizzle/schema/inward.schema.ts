@@ -4,6 +4,7 @@ import { users } from './security.schema';
 
 export const inward_lots = pgTable('inward_lots', {
   id: uuid('id').primaryKey().defaultRandom(),
+  parent_lot_id: uuid('parent_lot_id'),
   lot_id: varchar('lot_id', { length: 32 }).notNull().unique(),
   inward_type: varchar('inward_type', { length: 32 }).notNull(),
   voucher_number: varchar('voucher_number', { length: 64 }),
@@ -45,3 +46,12 @@ export const shade_splits = pgTable('shade_splits', {
   created_at: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updated_at: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 });
+
+export const shade_split_pieces = pgTable('shade_split_pieces', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  shade_split_id: uuid('shade_split_id').references(() => shade_splits.id, { onDelete: 'cascade' }).notNull(),
+  piece_id: uuid('piece_id').references(() => inward_pieces.id).notNull(),
+  allocated_meters: numeric('allocated_meters', { precision: 14, scale: 3 }).notNull(),
+  created_at: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+});
+

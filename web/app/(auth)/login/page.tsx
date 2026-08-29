@@ -44,14 +44,17 @@ export default function LoginPage() {
     <div className="flex items-center justify-center min-h-screen bg-slate-100">
       <div className="p-8 bg-white shadow-xl rounded-xl w-full max-w-md border border-slate-200">
         <h1 className="text-2xl font-bold text-center mb-6 text-slate-900">Mill Master MES</h1>
-        <form onSubmit={handleSubmit} className="space-y-4">
+        <form onSubmit={handleSubmit} className="space-y-4" autoComplete="off">
           <div>
             <label className="block text-sm font-semibold text-slate-700">Username</label>
             <input
               type="text"
+              name="username"
+              id="username"
               value={username}
               onChange={(e) => setUsername(e.target.value)}
               required
+              autoComplete="off"
               className="mt-1 block w-full px-3 py-2 border border-slate-300 rounded-md shadow-sm text-slate-900 bg-white focus:outline-none focus:ring-blue-500 focus:border-blue-500"
             />
           </div>
@@ -59,9 +62,12 @@ export default function LoginPage() {
             <label className="block text-sm font-semibold text-slate-700">Password</label>
             <input
               type="password"
+              name="password"
+              id="password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               required
+              autoComplete="new-password"
               className="mt-1 block w-full px-3 py-2 border border-slate-300 rounded-md shadow-sm text-slate-900 bg-white focus:outline-none focus:ring-blue-500 focus:border-blue-500"
             />
           </div>

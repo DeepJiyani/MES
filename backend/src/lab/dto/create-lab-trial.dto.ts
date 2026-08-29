@@ -1,4 +1,6 @@
-import { IsString, IsNotEmpty, IsUUID } from 'class-validator';
+import { IsString, IsNotEmpty, IsUUID, IsOptional, IsArray, ValidateNested } from 'class-validator';
+import { Type } from 'class-transformer';
+import { CreateTrialStepDto } from './create-trial-step.dto';
 
 export class CreateLabTrialDto {
   @IsNotEmpty()
@@ -21,7 +23,13 @@ export class CreateLabTrialDto {
   @IsString()
   target_color: string;
 
-  @IsNotEmpty()
+  @IsOptional()
   @IsString()
-  color_density_percent: string;
+  color_density_percent?: string;
+
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => CreateTrialStepDto)
+  steps?: CreateTrialStepDto[];
 }

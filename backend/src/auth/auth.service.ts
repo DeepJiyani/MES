@@ -85,10 +85,10 @@ export class AuthService {
     const accessPayload = { username: user.username, sub: user.id, role: user.roleCode, token_type: 'access' };
     const refreshPayload = { username: user.username, sub: user.id, role: user.roleCode, token_type: 'refresh' };
 
-    const access_token = this.jwtService.sign(accessPayload, { expiresIn: '15m' });
-    const refresh_token = this.jwtService.sign(refreshPayload, { expiresIn: '7d' });
+    const access_token = this.jwtService.sign(accessPayload);
+    const refresh_token = this.jwtService.sign(refreshPayload);
 
-    await this.redis.set(`refresh_token:${user.id}`, refresh_token, 'EX', 7 * 24 * 60 * 60);
+    await this.redis.set(`refresh_token:${user.id}`, refresh_token);
 
     return {
       access_token,
@@ -125,10 +125,10 @@ export class AuthService {
     const accessPayload = { username: payload.username, sub: payload.sub, role: payload.role, token_type: 'access' };
     const newRefreshPayload = { username: payload.username, sub: payload.sub, role: payload.role, token_type: 'refresh' };
 
-    const new_access_token = this.jwtService.sign(accessPayload, { expiresIn: '15m' });
-    const new_refresh_token = this.jwtService.sign(newRefreshPayload, { expiresIn: '7d' });
+    const new_access_token = this.jwtService.sign(accessPayload);
+    const new_refresh_token = this.jwtService.sign(newRefreshPayload);
 
-    await this.redis.set(`refresh_token:${payload.sub}`, new_refresh_token, 'EX', 7 * 24 * 60 * 60);
+    await this.redis.set(`refresh_token:${payload.sub}`, new_refresh_token);
 
     await this.auditService.log({
       userId: payload.sub,

@@ -1,12 +1,17 @@
-import { Controller, Get, Post, Body, Param, UseGuards } from '@nestjs/common';
+import { Controller, Get, Post, Put, Delete, Body, Param, UseGuards } from '@nestjs/common';
 import { InwardService } from './inward.service';
 import { CreateInwardLotDto } from './dto/create-inward-lot.dto';
+import { CreateMultipleInwardLotsDto } from './dto/create-multiple-inward-lots.dto';
 import { CreateInwardPieceDto } from './dto/create-inward-piece.dto';
+import { UpdateInwardPieceDto } from './dto/update-inward-piece.dto';
+import { SavePiecesBatchDto } from './dto/save-pieces-batch.dto';
 import { CreateShadeSplitDto } from './dto/create-shade-split.dto';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
 import { Roles } from '../common/decorators/roles.decorator';
 import { CurrentUser } from '../auth/current-user.decorator';
+
+import { UpdateShadeSplitDto } from './dto/update-shade-split.dto';
 
 @UseGuards(JwtAuthGuard, RolesGuard)
 @Controller('inward-lots')
@@ -17,6 +22,12 @@ export class InwardController {
   @Roles('MILL_MASTER', 'GATE_CLERK')
   createLot(@Body() createDto: CreateInwardLotDto, @CurrentUser() user: any) {
     return this.service.createLot(createDto, user.userId);
+  }
+
+  @Post('bulk')
+  @Roles('MILL_MASTER', 'GATE_CLERK')
+  createMultipleLots(@Body() createDto: CreateMultipleInwardLotsDto, @CurrentUser() user: any) {
+    return this.service.createMultipleLots(createDto, user.userId);
   }
 
   @Get()
@@ -37,6 +48,33 @@ export class InwardController {
     return this.service.addPiece(id, createDto, user.userId);
   }
 
+  @Post(':id/pieces/batch')
+  @Roles('MILL_MASTER', 'GATE_CLERK')
+  savePiecesBatch(@Param('id') id: string, @Body() batchDto: SavePiecesBatchDto, @CurrentUser() user: any) {
+    return this.service.savePiecesBatch(id, batchDto, user.userId);
+  }
+
+  @Put(':id/pieces/:pieceId')
+  @Roles('MILL_MASTER', 'GATE_CLERK')
+  updatePiece(
+    @Param('id') id: string,
+    @Param('pieceId') pieceId: string,
+    @Body() updateDto: UpdateInwardPieceDto,
+    @CurrentUser() user: any
+  ) {
+    return this.service.updatePiece(id, pieceId, updateDto, user.userId);
+  }
+
+  @Delete(':id/pieces/:pieceId')
+  @Roles('MILL_MASTER', 'GATE_CLERK')
+  deletePiece(
+    @Param('id') id: string,
+    @Param('pieceId') pieceId: string,
+    @CurrentUser() user: any
+  ) {
+    return this.service.deletePiece(id, pieceId, user.userId);
+  }
+
   @Get(':id/pieces')
   @Roles('MILL_MASTER', 'GATE_CLERK', 'PRODUCTION_PLANNER')
   findPiecesForLot(@Param('id') id: string) {
@@ -49,9 +87,36 @@ export class InwardController {
     return this.service.createShadeSplit(id, createDto, user.userId);
   }
 
+  @Put(':id/shade-splits/:splitId')
+  @Roles('MILL_MASTER', 'GATE_CLERK')
+  updateShadeSplit(
+    @Param('id') id: string,
+    @Param('splitId') splitId: string,
+    @Body() updateDto: UpdateShadeSplitDto,
+    @CurrentUser() user: any
+  ) {
+    return this.service.updateShadeSplit(id, splitId, updateDto, user.userId);
+  }
+
+  @Delete(':id/shade-splits/:splitId')
+  @Roles('MILL_MASTER', 'GATE_CLERK')
+  deleteShadeSplit(
+    @Param('id') id: string,
+    @Param('splitId') splitId: string,
+    @CurrentUser() user: any
+  ) {
+    return this.service.deleteShadeSplit(id, splitId, user.userId);
+  }
+
   @Get(':id/shade-splits')
   @Roles('MILL_MASTER', 'GATE_CLERK', 'LAB_ASSISTANT', 'PRODUCTION_PLANNER')
   findShadeSplitsForLot(@Param('id') id: string) {
     return this.service.findShadeSplitsForLot(id);
+  }
+
+  @Delete(':id')
+  @Roles('MILL_MASTER', 'GATE_CLERK')
+  removeLot(@Param('id') id: string, @CurrentUser() user: any) {
+    return this.service.removeLot(id, user.userId);
   }
 }

@@ -1,4 +1,5 @@
-import { pgTable, uuid, varchar, text, boolean, numeric, timestamp, integer } from 'drizzle-orm/pg-core';
+import { pgTable, uuid, varchar, text, boolean, numeric, timestamp, integer, jsonb } from 'drizzle-orm/pg-core';
+import { sql } from 'drizzle-orm';
 
 export const customers = pgTable('customers', {
   id: uuid('id').primaryKey().defaultRandom(),
@@ -69,5 +70,36 @@ export const processes = pgTable('processes', {
   required_machine_class: varchar('required_machine_class', { length: 64 }).notNull(),
   primary_objective: text('primary_objective'),
   visual_icon: varchar('visual_icon', { length: 128 }),
+  applicable_parameters: jsonb('applicable_parameters').$type<string[]>().default(sql`'[]'::jsonb`),
   is_active: boolean('is_active').default(true),
 });
+
+export const machineClasses = pgTable('machine_classes', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  class_name: varchar('class_name', { length: 64 }).notNull().unique(),
+  description: text('description'),
+  is_active: boolean('is_active').default(true),
+  created_at: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const technicalParameters = pgTable('technical_parameters', {
+  id: varchar('id', { length: 64 }).primaryKey(),
+  name: varchar('name', { length: 128 }).notNull().unique(),
+  unit: varchar('unit', { length: 32 }).notNull(),
+  data_type: varchar('data_type', { length: 32 }).default('DECIMAL'),
+  category: varchar('category', { length: 32 }).default('MECHANICAL'),
+  description: text('description'),
+  is_custom: boolean('is_custom').default(true),
+  is_active: boolean('is_active').default(true),
+  created_at: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const defectTypes = pgTable('defect_types', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  type_name: varchar('type_name', { length: 128 }).notNull().unique(),
+  description: text('description'),
+  is_active: boolean('is_active').default(true),
+  created_at: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+

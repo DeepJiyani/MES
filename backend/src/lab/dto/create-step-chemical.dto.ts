@@ -1,4 +1,4 @@
-import { IsString, IsNotEmpty, IsUUID, IsIn } from 'class-validator';
+import { IsString, IsNotEmpty, IsUUID, MaxLength } from 'class-validator';
 
 export class CreateStepChemicalDto {
   @IsNotEmpty()
@@ -11,6 +11,8 @@ export class CreateStepChemicalDto {
 
   @IsNotEmpty()
   @IsString()
-  @IsIn(['g/L', '%', 'kg', 'mL'])
+  @MaxLength(32)
   unit: string;
 }
+
+

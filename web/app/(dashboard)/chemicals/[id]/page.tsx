@@ -29,8 +29,8 @@ export default function EditChemicalPage() {
           const initialForm: any = {};
           initialForm['chemical_name'] = data['chemical_name'] || '';
           initialForm['unit'] = data['unit'] || '';
-          initialForm['visual_icon'] = data['visual_icon'] || '';
           initialForm['color_tag'] = data['color_tag'] || '';
+          initialForm['color_code'] = data['color_code'] || '';
           setFormData(initialForm);
         })
         .catch((err: any) => {
@@ -42,12 +42,24 @@ export default function EditChemicalPage() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setSubmitting(true);
     setError('');
 
+    if (formData.color_code && formData.color_code.trim()) {
+      const hexRegex = /^#[0-9A-Fa-f]{6}$/;
+      if (!hexRegex.test(formData.color_code.trim())) {
+        setError('Color code must be a valid 6-digit hexadecimal color code starting with "#" (e.g. #E53935).');
+        return;
+      }
+    }
+
+    setSubmitting(true);
+
     try {
-      const payload = { ...formData };
-      
+      const payload = {
+        ...formData,
+        color_code: formData.color_code?.trim() || undefined,
+        color_tag: formData.color_tag?.trim() || undefined,
+      };
       
       await api.put(`/chemicals/${id}`, payload);
       router.push('/chemicals');
@@ -72,6 +84,10 @@ export default function EditChemicalPage() {
   if (loading) {
     return <div className="p-8 text-center text-slate-500">Loading details...</div>;
   }
+
+  const currentColorHex = formData.color_code && /^#[0-9A-Fa-f]{6}$/.test(formData.color_code)
+    ? formData.color_code
+    : '#E53935';
 
   return (
     <div className="p-6 max-w-2xl mx-auto">
@@ -99,7 +115,6 @@ export default function EditChemicalPage() {
           />
         </div>
 
-        
         <div>
           <label className="block text-sm font-medium text-slate-700 mb-1 capitalize">chemical name *</label>
           <input
@@ -130,26 +145,46 @@ export default function EditChemicalPage() {
           </select>
         </div>
         <div>
-          <label className="block text-sm font-medium text-slate-700 mb-1 capitalize">visual icon</label>
-          <input
-            type="text"
-            name="visual_icon"
-            value={formData['visual_icon'] || ''}
-            onChange={handleChange}
-            className="w-full border border-slate-300 text-slate-900 bg-white rounded p-2 focus:ring-blue-500 focus:border-blue-500"
-            
-          />
-        </div>
-        <div>
           <label className="block text-sm font-medium text-slate-700 mb-1 capitalize">color tag</label>
           <input
             type="text"
             name="color_tag"
             value={formData['color_tag'] || ''}
             onChange={handleChange}
+            placeholder="e.g. Red, Blue, Yellow, Neutral"
             className="w-full border border-slate-300 text-slate-900 bg-white rounded p-2 focus:ring-blue-500 focus:border-blue-500"
-            
           />
+        </div>
+        <div>
+          <label className="block text-sm font-medium text-slate-700 mb-1 capitalize">color code</label>
+          <div className="flex items-center gap-3">
+            <input
+              type="color"
+              value={currentColorHex}
+              onChange={(e) => setFormData({ ...formData, color_code: e.target.value.toUpperCase() })}
+              className="w-10 h-10 p-0.5 border border-slate-300 rounded cursor-pointer bg-white"
+              title="Click to select color visually"
+            />
+            <input
+              type="text"
+              name="color_code"
+              value={formData['color_code'] || ''}
+              onChange={handleChange}
+              placeholder="#E53935"
+              maxLength={7}
+              className="w-36 border border-slate-300 text-slate-900 bg-white rounded p-2 font-mono uppercase focus:ring-blue-500 focus:border-blue-500 text-sm"
+            />
+            {formData['color_code'] && (
+              <button
+                type="button"
+                onClick={() => setFormData({ ...formData, color_code: '' })}
+                className="text-xs text-slate-500 hover:text-red-600 underline"
+              >
+                Clear
+              </button>
+            )}
+          </div>
+          <p className="text-xs text-slate-500 mt-1">Pick a color visually or enter a 6-digit hex code (e.g. #E53935).</p>
         </div>
 
         <div className="pt-4 flex gap-4">

@@ -4,8 +4,14 @@ import { eq, and } from 'drizzle-orm';
 import * as securitySchema from './schema/security.schema';
 import * as hrSchema from './schema/hr.schema';
 import * as argon2 from 'argon2';
+import * as dotenv from 'dotenv';
+import * as path from 'path';
 
-const databaseUrl = process.env.DATABASE_URL || 'postgresql://Deep:2510@localhost:5432/mill_master_mes';
+dotenv.config({ path: path.resolve(__dirname, '../../../.env') });
+dotenv.config({ path: path.resolve(__dirname, '../../.env') });
+dotenv.config();
+
+const databaseUrl = process.env.DATABASE_URL || 'postgresql://postgres:postgres@localhost:5432/mill_master_mes';
 const queryClient = postgres(databaseUrl);
 const db = drizzle(queryClient, {
   schema: {
@@ -43,6 +49,14 @@ const BASELINE_PERMISSIONS = [
   { code: 'hr:read', module: 'hr', action: 'read', description: 'View HR records' },
   { code: 'hr:manage', module: 'hr', action: 'manage', description: 'Manage HR and payroll' },
   { code: 'users:manage', module: 'users', action: 'manage', description: 'Manage user accounts and roles' },
+  { code: 'qc:create', module: 'qc', action: 'create', description: 'Record QC inspection result' },
+  { code: 'qc:release', module: 'qc', action: 'release', description: 'Release a QC hold (MILL_MASTER only)' },
+  { code: 'rework:create', module: 'rework', action: 'create', description: 'Create a rework request' },
+  { code: 'rework:approve', module: 'rework', action: 'approve', description: 'Approve/reject rework (MILL_MASTER only)' },
+  { code: 'breakdowns:create', module: 'breakdowns', action: 'create', description: 'Report a machine breakdown' },
+  { code: 'breakdowns:manage', module: 'breakdowns', action: 'manage', description: 'Reroute and resolve breakdowns' },
+  { code: 'chemicals:request', module: 'chemicals', action: 'request', description: 'Create a chemical requisition' },
+  { code: 'chemicals:fulfill', module: 'chemicals', action: 'fulfill', description: 'Issue/fulfill a chemical requisition' },
 ];
 
 const ROLE_PERMISSIONS_MAP: Record<string, string[]> = {
@@ -55,11 +69,13 @@ const ROLE_PERMISSIONS_MAP: Record<string, string[]> = {
     'billing:read', 'billing:create',
     'hr:read', 'hr:manage',
     'users:manage',
+    'qc:create', 'qc:release', 'rework:create', 'rework:approve',
+    'breakdowns:create', 'breakdowns:manage', 'chemicals:request', 'chemicals:fulfill',
   ],
-  GATE_CLERK: ['masters:read', 'masters:create', 'inwarding:read', 'inwarding:create', 'lab:read', 'billing:read'],
-  LAB_ASSISTANT: ['masters:read', 'lab:read', 'lab:create', 'kanban:read', 'execution:read'],
-  PRODUCTION_PLANNER: ['masters:read', 'lab:read', 'kanban:read', 'kanban:manage', 'execution:read', 'billing:read'],
-  MACHINE_OPERATOR: ['lab:read', 'execution:read', 'execution:execute'],
+  GATE_CLERK: ['masters:read', 'masters:create', 'inwarding:read', 'inwarding:create', 'lab:read', 'billing:read', 'chemicals:fulfill'],
+  LAB_ASSISTANT: ['masters:read', 'lab:read', 'lab:create', 'kanban:read', 'execution:read', 'rework:create'],
+  PRODUCTION_PLANNER: ['masters:read', 'lab:read', 'kanban:read', 'kanban:manage', 'execution:read', 'billing:read', 'qc:create', 'rework:create', 'breakdowns:manage'],
+  MACHINE_OPERATOR: ['lab:read', 'execution:read', 'execution:execute', 'breakdowns:create', 'chemicals:request'],
   DISPATCH_BILLING: ['masters:read', 'execution:read', 'billing:read', 'billing:create'],
   HR_ADMIN: ['masters:read', 'billing:read', 'hr:read', 'hr:manage'],
 };

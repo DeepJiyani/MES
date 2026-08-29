@@ -1,5 +1,4 @@
-import { IsString, IsBoolean, IsOptional, IsNumber, IsNotEmpty } from 'class-validator';
-import { PartialType } from '@nestjs/mapped-types';
+import { IsString, IsBoolean, IsOptional, IsNotEmpty, IsArray } from 'class-validator';
 
 export class CreateProcessDto {
   @IsNotEmpty()
@@ -19,7 +18,11 @@ export class CreateProcessDto {
   visual_icon?: string;
 
   @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  applicable_parameters?: string[];
+
+  @IsOptional()
   @IsBoolean()
   is_active?: boolean;
-
 }

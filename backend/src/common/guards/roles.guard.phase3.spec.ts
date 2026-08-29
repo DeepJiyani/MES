@@ -84,22 +84,22 @@ describe('Phase 3.1 Contract & RBAC Tests', () => {
       expect(propertyNames).toContain('customer_id');
     });
 
-    it('CreateStepChemicalDto validates unit enum allowed values', async () => {
+    it('CreateStepChemicalDto validates unit is required and non-empty', async () => {
       const dto = new CreateStepChemicalDto();
       dto.chemical_id = '123e4567-e89b-12d3-a456-426614174000';
       dto.dosage = '5.0';
-      dto.unit = 'INVALID_UNIT';
+      dto.unit = '';
 
       const errors = await validate(dto);
       expect(errors.length).toBeGreaterThan(0);
       expect(errors[0].property).toBe('unit');
     });
 
-    it('CreateStepChemicalDto passes for valid units (g/L, %, kg, mL)', async () => {
+    it('CreateStepChemicalDto passes for valid and custom dynamic units (g/L, %, ppm, mg/L)', async () => {
       const dto = new CreateStepChemicalDto();
       dto.chemical_id = '123e4567-e89b-12d3-a456-426614174000';
       dto.dosage = '5.0';
-      dto.unit = 'g/L';
+      dto.unit = 'ppm';
 
       const errors = await validate(dto);
       expect(errors.length).toBe(0);

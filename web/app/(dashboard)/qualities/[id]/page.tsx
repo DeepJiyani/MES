@@ -114,7 +114,7 @@ export default function EditQualityPage() {
           />
         </div>
         <div>
-          <label className="block text-sm font-medium text-slate-700 mb-1 capitalize">fiber type</label>
+          <label className="block text-sm font-medium text-slate-700 mb-1 capitalize">fabric type</label>
           <select
             name="fiber_type"
             value={formData['fiber_type'] || ''}
@@ -122,7 +122,7 @@ export default function EditQualityPage() {
             className="w-full border border-slate-300 text-slate-900 bg-white rounded p-2 focus:ring-blue-500 focus:border-blue-500"
             
           >
-            <option value="">-- Select fiber type --</option>
+            <option value="">-- Select fabric type --</option>
             <option value="Polyester">Polyester</option>
             <option value="Cotton">Cotton</option>
             <option value="Viscose">Viscose</option>

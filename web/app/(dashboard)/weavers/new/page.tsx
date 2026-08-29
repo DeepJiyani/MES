@@ -1,12 +1,16 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 "use client";
-import { useState } from 'react';
-import { useRouter } from 'next/navigation';
+import { useState, Suspense } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { api } from '@/lib/api';
 import Link from 'next/link';
 
-export default function NewweaverPage() {
+function NewWeaverContent() {
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const returnUrl = searchParams.get('returnUrl');
+  const targetKey = searchParams.get('targetKey');
+
   const [formData, setFormData] = useState<any>({});
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -18,10 +22,16 @@ export default function NewweaverPage() {
 
     try {
       const payload = { ...formData };
+      const res = await api.post('/weavers', payload);
       
-      
-      await api.post('/weavers', payload);
-      router.push('/weavers');
+      if (returnUrl) {
+        const delim = returnUrl.includes('?') ? '&' : '?';
+        router.push(
+          `${returnUrl}${delim}created_entity_id=${res.data.id}&target_key=${encodeURIComponent(targetKey || '')}`
+        );
+      } else {
+        router.push('/weavers');
+      }
     } catch (err: any) {
       if (err.response?.status === 409) {
         setError(err.response.data?.message || 'Conflict: Record constraint failed.');
@@ -40,11 +50,15 @@ export default function NewweaverPage() {
     setFormData({ ...formData, [e.target.name]: e.target.value });
   };
 
+  const cancelHref = returnUrl || '/weavers';
+
   return (
     <div className="p-6 max-w-2xl mx-auto">
       <div className="flex justify-between items-center mb-6">
-        <h1 className="text-2xl font-bold text-slate-900">New weaver</h1>
-        <Link href="/weavers" className="text-blue-600 hover:underline font-medium">Back to Weavers</Link>
+        <h1 className="text-2xl font-bold text-slate-900">New Weaver</h1>
+        <Link href={cancelHref} className="text-blue-600 hover:underline font-medium">
+          {returnUrl ? '← Return to Form' : 'Back to Weavers'}
+        </Link>
       </div>
 
       {error && (
@@ -55,13 +69,11 @@ export default function NewweaverPage() {
       )}
 
       <form onSubmit={handleSubmit} className="bg-white p-6 rounded shadow border border-slate-200 space-y-4">
-        
         <div>
           <label className="block text-sm font-medium text-slate-700 mb-1 capitalize">weaver name *</label>
           <input
             type="text"
             name="weaver_name"
-            
             onChange={handleChange}
             className="w-full border border-slate-300 text-slate-900 bg-white rounded p-2 focus:ring-blue-500 focus:border-blue-500"
             required
@@ -71,7 +83,6 @@ export default function NewweaverPage() {
           <label className="block text-sm font-medium text-slate-700 mb-1 capitalize">loom type *</label>
           <select
             name="loom_type"
-            
             onChange={handleChange}
             className="w-full border border-slate-300 text-slate-900 bg-white rounded p-2 focus:ring-blue-500 focus:border-blue-500"
             required
@@ -90,7 +101,6 @@ export default function NewweaverPage() {
           <input
             type="text"
             name="city_cluster"
-            
             onChange={handleChange}
             className="w-full border border-slate-300 text-slate-900 bg-white rounded p-2 focus:ring-blue-500 focus:border-blue-500"
             required
@@ -100,10 +110,8 @@ export default function NewweaverPage() {
           <label className="block text-sm font-medium text-slate-700 mb-1 capitalize">quality rating</label>
           <select
             name="quality_rating"
-            
             onChange={handleChange}
             className="w-full border border-slate-300 text-slate-900 bg-white rounded p-2 focus:ring-blue-500 focus:border-blue-500"
-            
           >
             <option value="">-- Select quality rating --</option>
             <option value="A+">A+</option>
@@ -118,10 +126,8 @@ export default function NewweaverPage() {
           <input
             type="text"
             name="specialties"
-            
             onChange={handleChange}
             className="w-full border border-slate-300 text-slate-900 bg-white rounded p-2 focus:ring-blue-500 focus:border-blue-500"
-            
           />
         </div>
         <div>
@@ -129,10 +135,8 @@ export default function NewweaverPage() {
           <input
             type="text"
             name="notes"
-            
             onChange={handleChange}
             className="w-full border border-slate-300 text-slate-900 bg-white rounded p-2 focus:ring-blue-500 focus:border-blue-500"
-            
           />
         </div>
 
@@ -145,7 +149,7 @@ export default function NewweaverPage() {
             {submitting ? 'Saving...' : 'Save weaver'}
           </button>
           <Link
-            href="/weavers"
+            href={cancelHref}
             className="px-4 py-2 bg-slate-100 text-slate-700 font-medium rounded hover:bg-slate-200 text-center w-full transition border border-slate-300"
           >
             Cancel
@@ -153,5 +157,13 @@ export default function NewweaverPage() {
         </div>
       </form>
     </div>
+  );
+}
+
+export default function NewWeaverPage() {
+  return (
+    <Suspense fallback={<div className="p-8 text-center text-slate-500">Loading form...</div>}>
+      <NewWeaverContent />
+    </Suspense>
   );
 }

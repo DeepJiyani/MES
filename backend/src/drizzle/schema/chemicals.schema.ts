@@ -10,6 +10,7 @@ export const chemicals = pgTable('chemicals', {
   unit: varchar('unit', { length: 32 }).notNull(),
   visual_icon: varchar('visual_icon', { length: 128 }),
   color_tag: varchar('color_tag', { length: 32 }),
+  color_code: varchar('color_code', { length: 32 }),
   is_active: boolean('is_active').default(true),
 });
 
@@ -23,5 +24,13 @@ export const chemical_transactions = pgTable('chemical_transactions', {
   execution_id: uuid('execution_id').references(() => process_executions.id),
   requested_by: uuid('requested_by').references(() => users.id),
   fulfilled_by: uuid('fulfilled_by').references(() => users.id),
+  created_at: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const chemicalUnits = pgTable('chemical_units', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  unit_name: varchar('unit_name', { length: 32 }).notNull().unique(),
+  description: varchar('description', { length: 255 }),
+  is_active: boolean('is_active').default(true),
   created_at: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 });

@@ -1,12 +1,16 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 "use client";
-import { useState } from 'react';
-import { useRouter } from 'next/navigation';
+import { useState, Suspense } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { api } from '@/lib/api';
 import Link from 'next/link';
 
-export default function NewqualityPage() {
+function NewQualityContent() {
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const returnUrl = searchParams.get('returnUrl');
+  const targetKey = searchParams.get('targetKey');
+
   const [formData, setFormData] = useState<any>({});
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -18,10 +22,16 @@ export default function NewqualityPage() {
 
     try {
       const payload = { ...formData };
+      const res = await api.post('/qualities', payload);
       
-      
-      await api.post('/qualities', payload);
-      router.push('/qualities');
+      if (returnUrl) {
+        const delim = returnUrl.includes('?') ? '&' : '?';
+        router.push(
+          `${returnUrl}${delim}created_entity_id=${res.data.id}&target_key=${encodeURIComponent(targetKey || '')}`
+        );
+      } else {
+        router.push('/qualities');
+      }
     } catch (err: any) {
       if (err.response?.status === 409) {
         setError(err.response.data?.message || 'Conflict: Record constraint failed.');
@@ -40,11 +50,15 @@ export default function NewqualityPage() {
     setFormData({ ...formData, [e.target.name]: e.target.value });
   };
 
+  const cancelHref = returnUrl || '/qualities';
+
   return (
     <div className="p-6 max-w-2xl mx-auto">
       <div className="flex justify-between items-center mb-6">
-        <h1 className="text-2xl font-bold text-slate-900">New quality</h1>
-        <Link href="/qualities" className="text-blue-600 hover:underline font-medium">Back to Qualities</Link>
+        <h1 className="text-2xl font-bold text-slate-900">New Quality</h1>
+        <Link href={cancelHref} className="text-blue-600 hover:underline font-medium">
+          {returnUrl ? '← Return to Form' : 'Back to Qualities'}
+        </Link>
       </div>
 
       {error && (
@@ -55,28 +69,24 @@ export default function NewqualityPage() {
       )}
 
       <form onSubmit={handleSubmit} className="bg-white p-6 rounded shadow border border-slate-200 space-y-4">
-        
         <div>
           <label className="block text-sm font-medium text-slate-700 mb-1 capitalize">quality name *</label>
           <input
             type="text"
             name="quality_name"
-            
             onChange={handleChange}
             className="w-full border border-slate-300 text-slate-900 bg-white rounded p-2 focus:ring-blue-500 focus:border-blue-500"
             required
           />
         </div>
         <div>
-          <label className="block text-sm font-medium text-slate-700 mb-1 capitalize">fiber type</label>
+          <label className="block text-sm font-medium text-slate-700 mb-1 capitalize">fabric type</label>
           <select
             name="fiber_type"
-            
             onChange={handleChange}
             className="w-full border border-slate-300 text-slate-900 bg-white rounded p-2 focus:ring-blue-500 focus:border-blue-500"
-            
           >
-            <option value="">-- Select fiber type --</option>
+            <option value="">-- Select fabric type --</option>
             <option value="Polyester">Polyester</option>
             <option value="Cotton">Cotton</option>
             <option value="Viscose">Viscose</option>
@@ -91,10 +101,8 @@ export default function NewqualityPage() {
           <input
             type="text"
             name="construction"
-            
             onChange={handleChange}
             className="w-full border border-slate-300 text-slate-900 bg-white rounded p-2 focus:ring-blue-500 focus:border-blue-500"
-            
           />
         </div>
         <div>
@@ -102,10 +110,8 @@ export default function NewqualityPage() {
           <input
             type="number"
             name="width"
-            
             onChange={handleChange}
             className="w-full border border-slate-300 text-slate-900 bg-white rounded p-2 focus:ring-blue-500 focus:border-blue-500"
-            
           />
         </div>
         <div>
@@ -113,10 +119,8 @@ export default function NewqualityPage() {
           <input
             type="number"
             name="weight_gsm"
-            
             onChange={handleChange}
             className="w-full border border-slate-300 text-slate-900 bg-white rounded p-2 focus:ring-blue-500 focus:border-blue-500"
-            
           />
         </div>
         <div>
@@ -124,10 +128,8 @@ export default function NewqualityPage() {
           <input
             type="text"
             name="description"
-            
             onChange={handleChange}
             className="w-full border border-slate-300 text-slate-900 bg-white rounded p-2 focus:ring-blue-500 focus:border-blue-500"
-            
           />
         </div>
 
@@ -140,7 +142,7 @@ export default function NewqualityPage() {
             {submitting ? 'Saving...' : 'Save quality'}
           </button>
           <Link
-            href="/qualities"
+            href={cancelHref}
             className="px-4 py-2 bg-slate-100 text-slate-700 font-medium rounded hover:bg-slate-200 text-center w-full transition border border-slate-300"
           >
             Cancel
@@ -148,5 +150,13 @@ export default function NewqualityPage() {
         </div>
       </form>
     </div>
+  );
+}
+
+export default function NewQualityPage() {
+  return (
+    <Suspense fallback={<div className="p-8 text-center text-slate-500">Loading form...</div>}>
+      <NewQualityContent />
+    </Suspense>
   );
 }

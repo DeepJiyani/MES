@@ -1,44 +1,70 @@
-import { Controller, Get, Post, Body, Put, Patch, Param, UseGuards } from '@nestjs/common';
+import { Controller, Get, Post, Body, Put, Patch, Delete, Param, UseGuards } from '@nestjs/common';
 import { ChemicalsService } from './chemicals.service';
 import { CreateChemicalDto } from './dto/create-chemical.dto';
 import { UpdateChemicalDto } from './dto/update-chemical.dto';
+import { CreateChemicalUnitDto } from './dto/create-chemical-unit.dto';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
 import { Roles } from '../common/decorators/roles.decorator';
 import { CurrentUser } from '../auth/current-user.decorator';
 
 @UseGuards(JwtAuthGuard, RolesGuard)
-@Controller('chemicals')
+@Controller()
 export class ChemicalsController {
   constructor(private readonly service: ChemicalsService) {}
 
-  @Post()
+  @Get(['chemicals/units', 'chemical-units'])
+  @Roles('MILL_MASTER', 'GATE_CLERK', 'LAB_ASSISTANT', 'PRODUCTION_PLANNER', 'DISPATCH_BILLING', 'HR_ADMIN')
+  findAllUnits() {
+    return this.service.findAllUnits();
+  }
+
+  @Post(['chemicals/units', 'chemical-units'])
+  @Roles('MILL_MASTER', 'LAB_ASSISTANT', 'PRODUCTION_PLANNER')
+  createUnit(@Body() createDto: CreateChemicalUnitDto, @CurrentUser() user: any) {
+    return this.service.createUnit(createDto.unit_name, createDto.description, user?.userId);
+  }
+
+  @Post('chemicals')
   @Roles('MILL_MASTER')
   create(@Body() createDto: CreateChemicalDto, @CurrentUser() user: any) {
     return this.service.create(createDto, user.userId);
   }
 
-  @Get()
+  @Get('chemicals')
   @Roles('MILL_MASTER', 'GATE_CLERK', 'LAB_ASSISTANT', 'PRODUCTION_PLANNER', 'DISPATCH_BILLING', 'HR_ADMIN')
   findAll() {
     return this.service.findAll();
   }
 
-  @Get(':id')
+  @Get('chemicals/:id')
   @Roles('MILL_MASTER', 'GATE_CLERK', 'LAB_ASSISTANT', 'PRODUCTION_PLANNER', 'DISPATCH_BILLING', 'HR_ADMIN')
   findOne(@Param('id') id: string) {
     return this.service.findOne(id);
   }
 
-  @Put(':id')
+  @Put('chemicals/:id')
   @Roles('MILL_MASTER')
   update(@Param('id') id: string, @Body() updateDto: UpdateChemicalDto, @CurrentUser() user: any) {
     return this.service.update(id, updateDto, user.userId);
   }
 
-  @Patch(':id/deactivate')
+  @Patch('chemicals/:id/deactivate')
   @Roles('MILL_MASTER')
   deactivate(@Param('id') id: string, @CurrentUser() user: any) {
     return this.service.deactivate(id, user.userId);
   }
+
+  @Patch('chemicals/:id/reactivate')
+  @Roles('MILL_MASTER')
+  reactivate(@Param('id') id: string, @CurrentUser() user: any) {
+    return this.service.reactivate(id, user.userId);
+  }
+
+  @Delete('chemicals/:id')
+  @Roles('MILL_MASTER')
+  remove(@Param('id') id: string, @CurrentUser() user: any) {
+    return this.service.remove(id, user.userId);
+  }
 }
+

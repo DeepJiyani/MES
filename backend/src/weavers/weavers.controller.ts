@@ -1,4 +1,4 @@
-import { Controller, Get, Post, Body, Put, Patch, Param, UseGuards } from '@nestjs/common';
+import { Controller, Get, Post, Body, Put, Patch, Delete, Param, UseGuards } from '@nestjs/common';
 import { WeaversService } from './weavers.service';
 import { CreateWeaverDto } from './dto/create-weaver.dto';
 import { UpdateWeaverDto } from './dto/update-weaver.dto';
@@ -40,5 +40,17 @@ export class WeaversController {
   @Roles('MILL_MASTER', 'GATE_CLERK')
   deactivate(@Param('id') id: string, @CurrentUser() user: any) {
     return this.service.deactivate(id, user.userId);
+  }
+
+  @Patch(':id/reactivate')
+  @Roles('MILL_MASTER', 'GATE_CLERK')
+  reactivate(@Param('id') id: string, @CurrentUser() user: any) {
+    return this.service.reactivate(id, user.userId);
+  }
+
+  @Delete(':id')
+  @Roles('MILL_MASTER', 'GATE_CLERK')
+  remove(@Param('id') id: string, @CurrentUser() user: any) {
+    return this.service.remove(id, user.userId);
   }
 }

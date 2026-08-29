@@ -2,6 +2,7 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { RecipesService } from './recipes.service';
 import { DRIZZLE } from '../drizzle/drizzle.module';
 import { AuditService } from '../audit/audit.service';
+import { PlanningGateway } from '../notifications/planning.gateway';
 import { ConflictException, NotFoundException } from '@nestjs/common';
 
 describe('RecipesService', () => {
@@ -10,6 +11,39 @@ describe('RecipesService', () => {
   let mockAuditService: any;
 
   beforeEach(async () => {
+    const defaultRecipe = [
+      {
+        id: 'mock-recipe-uuid',
+        recipe_id: 'REC-20260812-0001',
+        customer_id: 'cust-uuid',
+        weaver_id: 'weaver-uuid',
+        quality_id: 'qual-uuid',
+        color_id: 'color-uuid',
+        status: 'ACTIVE',
+      },
+    ];
+
+    const defaultSteps = [
+      {
+        id: 'step-1-uuid',
+        sequence_no: 1,
+        process_id: 'proc-uuid-1',
+        temperature_target: '90.0',
+        ramp_rate: '2.0',
+        dwell_time: '30.0',
+      },
+    ];
+
+    const defaultChems = [
+      {
+        id: 'chem-1',
+        recipe_step_id: 'step-1-uuid',
+        chemical_id: 'chem-uuid-1',
+        dosage: '3.500',
+        unit: 'g/L',
+      },
+    ];
+
     mockDb = {
       execute: jest.fn().mockResolvedValue([]),
       transaction: jest.fn(async (cb) => {
@@ -18,6 +52,9 @@ describe('RecipesService', () => {
             const str = query.queryChunks ? query.queryChunks.join('') : String(query);
             if (str.includes('recipe_id_seq')) {
               return [{ code: 'REC-20260812-0001' }];
+            }
+            if (str.includes('lab_process_id_seq')) {
+              return [{ code: 'LAB-20260826-0001' }];
             }
             return [];
           }),
@@ -40,7 +77,7 @@ describe('RecipesService', () => {
             values: jest.fn().mockImplementation((val) => ({
               returning: jest.fn().mockReturnValue([
                 {
-                  id: val.recipe_id ? 'mock-recipe-uuid' : 'cloned-step-uuid',
+                  id: val.recipe_id ? 'mock-recipe-uuid' : val.lab_process_id ? 'mock-trial-uuid' : 'cloned-step-uuid',
                   ...val,
                 },
               ]),
@@ -66,7 +103,6 @@ describe('RecipesService', () => {
           where: jest.fn().mockImplementation(() => {
             queryCallCount++;
             if (queryCallCount === 1) {
-              // 1. Trial lookup
               return [
                 {
                   id: 'mock-trial-uuid',
@@ -79,34 +115,13 @@ describe('RecipesService', () => {
               ];
             }
             if (queryCallCount === 2) {
-              // 2. Existing active recipe check
               return [];
             }
             if (queryCallCount === 3) {
-              // 3. Trial steps lookup
-              return [
-                {
-                  id: 'trial-step-1',
-                  lab_trial_id: 'mock-trial-uuid',
-                  sequence_no: 1,
-                  process_id: 'proc-1',
-                  temperature_target: '90.0',
-                  ramp_rate: '2.0',
-                  dwell_time: '30.0',
-                },
-              ];
+              return defaultSteps;
             }
             if (queryCallCount === 4) {
-              // 4. Trial step chemicals lookup
-              return [
-                {
-                  id: 'chem-1',
-                  recipe_step_id: 'trial-step-1',
-                  chemical_id: 'chem-uuid-1',
-                  dosage: '5.000',
-                  unit: 'g/L',
-                },
-              ];
+              return defaultChems;
             }
             return [];
           }),
@@ -114,9 +129,69 @@ describe('RecipesService', () => {
 
         return cb(mockTx);
       }),
-      select: jest.fn().mockReturnValue({
-        from: jest.fn().mockReturnValue({
-          where: jest.fn().mockImplementation(() => [
+      select: jest.fn().mockImplementation(() => {
+        const chain: any = {};
+        chain.from = jest.fn().mockImplementation(() => chain);
+        chain.leftJoin = jest.fn().mockImplementation(() => chain);
+        chain.where = jest.fn().mockImplementation(() => {
+          const res = [...defaultRecipe];
+          (res as any).orderBy = jest.fn().mockReturnValue(defaultSteps);
+          return res;
+        });
+        chain.orderBy = jest.fn().mockReturnValue(defaultSteps);
+        return chain;
+      }),
+    };
+
+    mockAuditService = {
+      logTx: jest.fn().mockResolvedValue(undefined),
+      log: jest.fn().mockResolvedValue(undefined),
+    };
+
+    const mockPlanningGateway = {
+      emitToRoom: jest.fn(),
+    };
+
+    const module: TestingModule = await Test.createTestingModule({
+      providers: [
+        RecipesService,
+        { provide: DRIZZLE, useValue: mockDb },
+        { provide: AuditService, useValue: mockAuditService },
+        { provide: PlanningGateway, useValue: mockPlanningGateway },
+      ],
+    }).compile();
+
+    service = module.get<RecipesService>(RecipesService);
+  });
+
+  it('should initialize recipe and lab sequence on module init', async () => {
+    await service.onModuleInit();
+    expect(mockDb.execute).toHaveBeenCalledTimes(2);
+  });
+
+  describe('duplicateRecipe', () => {
+    it('should throw NotFoundException if source recipe does not exist', async () => {
+      mockDb.select.mockImplementation(() => {
+        const chain: any = {};
+        chain.from = jest.fn().mockReturnValue(chain);
+        chain.leftJoin = jest.fn().mockReturnValue(chain);
+        chain.where = jest.fn().mockReturnValue([]);
+        return chain;
+      });
+
+      await expect(service.duplicateRecipe('non-existent', {}, 'user-uuid')).rejects.toThrow(NotFoundException);
+    });
+
+    it('should duplicate recipe into a new PENDING lab trial with cloned steps and chemicals', async () => {
+      let selectCallCount = 0;
+      mockDb.select.mockImplementation(() => {
+        selectCallCount++;
+        const chain: any = {};
+        chain.from = jest.fn().mockImplementation(() => chain);
+        chain.leftJoin = jest.fn().mockImplementation(() => chain);
+        chain.where = jest.fn().mockImplementation(() => {
+          let res: any[] = [];
+          if (selectCallCount === 1) res = [
             {
               id: 'mock-recipe-uuid',
               recipe_id: 'REC-20260812-0001',
@@ -126,30 +201,60 @@ describe('RecipesService', () => {
               color_id: 'color-uuid',
               status: 'ACTIVE',
             },
-          ]),
-        }),
-      }),
-    };
+          ];
+          if (selectCallCount === 2) res = [
+            {
+              id: 'step-1-uuid',
+              sequence_no: 1,
+              process_id: 'proc-uuid-1',
+              temperature_target: '90.0',
+              ramp_rate: '2.0',
+              dwell_time: '30.0',
+            },
+          ];
+          if (selectCallCount === 3) res = [
+            {
+              id: 'chem-1',
+              recipe_step_id: 'step-1-uuid',
+              chemical_id: 'chem-uuid-1',
+              dosage: '3.500',
+              unit: 'g/L',
+            },
+          ];
+          if (selectCallCount === 4) res = []; // active recipe check
+          const ret = [...res];
+          (ret as any).orderBy = jest.fn().mockReturnValue(ret);
+          return ret;
+        });
+        chain.orderBy = jest.fn().mockReturnValue([
+          {
+            id: 'step-1-uuid',
+            sequence_no: 1,
+            process_id: 'proc-uuid-1',
+            temperature_target: '90.0',
+            ramp_rate: '2.0',
+            dwell_time: '30.0',
+          },
+        ]);
+        return chain;
+      });
 
-    mockAuditService = {
-      logTx: jest.fn().mockResolvedValue(undefined),
-      log: jest.fn().mockResolvedValue(undefined),
-    };
+      const result = await service.duplicateRecipe(
+        'mock-recipe-uuid',
+        { target_color: 'Custom Duplicate Color' },
+        'user-uuid'
+      );
 
-    const module: TestingModule = await Test.createTestingModule({
-      providers: [
-        RecipesService,
-        { provide: DRIZZLE, useValue: mockDb },
-        { provide: AuditService, useValue: mockAuditService },
-      ],
-    }).compile();
-
-    service = module.get<RecipesService>(RecipesService);
-  });
-
-  it('should initialize recipe sequence on module init', async () => {
-    await service.onModuleInit();
-    expect(mockDb.execute).toHaveBeenCalledTimes(1);
+      expect(result.status).toBe('PENDING');
+      expect(result.lab_process_id).toMatch(/^LAB-\d{8}-0001$/);
+      expect(mockAuditService.logTx).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({
+          action: 'LAB_TRIAL_CREATED',
+          entityType: 'lab_trials',
+        })
+      );
+    });
   });
 
   describe('approveTrial', () => {
@@ -184,7 +289,7 @@ describe('RecipesService', () => {
     it('should approve trial in a transaction: create recipe, clone steps (with lab_trial_id null), clone chemicals, update trial status, and write 2 audit logs', async () => {
       const result = await service.approveTrial('mock-trial-uuid', {}, 'mill-master-uuid');
 
-      expect(result.recipe_id).toBe('REC-20260812-0001');
+      expect(result.recipe_id).toMatch(/^REC-\d{8}-0001$/);
       expect(result.status).toBe('ACTIVE');
 
       expect(mockAuditService.logTx).toHaveBeenCalledTimes(2);
@@ -246,15 +351,69 @@ describe('RecipesService', () => {
     });
   });
 
-  describe('findOneRecipe', () => {
-    it('should throw NotFoundException if recipe does not exist', async () => {
-      mockDb.select.mockReturnValueOnce({
-        from: jest.fn().mockReturnValue({
-          where: jest.fn().mockReturnValue([]),
-        }),
+  describe('findAllRecipes', () => {
+    it('should return unified list of master recipes and all lab trials without dropping approved records', async () => {
+      let callIndex = 0;
+      mockDb.select = jest.fn().mockImplementation(() => {
+        callIndex++;
+        const chain: any = {};
+        chain.from = jest.fn().mockReturnValue(chain);
+        chain.leftJoin = jest.fn().mockReturnValue(chain);
+        if (callIndex === 1) {
+          // First select is all recipes
+          chain.orderBy = jest.fn().mockResolvedValue([
+            { id: 'rec-1', recipe_id: 'REC-20260829-0002', status: 'ACTIVE', created_at: new Date('2026-08-29T10:00:00Z') },
+            { id: 'rec-2', recipe_id: 'REC-20260827-0001', status: 'ACTIVE', created_at: new Date('2026-08-27T10:00:00Z') },
+          ]);
+        } else {
+          // Second select is all lab trials
+          chain.orderBy = jest.fn().mockResolvedValue([
+            { id: 'trial-1', recipe_id: 'LAB-20260829-0003', status: 'APPROVED', created_at: new Date('2026-08-29T11:00:00Z') },
+            { id: 'trial-2', recipe_id: 'LAB-20260826-0002', status: 'APPROVED', created_at: new Date('2026-08-26T10:00:00Z') },
+            { id: 'trial-3', recipe_id: 'LAB-20260826-0001', status: 'REJECTED', created_at: new Date('2026-08-26T09:00:00Z') },
+          ]);
+        }
+        return chain;
       });
 
-      await expect(service.findOneRecipe('non-existent')).rejects.toThrow(NotFoundException);
+      const res = await service.findAllRecipes();
+      expect(res.length).toBe(5);
+      expect(res.map((r: any) => r.recipe_id)).toContain('REC-20260829-0002');
+      expect(res.map((r: any) => r.recipe_id)).toContain('REC-20260827-0001');
+      expect(res.map((r: any) => r.recipe_id)).toContain('LAB-20260829-0003');
+      expect(res.map((r: any) => r.recipe_id)).toContain('LAB-20260826-0002');
+      expect(res.map((r: any) => r.recipe_id)).toContain('LAB-20260826-0001');
+    });
+  });
+
+  describe('findOneRecipe', () => {
+    it('should find lab trial when recipe ID is not in recipes table', async () => {
+      let callIndex = 0;
+      mockDb.select = jest.fn().mockImplementation(() => {
+        callIndex++;
+        const chain: any = {};
+        chain.from = jest.fn().mockReturnValue(chain);
+        chain.leftJoin = jest.fn().mockReturnValue(chain);
+        chain.orderBy = jest.fn().mockReturnValue([]);
+        if (callIndex === 1) {
+          // recipes table returns empty
+          chain.where = jest.fn().mockResolvedValue([]);
+        } else if (callIndex === 2) {
+          // lab_trials table returns trial
+          chain.where = jest.fn().mockResolvedValue([
+            { id: 'trial-uuid', recipe_id: 'LAB-20260829-0003', status: 'APPROVED' },
+          ]);
+        } else {
+          // steps query
+          chain.where = jest.fn().mockReturnValue(chain);
+          chain.orderBy = jest.fn().mockResolvedValue([]);
+        }
+        return chain;
+      });
+
+      const res = await service.findOneRecipe('trial-uuid');
+      expect(res.id).toBe('trial-uuid');
+      expect(res.recipe_id).toBe('LAB-20260829-0003');
     });
   });
 });

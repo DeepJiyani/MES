@@ -1,5 +1,4 @@
-import { IsString, IsBoolean, IsOptional, IsNumber, IsNotEmpty } from 'class-validator';
-import { PartialType } from '@nestjs/mapped-types';
+import { IsString, IsBoolean, IsOptional, IsNotEmpty, Matches, ValidateIf } from 'class-validator';
 
 export class CreateChemicalDto {
   @IsNotEmpty()
@@ -19,7 +18,12 @@ export class CreateChemicalDto {
   color_tag?: string;
 
   @IsOptional()
+  @ValidateIf((o) => o.color_code !== undefined && o.color_code !== null && o.color_code !== '')
+  @IsString()
+  @Matches(/^#[0-9A-Fa-f]{6}$/, { message: 'Color code must be a valid hex color code in #RRGGBB format' })
+  color_code?: string;
+
+  @IsOptional()
   @IsBoolean()
   is_active?: boolean;
-
 }

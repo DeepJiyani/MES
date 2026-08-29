@@ -7,10 +7,15 @@ import { CreateCustomerDto } from './dto/create-customer.dto';
 import { UpdateCustomerDto } from './dto/update-customer.dto';
 import { AuditService } from '../audit/audit.service';
 
+import * as inwardSchema from '../drizzle/schema/inward.schema';
+import * as recipesSchema from '../drizzle/schema/recipes.schema';
+import * as labSchema from '../drizzle/schema/lab.schema';
+import * as outwardSchema from '../drizzle/schema/outward.schema';
+
 @Injectable()
 export class CustomersService implements OnModuleInit {
   constructor(
-    @Inject(DRIZZLE) private db: PostgresJsDatabase<typeof schema>,
+    @Inject(DRIZZLE) private db: PostgresJsDatabase<typeof schema & typeof inwardSchema & typeof recipesSchema & typeof labSchema & typeof outwardSchema>,
     private auditService: AuditService
   ) {}
 
@@ -117,6 +122,72 @@ export class CustomersService implements OnModuleInit {
       });
 
       return result[0];
+    });
+  }
+
+  async reactivate(id: string, userId: string) {
+    return await this.db.transaction(async (tx) => {
+      const existing = await tx.select().from(schema.customers).where(eq(schema.customers.id, id));
+      if (existing.length === 0) throw new NotFoundException('Customer not found');
+
+      const updateData: any = { is_active: true };
+      updateData.updated_at = new Date();
+
+      const result = await tx.update(schema.customers)
+        .set(updateData)
+        .where(eq(schema.customers.id, id))
+        .returning();
+
+      await this.auditService.logTx(tx, {
+        userId,
+        action: 'REACTIVATE_CUSTOMER',
+        entityType: 'customers',
+        entityId: id,
+        oldData: existing[0],
+        newData: result[0],
+      });
+
+      return result[0];
+    });
+  }
+
+  async remove(id: string, userId: string) {
+    return await this.db.transaction(async (tx) => {
+      const existing = await tx.select().from(schema.customers).where(eq(schema.customers.id, id));
+      if (existing.length === 0) throw new NotFoundException('Customer not found');
+
+      // Check references across inward_lots, recipes, lab_trials, outward_bills
+      const [inwardLots, recipesRows, labTrials, outwardBills] = await Promise.all([
+        tx.select({ id: inwardSchema.inward_lots.id }).from(inwardSchema.inward_lots).where(eq(inwardSchema.inward_lots.customer_id, id)),
+        tx.select({ id: recipesSchema.recipes.id }).from(recipesSchema.recipes).where(eq(recipesSchema.recipes.customer_id, id)),
+        tx.select({ id: labSchema.lab_trials.id }).from(labSchema.lab_trials).where(eq(labSchema.lab_trials.customer_id, id)),
+        tx.select({ id: outwardSchema.outward_bills.id }).from(outwardSchema.outward_bills).where(eq(outwardSchema.outward_bills.customer_id, id)),
+      ]);
+
+      const refCounts: string[] = [];
+      if (inwardLots.length > 0) refCounts.push(`${inwardLots.length} inward lot(s)`);
+      if (recipesRows.length > 0) refCounts.push(`${recipesRows.length} recipe(s)`);
+      if (labTrials.length > 0) refCounts.push(`${labTrials.length} lab trial(s)`);
+      if (outwardBills.length > 0) refCounts.push(`${outwardBills.length} outward bill(s)`);
+
+      if (refCounts.length > 0) {
+        throw new ConflictException(
+          `Cannot delete customer because it is referenced by ${refCounts.join(', ')}. Deactivate it instead.`
+        );
+      }
+
+      const result = await tx.delete(schema.customers).where(eq(schema.customers.id, id)).returning();
+
+      await this.auditService.logTx(tx, {
+        userId,
+        action: 'DELETE_CUSTOMER',
+        entityType: 'customers',
+        entityId: id,
+        oldData: existing[0],
+        newData: null,
+      });
+
+      return { success: true, message: 'Customer deleted successfully', deleted: result[0] };
     });
   }
 }

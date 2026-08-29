@@ -8,6 +8,10 @@ export class CreateColorDto {
 
   @IsOptional()
   @IsString()
+  color_code?: string;
+
+  @IsOptional()
+  @IsString()
   description?: string;
 
   @IsOptional()

@@ -1,12 +1,16 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 "use client";
-import { useState } from 'react';
-import { useRouter } from 'next/navigation';
+import { useState, Suspense } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { api } from '@/lib/api';
 import Link from 'next/link';
 
-export default function NewcustomerPage() {
+function NewCustomerContent() {
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const returnUrl = searchParams.get('returnUrl');
+  const targetKey = searchParams.get('targetKey');
+
   const [formData, setFormData] = useState<any>({});
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -18,10 +22,16 @@ export default function NewcustomerPage() {
 
     try {
       const payload = { ...formData };
+      const res = await api.post('/customers', payload);
       
-      
-      await api.post('/customers', payload);
-      router.push('/customers');
+      if (returnUrl) {
+        const delim = returnUrl.includes('?') ? '&' : '?';
+        router.push(
+          `${returnUrl}${delim}created_entity_id=${res.data.id}&target_key=${encodeURIComponent(targetKey || '')}`
+        );
+      } else {
+        router.push('/customers');
+      }
     } catch (err: any) {
       if (err.response?.status === 409) {
         setError(err.response.data?.message || 'Conflict: Record constraint failed.');
@@ -40,11 +50,15 @@ export default function NewcustomerPage() {
     setFormData({ ...formData, [e.target.name]: e.target.value });
   };
 
+  const cancelHref = returnUrl || '/customers';
+
   return (
     <div className="p-6 max-w-2xl mx-auto">
       <div className="flex justify-between items-center mb-6">
-        <h1 className="text-2xl font-bold text-slate-900">New customer</h1>
-        <Link href="/customers" className="text-blue-600 hover:underline font-medium">Back to Customers</Link>
+        <h1 className="text-2xl font-bold text-slate-900">New Customer</h1>
+        <Link href={cancelHref} className="text-blue-600 hover:underline font-medium">
+          {returnUrl ? '← Return to Form' : 'Back to Customers'}
+        </Link>
       </div>
 
       {error && (
@@ -55,13 +69,11 @@ export default function NewcustomerPage() {
       )}
 
       <form onSubmit={handleSubmit} className="bg-white p-6 rounded shadow border border-slate-200 space-y-4">
-        
         <div>
           <label className="block text-sm font-medium text-slate-700 mb-1 capitalize">company name *</label>
           <input
             type="text"
             name="company_name"
-            
             onChange={handleChange}
             className="w-full border border-slate-300 text-slate-900 bg-white rounded p-2 focus:ring-blue-500 focus:border-blue-500"
             required
@@ -72,7 +84,6 @@ export default function NewcustomerPage() {
           <input
             type="text"
             name="billing_address"
-            
             onChange={handleChange}
             className="w-full border border-slate-300 text-slate-900 bg-white rounded p-2 focus:ring-blue-500 focus:border-blue-500"
             required
@@ -83,10 +94,8 @@ export default function NewcustomerPage() {
           <input
             type="text"
             name="tax_identifier"
-            
             onChange={handleChange}
             className="w-full border border-slate-300 text-slate-900 bg-white rounded p-2 focus:ring-blue-500 focus:border-blue-500"
-            
           />
         </div>
         <div>
@@ -94,10 +103,8 @@ export default function NewcustomerPage() {
           <input
             type="text"
             name="phone"
-            
             onChange={handleChange}
             className="w-full border border-slate-300 text-slate-900 bg-white rounded p-2 focus:ring-blue-500 focus:border-blue-500"
-            
           />
         </div>
         <div>
@@ -105,10 +112,8 @@ export default function NewcustomerPage() {
           <input
             type="email"
             name="email"
-            
             onChange={handleChange}
             className="w-full border border-slate-300 text-slate-900 bg-white rounded p-2 focus:ring-blue-500 focus:border-blue-500"
-            
           />
         </div>
 
@@ -121,7 +126,7 @@ export default function NewcustomerPage() {
             {submitting ? 'Saving...' : 'Save customer'}
           </button>
           <Link
-            href="/customers"
+            href={cancelHref}
             className="px-4 py-2 bg-slate-100 text-slate-700 font-medium rounded hover:bg-slate-200 text-center w-full transition border border-slate-300"
           >
             Cancel
@@ -129,5 +134,13 @@ export default function NewcustomerPage() {
         </div>
       </form>
     </div>
+  );
+}
+
+export default function NewCustomerPage() {
+  return (
+    <Suspense fallback={<div className="p-8 text-center text-slate-500">Loading form...</div>}>
+      <NewCustomerContent />
+    </Suspense>
   );
 }

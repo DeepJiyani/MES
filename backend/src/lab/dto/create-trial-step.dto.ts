@@ -1,4 +1,6 @@
-import { IsString, IsNotEmpty, IsNumber, IsOptional, IsUUID } from 'class-validator';
+import { IsString, IsNotEmpty, IsNumber, IsOptional, IsUUID, IsArray, ValidateNested } from 'class-validator';
+import { Type } from 'class-transformer';
+import { CreateStepChemicalDto } from './create-step-chemical.dto';
 
 export class CreateTrialStepDto {
   @IsNotEmpty()
@@ -20,4 +22,10 @@ export class CreateTrialStepDto {
   @IsOptional()
   @IsString()
   dwell_time?: string;
+
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => CreateStepChemicalDto)
+  chemicals?: CreateStepChemicalDto[];
 }

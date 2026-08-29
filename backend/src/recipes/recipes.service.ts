@@ -3,23 +3,68 @@ import { DRIZZLE } from '../drizzle/drizzle.module';
 import { PostgresJsDatabase } from 'drizzle-orm/postgres-js';
 import * as recipesSchema from '../drizzle/schema/recipes.schema';
 import * as labSchema from '../drizzle/schema/lab.schema';
-import { eq, and, sql, inArray } from 'drizzle-orm';
+import * as mastersSchema from '../drizzle/schema/masters.schema';
+import * as chemicalsSchema from '../drizzle/schema/chemicals.schema';
+import * as programsSchema from '../drizzle/schema/programs.schema';
+import * as inwardSchema from '../drizzle/schema/inward.schema';
+import { eq, and, or, sql, inArray } from 'drizzle-orm';
 import { ApproveTrialDto } from './dto/approve-trial.dto';
 import { RejectTrialDto } from './dto/reject-trial.dto';
+import { DuplicateRecipeDto } from './dto/duplicate-recipe.dto';
 import { AuditService } from '../audit/audit.service';
+import { PlanningGateway } from '../notifications/planning.gateway';
 
 @Injectable()
 export class RecipesService implements OnModuleInit {
   constructor(
-    @Inject(DRIZZLE) private db: PostgresJsDatabase<typeof recipesSchema & typeof labSchema>,
-    private auditService: AuditService
+    @Inject(DRIZZLE) private db: PostgresJsDatabase<typeof recipesSchema & typeof labSchema & typeof mastersSchema & typeof chemicalsSchema & typeof programsSchema & typeof inwardSchema>,
+    private auditService: AuditService,
+    private planningGateway: PlanningGateway,
   ) {}
 
   async onModuleInit() {
     try {
       await this.db.execute(sql`CREATE SEQUENCE IF NOT EXISTS recipe_id_seq START WITH 1 INCREMENT BY 1;`);
+      await this.db.execute(sql`CREATE SEQUENCE IF NOT EXISTS lab_process_id_seq START WITH 1 INCREMENT BY 1;`);
+      
+      // Auto-sync any pending/rejected/approved lab trials to recipes table as placeholders if missing
+      const trials = await this.db.select().from(labSchema.lab_trials);
+      if (Array.isArray(trials)) {
+        for (const t of trials) {
+          if (!t.customer_id || !t.weaver_id || !t.quality_id || !t.color_id) continue;
+
+          const existing = await this.db
+            .select()
+            .from(recipesSchema.recipes)
+            .where(eq(recipesSchema.recipes.id, t.id));
+          if (Array.isArray(existing) && existing.length === 0) {
+            await this.db.insert(recipesSchema.recipes).values({
+              id: t.id,
+              recipe_id: t.lab_process_id,
+              customer_id: t.customer_id,
+              weaver_id: t.weaver_id,
+              quality_id: t.quality_id,
+              color_id: t.color_id,
+              revision_no: 1,
+              status: t.status,
+              approved_by: t.approved_by,
+              approved_at: t.approved_at,
+            } as any);
+
+            await this.db
+              .update(recipesSchema.recipe_steps)
+              .set({ recipe_id: t.id })
+              .where(
+                and(
+                  eq(recipesSchema.recipe_steps.lab_trial_id, t.id),
+                  sql`${recipesSchema.recipe_steps.recipe_id} IS NULL`
+                )
+              );
+          }
+        }
+      }
     } catch (err) {
-      console.error('Failed to initialize recipe sequence:', err);
+      console.error('Failed to initialize recipe sequence/sync:', err);
     }
   }
 
@@ -32,7 +77,7 @@ export class RecipesService implements OnModuleInit {
   }
 
   async approveTrial(trialId: string, dto: ApproveTrialDto, userId: string) {
-    return await this.db.transaction(async (tx) => {
+    const result = await this.db.transaction(async (tx) => {
       // 1. Fetch lab trial
       const trialResult = await tx
         .select()
@@ -72,7 +117,7 @@ export class RecipesService implements OnModuleInit {
           )
         );
 
-      if (existingRecipe.length > 0) {
+      if (existingRecipe.length > 0 && existingRecipe[0].id !== trialId) {
         throw new ConflictException('An active master recipe already exists for this Customer + Weaver + Quality + Color combination');
       }
 
@@ -128,7 +173,7 @@ export class RecipesService implements OnModuleInit {
           .from(recipesSchema.recipe_chemicals)
           .where(eq(recipesSchema.recipe_chemicals.recipe_step_id, step.id));
 
-        for (const chem of originalChemicals) {
+        for (const chem of (originalChemicals || [])) {
           const chemPayload = {
             recipe_step_id: clonedStep.id,
             chemical_id: chem.chemical_id,
@@ -151,7 +196,53 @@ export class RecipesService implements OnModuleInit {
         .where(eq(labSchema.lab_trials.id, trialId))
         .returning();
 
-      // 8. Transactional Audit Logging
+      // 8. Auto-transition any programs created using this recipe/trial that are pending recipe approval / blocked
+      const affectedPrograms = await tx
+        .select()
+        .from(programsSchema.programs)
+        .where(
+          and(
+            or(
+              eq(programsSchema.programs.recipe_id, newRecipe.id),
+              eq(programsSchema.programs.recipe_id, trialId)
+            ),
+            inArray(programsSchema.programs.status, ['PENDING_RECIPE_APPROVAL', 'BLOCKED'])
+          )
+        );
+
+      if (affectedPrograms.length > 0) {
+        await tx
+          .update(programsSchema.programs)
+          .set({
+            recipe_id: newRecipe.id,
+            status: 'PENDING_ALLOTMENT',
+            updated_at: new Date(),
+          })
+          .where(
+            and(
+              or(
+                eq(programsSchema.programs.recipe_id, newRecipe.id),
+                eq(programsSchema.programs.recipe_id, trialId)
+              ),
+              inArray(programsSchema.programs.status, ['PENDING_RECIPE_APPROVAL', 'BLOCKED'])
+            )
+          );
+
+        for (const prog of affectedPrograms) {
+          await tx
+            .update(programsSchema.program_steps)
+            .set({ status: 'PENDING_ALLOTMENT' })
+            .where(
+              and(
+                eq(programsSchema.program_steps.program_id, prog.id),
+                eq(programsSchema.program_steps.sequence_no, 1),
+                inArray(programsSchema.program_steps.status, ['PENDING_RECIPE_APPROVAL', 'BLOCKED'])
+              )
+            );
+        }
+      }
+
+      // 9. Transactional Audit Logging
       await this.auditService.logTx(tx, {
         userId,
         action: 'LAB_TRIAL_APPROVED',
@@ -169,8 +260,22 @@ export class RecipesService implements OnModuleInit {
         newData: newRecipe,
       });
 
-      return newRecipe;
+      return { newRecipe, affectedPrograms };
     });
+
+    // Emit event for transitioned programs
+    if (result.affectedPrograms && result.affectedPrograms.length > 0) {
+      for (const p of result.affectedPrograms) {
+        this.planningGateway.emitToRoom('planning', 'PROGRAM_CREATED', {
+          programId: p.id,
+          programCode: p.program_id,
+          shadeSplitId: p.shade_split_id,
+          status: 'PENDING_ALLOTMENT',
+        });
+      }
+    }
+
+    return result.newRecipe;
   }
 
   async rejectTrial(trialId: string, dto: RejectTrialDto, userId: string) {
@@ -199,57 +304,479 @@ export class RecipesService implements OnModuleInit {
         .where(eq(labSchema.lab_trials.id, trialId))
         .returning();
 
+      // Update recipe status to REJECTED
+      await tx
+        .update(recipesSchema.recipes)
+        .set({
+          status: 'REJECTED',
+          updated_at: new Date(),
+        })
+        .where(eq(recipesSchema.recipes.id, trialId));
+
+      // Block any associated programs
+      await tx
+        .update(programsSchema.programs)
+        .set({
+          status: 'BLOCKED',
+          updated_at: new Date(),
+        })
+        .where(
+          and(
+            eq(programsSchema.programs.recipe_id, trialId),
+            eq(programsSchema.programs.status, 'PENDING_RECIPE_APPROVAL')
+          )
+        );
+
       await this.auditService.logTx(tx, {
         userId,
         action: 'LAB_TRIAL_REJECTED',
         entityType: 'lab_trials',
         entityId: trialId,
         oldData: trial,
-        newData: updatedTrialResult[0],
+        newData: { ...updatedTrialResult[0], rejection_reason: dto.reason },
       });
 
       return updatedTrialResult[0];
     });
   }
 
+  async duplicateRecipe(recipeId: string, dto: DuplicateRecipeDto, userId: string) {
+    const sourceRecipe = await this.findOneRecipe(recipeId);
+    const sourceSteps = sourceRecipe.steps || [];
+
+    const customerId = dto.customer_id || sourceRecipe.customer_id;
+    const weaverId = dto.weaver_id || sourceRecipe.weaver_id;
+    const qualityId = dto.quality_id || sourceRecipe.quality_id;
+    const colorId = dto.color_id || sourceRecipe.color_id;
+    const targetColor = dto.target_color || `Duplicate of ${sourceRecipe.recipe_id}`;
+    const colorDensityPercent = dto.color_density_percent || '0.00';
+
+    if (!customerId || !weaverId || !qualityId || !colorId) {
+      throw new BadRequestException('Duplicate recipe requires customer, weaver, quality, and color binding');
+    }
+
+    const existingRecipe = await this.db
+      .select()
+      .from(recipesSchema.recipes)
+      .where(
+        and(
+          eq(recipesSchema.recipes.customer_id, customerId),
+          eq(recipesSchema.recipes.weaver_id, weaverId),
+          eq(recipesSchema.recipes.quality_id, qualityId),
+          eq(recipesSchema.recipes.color_id, colorId),
+          eq(recipesSchema.recipes.status, 'ACTIVE')
+        )
+      );
+
+    if (existingRecipe.length > 0) {
+      throw new ConflictException('An active master recipe already exists for this Customer + Weaver + Quality + Color combination');
+    }
+
+    return await this.db.transaction(async (tx) => {
+      const dateStr = this.formatDatePrefix();
+      const seqResult = await tx.execute(sql`SELECT 'LAB-' || ${dateStr} || '-' || lpad(nextval('lab_process_id_seq')::text, 4, '0') as code`);
+      const firstRow = (seqResult && seqResult[0]) ? (seqResult[0] as any) : null;
+      const generatedLabProcessId = firstRow?.code || `LAB-${dateStr}-0001`;
+
+      const trialPayload = {
+        lab_process_id: generatedLabProcessId,
+        customer_id: customerId,
+        weaver_id: weaverId,
+        quality_id: qualityId,
+        color_id: colorId,
+        target_color: targetColor,
+        color_density_percent: colorDensityPercent,
+        lab_assistant_id: userId,
+        status: 'PENDING',
+      };
+
+      const newTrialRes = await tx.insert(labSchema.lab_trials).values(trialPayload as any).returning();
+      const newTrial = newTrialRes[0];
+
+      // Also create pending recipe record
+      await tx.insert(recipesSchema.recipes).values({
+        id: newTrial.id,
+        recipe_id: generatedLabProcessId,
+        customer_id: customerId,
+        weaver_id: weaverId,
+        quality_id: qualityId,
+        color_id: colorId,
+        revision_no: 1,
+        status: 'PENDING',
+      } as any);
+
+      const clonedSteps: any[] = [];
+      for (const step of sourceSteps) {
+        const stepPayload = {
+          lab_trial_id: newTrial.id,
+          recipe_id: newTrial.id,
+          revision_no: 1,
+          sequence_no: step.sequence_no,
+          process_id: step.process_id,
+          temperature_target: step.temperature_target,
+          ramp_rate: step.ramp_rate,
+          dwell_time: step.dwell_time,
+        };
+
+        const clonedStepRes = await tx.insert(recipesSchema.recipe_steps).values(stepPayload as any).returning();
+        const clonedStep = clonedStepRes[0];
+
+        const clonedChems: any[] = [];
+        if (step.chemicals && Array.isArray(step.chemicals)) {
+          for (const chem of step.chemicals) {
+            const chemRes = await tx.insert(recipesSchema.recipe_chemicals).values({
+              recipe_step_id: clonedStep.id,
+              chemical_id: chem.chemical_id,
+              dosage: chem.dosage,
+              unit: chem.unit,
+            } as any).returning();
+            clonedChems.push(chemRes[0]);
+          }
+        }
+
+        clonedSteps.push({ ...clonedStep, chemicals: clonedChems });
+      }
+
+      await this.auditService.logTx(tx, {
+        userId,
+        action: 'LAB_TRIAL_CREATED',
+        entityType: 'lab_trials',
+        entityId: newTrial.id,
+        newData: {
+          ...newTrial,
+          steps: clonedSteps,
+          duplicated_from_recipe_id: sourceRecipe.recipe_id,
+        },
+      });
+
+      return {
+        ...newTrial,
+        steps: clonedSteps,
+      };
+    });
+  }
+
   async findAllRecipes() {
-    return this.db.select().from(recipesSchema.recipes);
+    const allRecipes = await this.db
+      .select({
+        id: recipesSchema.recipes.id,
+        recipe_id: recipesSchema.recipes.recipe_id,
+        customer_id: recipesSchema.recipes.customer_id,
+        weaver_id: recipesSchema.recipes.weaver_id,
+        quality_id: recipesSchema.recipes.quality_id,
+        color_id: recipesSchema.recipes.color_id,
+        revision_no: recipesSchema.recipes.revision_no,
+        status: recipesSchema.recipes.status,
+        approved_by: recipesSchema.recipes.approved_by,
+        approved_at: recipesSchema.recipes.approved_at,
+        created_at: recipesSchema.recipes.created_at,
+        customer_name: mastersSchema.customers.company_name,
+        customer_code: mastersSchema.customers.customer_code,
+        weaver_name: mastersSchema.weavers.weaver_name,
+        weaver_code: mastersSchema.weavers.weaver_code,
+        quality_name: mastersSchema.qualities.quality_name,
+        quality_code: mastersSchema.qualities.quality_code,
+        color_name: mastersSchema.colors.color_name,
+        color_code: mastersSchema.colors.color_code,
+      })
+      .from(recipesSchema.recipes)
+      .leftJoin(mastersSchema.customers, eq(recipesSchema.recipes.customer_id, mastersSchema.customers.id))
+      .leftJoin(mastersSchema.weavers, eq(recipesSchema.recipes.weaver_id, mastersSchema.weavers.id))
+      .leftJoin(mastersSchema.qualities, eq(recipesSchema.recipes.quality_id, mastersSchema.qualities.id))
+      .leftJoin(mastersSchema.colors, eq(recipesSchema.recipes.color_id, mastersSchema.colors.id))
+      .orderBy(sql`${recipesSchema.recipes.created_at} DESC`);
+
+    const allTrials = await this.db
+      .select({
+        id: labSchema.lab_trials.id,
+        recipe_id: labSchema.lab_trials.lab_process_id,
+        customer_id: labSchema.lab_trials.customer_id,
+        weaver_id: labSchema.lab_trials.weaver_id,
+        quality_id: labSchema.lab_trials.quality_id,
+        color_id: labSchema.lab_trials.color_id,
+        revision_no: sql<number>`1`,
+        status: labSchema.lab_trials.status,
+        approved_by: labSchema.lab_trials.approved_by,
+        approved_at: labSchema.lab_trials.approved_at,
+        created_at: labSchema.lab_trials.created_at,
+        customer_name: mastersSchema.customers.company_name,
+        customer_code: mastersSchema.customers.customer_code,
+        weaver_name: mastersSchema.weavers.weaver_name,
+        weaver_code: mastersSchema.weavers.weaver_code,
+        quality_name: mastersSchema.qualities.quality_name,
+        quality_code: mastersSchema.qualities.quality_code,
+        color_name: mastersSchema.colors.color_name,
+        color_code: mastersSchema.colors.color_code,
+      })
+      .from(labSchema.lab_trials)
+      .leftJoin(mastersSchema.customers, eq(labSchema.lab_trials.customer_id, mastersSchema.customers.id))
+      .leftJoin(mastersSchema.weavers, eq(labSchema.lab_trials.weaver_id, mastersSchema.weavers.id))
+      .leftJoin(mastersSchema.qualities, eq(labSchema.lab_trials.quality_id, mastersSchema.qualities.id))
+      .leftJoin(mastersSchema.colors, eq(labSchema.lab_trials.color_id, mastersSchema.colors.id))
+      .orderBy(sql`${labSchema.lab_trials.created_at} DESC`);
+
+    const itemsMap = new Map<string, any>();
+
+    // 1. Add all recipes from recipes table
+    for (const r of (allRecipes || [])) {
+      itemsMap.set(r.id, r);
+    }
+
+    // 2. Add all lab trials from lab_trials table
+    for (const t of (allTrials || [])) {
+      if (!itemsMap.has(t.id)) {
+        itemsMap.set(t.id, t);
+      } else {
+        const existing = itemsMap.get(t.id);
+        itemsMap.set(t.id, {
+          ...t,
+          ...existing,
+          color_name: existing.color_name || t.color_name,
+          color_code: existing.color_code || t.color_code,
+          customer_name: existing.customer_name || t.customer_name,
+          quality_name: existing.quality_name || t.quality_name,
+          weaver_name: existing.weaver_name || t.weaver_name,
+        });
+      }
+    }
+
+    const unifiedList = Array.from(itemsMap.values());
+    unifiedList.sort((a, b) => {
+      const dateA = a.created_at ? new Date(a.created_at).getTime() : 0;
+      const dateB = b.created_at ? new Date(b.created_at).getTime() : 0;
+      return dateB - dateA;
+    });
+
+    return unifiedList;
   }
 
   async findOneRecipe(id: string) {
+    let recipeRecord: any = null;
+    let isLabTrial = false;
+
     const recipeResult = await this.db
-      .select()
+      .select({
+        id: recipesSchema.recipes.id,
+        recipe_id: recipesSchema.recipes.recipe_id,
+        customer_id: recipesSchema.recipes.customer_id,
+        weaver_id: recipesSchema.recipes.weaver_id,
+        quality_id: recipesSchema.recipes.quality_id,
+        color_id: recipesSchema.recipes.color_id,
+        revision_no: recipesSchema.recipes.revision_no,
+        status: recipesSchema.recipes.status,
+        approved_by: recipesSchema.recipes.approved_by,
+        approved_at: recipesSchema.recipes.approved_at,
+        created_at: recipesSchema.recipes.created_at,
+        customer_name: mastersSchema.customers.company_name,
+        customer_code: mastersSchema.customers.customer_code,
+        weaver_name: mastersSchema.weavers.weaver_name,
+        weaver_code: mastersSchema.weavers.weaver_code,
+        quality_name: mastersSchema.qualities.quality_name,
+        quality_code: mastersSchema.qualities.quality_code,
+        color_name: mastersSchema.colors.color_name,
+        color_code: mastersSchema.colors.color_code,
+      })
       .from(recipesSchema.recipes)
+      .leftJoin(mastersSchema.customers, eq(recipesSchema.recipes.customer_id, mastersSchema.customers.id))
+      .leftJoin(mastersSchema.weavers, eq(recipesSchema.recipes.weaver_id, mastersSchema.weavers.id))
+      .leftJoin(mastersSchema.qualities, eq(recipesSchema.recipes.quality_id, mastersSchema.qualities.id))
+      .leftJoin(mastersSchema.colors, eq(recipesSchema.recipes.color_id, mastersSchema.colors.id))
       .where(eq(recipesSchema.recipes.id, id));
 
-    if (recipeResult.length === 0) {
-      throw new NotFoundException('Recipe not found');
+    if (recipeResult.length > 0) {
+      recipeRecord = recipeResult[0];
+    } else {
+      const trialResult = await this.db
+        .select({
+          id: labSchema.lab_trials.id,
+          recipe_id: labSchema.lab_trials.lab_process_id,
+          customer_id: labSchema.lab_trials.customer_id,
+          weaver_id: labSchema.lab_trials.weaver_id,
+          quality_id: labSchema.lab_trials.quality_id,
+          color_id: labSchema.lab_trials.color_id,
+          revision_no: sql<number>`1`,
+          status: labSchema.lab_trials.status,
+          approved_by: labSchema.lab_trials.approved_by,
+          approved_at: labSchema.lab_trials.approved_at,
+          created_at: labSchema.lab_trials.created_at,
+          customer_name: mastersSchema.customers.company_name,
+          customer_code: mastersSchema.customers.customer_code,
+          weaver_name: mastersSchema.weavers.weaver_name,
+          weaver_code: mastersSchema.weavers.weaver_code,
+          quality_name: mastersSchema.qualities.quality_name,
+          quality_code: mastersSchema.qualities.quality_code,
+          color_name: mastersSchema.colors.color_name,
+          color_code: mastersSchema.colors.color_code,
+        })
+        .from(labSchema.lab_trials)
+        .leftJoin(mastersSchema.customers, eq(labSchema.lab_trials.customer_id, mastersSchema.customers.id))
+        .leftJoin(mastersSchema.weavers, eq(labSchema.lab_trials.weaver_id, mastersSchema.weavers.id))
+        .leftJoin(mastersSchema.qualities, eq(labSchema.lab_trials.quality_id, mastersSchema.qualities.id))
+        .leftJoin(mastersSchema.colors, eq(labSchema.lab_trials.color_id, mastersSchema.colors.id))
+        .where(eq(labSchema.lab_trials.id, id));
+
+      if (trialResult.length === 0) {
+        throw new NotFoundException('Recipe or Lab Trial not found');
+      }
+      recipeRecord = trialResult[0];
+      isLabTrial = true;
     }
 
     const steps = await this.db
-      .select()
+      .select({
+        id: recipesSchema.recipe_steps.id,
+        recipe_id: recipesSchema.recipe_steps.recipe_id,
+        lab_trial_id: recipesSchema.recipe_steps.lab_trial_id,
+        revision_no: recipesSchema.recipe_steps.revision_no,
+        sequence_no: recipesSchema.recipe_steps.sequence_no,
+        process_id: recipesSchema.recipe_steps.process_id,
+        temperature_target: recipesSchema.recipe_steps.temperature_target,
+        ramp_rate: recipesSchema.recipe_steps.ramp_rate,
+        dwell_time: recipesSchema.recipe_steps.dwell_time,
+        process_name: mastersSchema.processes.process_name,
+        process_code: mastersSchema.processes.process_code,
+        visual_icon: mastersSchema.processes.visual_icon,
+        required_machine_class: mastersSchema.processes.required_machine_class,
+        applicable_parameters: mastersSchema.processes.applicable_parameters,
+      })
       .from(recipesSchema.recipe_steps)
-      .where(eq(recipesSchema.recipe_steps.recipe_id, id));
+      .leftJoin(mastersSchema.processes, eq(recipesSchema.recipe_steps.process_id, mastersSchema.processes.id))
+      .where(
+        isLabTrial
+          ? or(eq(recipesSchema.recipe_steps.lab_trial_id, id), eq(recipesSchema.recipe_steps.recipe_id, id))
+          : eq(recipesSchema.recipe_steps.recipe_id, id)
+      )
+      .orderBy(sql`${recipesSchema.recipe_steps.sequence_no} ASC`);
 
     if (steps.length === 0) {
       return {
-        ...recipeResult[0],
+        ...recipeRecord,
         steps: [],
       };
     }
 
     const stepIds = steps.map((s) => s.id);
     const chemicals = await this.db
-      .select()
+      .select({
+        id: recipesSchema.recipe_chemicals.id,
+        recipe_step_id: recipesSchema.recipe_chemicals.recipe_step_id,
+        chemical_id: recipesSchema.recipe_chemicals.chemical_id,
+        dosage: recipesSchema.recipe_chemicals.dosage,
+        unit: recipesSchema.recipe_chemicals.unit,
+        chemical_name: chemicalsSchema.chemicals.chemical_name,
+        chemical_code: chemicalsSchema.chemicals.chemical_code,
+      })
       .from(recipesSchema.recipe_chemicals)
+      .leftJoin(chemicalsSchema.chemicals, eq(recipesSchema.recipe_chemicals.chemical_id, chemicalsSchema.chemicals.id))
       .where(inArray(recipesSchema.recipe_chemicals.recipe_step_id, stepIds));
 
+    const safeChems = Array.isArray(chemicals) ? chemicals : [];
+
     return {
-      ...recipeResult[0],
+      ...recipeRecord,
       steps: steps.map((step) => ({
         ...step,
-        chemicals: chemicals.filter((c) => c.recipe_step_id === step.id),
+        chemicals: safeChems.filter((c) => c.recipe_step_id === step.id),
       })),
     };
+  }
+
+  async deactivateRecipe(id: string, userId: string) {
+    return await this.db.transaction(async (tx) => {
+      const existing = await tx.select().from(recipesSchema.recipes).where(eq(recipesSchema.recipes.id, id));
+      if (existing.length === 0) throw new NotFoundException('Recipe not found');
+
+      const recipe = existing[0];
+      if (recipe.status !== 'ACTIVE') {
+        throw new BadRequestException('Only ACTIVE recipes can be deactivated');
+      }
+
+      const result = await tx.update(recipesSchema.recipes)
+        .set({ status: 'INACTIVE', updated_at: new Date() })
+        .where(eq(recipesSchema.recipes.id, id))
+        .returning();
+
+      await this.auditService.logTx(tx, {
+        userId,
+        action: 'DEACTIVATE_RECIPE',
+        entityType: 'recipes',
+        entityId: id,
+        oldData: recipe,
+        newData: result[0],
+      });
+
+      return result[0];
+    });
+  }
+
+  async reactivateRecipe(id: string, userId: string) {
+    return await this.db.transaction(async (tx) => {
+      const existing = await tx.select().from(recipesSchema.recipes).where(eq(recipesSchema.recipes.id, id));
+      if (existing.length === 0) throw new NotFoundException('Recipe not found');
+
+      const recipe = existing[0];
+      if (recipe.status !== 'INACTIVE') {
+        throw new BadRequestException('Only INACTIVE recipes can be reactivated');
+      }
+
+      const result = await tx.update(recipesSchema.recipes)
+        .set({ status: 'ACTIVE', updated_at: new Date() })
+        .where(eq(recipesSchema.recipes.id, id))
+        .returning();
+
+      await this.auditService.logTx(tx, {
+        userId,
+        action: 'REACTIVATE_RECIPE',
+        entityType: 'recipes',
+        entityId: id,
+        oldData: recipe,
+        newData: result[0],
+      });
+
+      return result[0];
+    });
+  }
+
+  async removeRecipe(id: string, userId: string) {
+    return await this.db.transaction(async (tx) => {
+      const existing = await tx.select().from(recipesSchema.recipes).where(eq(recipesSchema.recipes.id, id));
+      if (existing.length === 0) throw new NotFoundException('Recipe not found');
+
+      const recipe = existing[0];
+
+      // Check references in programs
+      const programsWithRecipe = await tx.select({ id: programsSchema.programs.id }).from(programsSchema.programs).where(
+        or(
+          eq(programsSchema.programs.recipe_id, id),
+          recipe.recipe_id ? eq(programsSchema.programs.recipe_id, recipe.recipe_id) : sql`1=0`
+        )
+      );
+
+      if (programsWithRecipe.length > 0) {
+        throw new ConflictException(
+          `Cannot delete recipe because it is referenced by ${programsWithRecipe.length} production program(s). Deactivate it instead.`
+        );
+      }
+
+      // Find steps
+      const steps = await tx.select({ id: recipesSchema.recipe_steps.id }).from(recipesSchema.recipe_steps).where(eq(recipesSchema.recipe_steps.recipe_id, id));
+      for (const step of steps) {
+        await tx.delete(recipesSchema.recipe_chemicals).where(eq(recipesSchema.recipe_chemicals.recipe_step_id, step.id));
+      }
+      await tx.delete(recipesSchema.recipe_steps).where(eq(recipesSchema.recipe_steps.recipe_id, id));
+
+      const deleted = await tx.delete(recipesSchema.recipes).where(eq(recipesSchema.recipes.id, id)).returning();
+
+      await this.auditService.logTx(tx, {
+        userId,
+        action: 'DELETE_RECIPE',
+        entityType: 'recipes',
+        entityId: id,
+        oldData: recipe,
+        newData: null,
+      });
+
+      return { success: true, message: 'Recipe deleted successfully', deleted: deleted[0] };
+    });
   }
 }

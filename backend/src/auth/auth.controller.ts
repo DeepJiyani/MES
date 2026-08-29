@@ -29,21 +29,20 @@ export class AuthController {
     const result = await this.authService.login(user);
 
     const isProd = this.configService.get('NODE_ENV') === 'production';
-    const accessMaxAge = 15 * 60 * 1000;
-    const refreshMaxAge = 7 * 24 * 60 * 60 * 1000;
+    const cookieMaxAge = 365 * 24 * 60 * 60 * 1000;
 
     res.cookie('access_token', result.access_token, {
       httpOnly: true,
       secure: isProd,
       sameSite: 'lax',
-      maxAge: accessMaxAge,
+      maxAge: cookieMaxAge,
     });
 
     res.cookie('refresh_token', result.refresh_token, {
       httpOnly: true,
       secure: isProd,
       sameSite: 'lax',
-      maxAge: refreshMaxAge,
+      maxAge: cookieMaxAge,
     });
 
     const isMobileClient = req.headers['x-client-type'] === 'mobile';
@@ -71,21 +70,20 @@ export class AuthController {
     const result = await this.authService.refresh(token);
 
     const isProd = this.configService.get('NODE_ENV') === 'production';
-    const accessMaxAge = 15 * 60 * 1000;
-    const refreshMaxAge = 7 * 24 * 60 * 60 * 1000;
+    const cookieMaxAge = 365 * 24 * 60 * 60 * 1000;
 
     res.cookie('access_token', result.access_token, {
       httpOnly: true,
       secure: isProd,
       sameSite: 'lax',
-      maxAge: accessMaxAge,
+      maxAge: cookieMaxAge,
     });
 
     res.cookie('refresh_token', result.refresh_token, {
       httpOnly: true,
       secure: isProd,
       sameSite: 'lax',
-      maxAge: refreshMaxAge,
+      maxAge: cookieMaxAge,
     });
 
     const isMobileClient = req.headers['x-client-type'] === 'mobile';

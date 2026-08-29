@@ -1,4 +1,4 @@
-import { Injectable, Inject, NotFoundException, ConflictException, OnModuleInit } from '@nestjs/common';
+import { Injectable, Inject, NotFoundException, ConflictException, BadRequestException, OnModuleInit } from '@nestjs/common';
 import { DRIZZLE } from '../drizzle/drizzle.module';
 import { PostgresJsDatabase } from 'drizzle-orm/postgres-js';
 import * as schema from '../drizzle/schema/masters.schema';
@@ -7,18 +7,128 @@ import { CreateMachineDto } from './dto/create-machine.dto';
 import { UpdateMachineDto } from './dto/update-machine.dto';
 import { AuditService } from '../audit/audit.service';
 
+import * as executionSchema from '../drizzle/schema/execution.schema';
+import * as qcSchema from '../drizzle/schema/qc.schema';
+import { or } from 'drizzle-orm';
+
 @Injectable()
 export class MachinesService implements OnModuleInit {
   constructor(
-    @Inject(DRIZZLE) private db: PostgresJsDatabase<typeof schema>,
+    @Inject(DRIZZLE) private db: PostgresJsDatabase<typeof schema & typeof executionSchema & typeof qcSchema>,
     private auditService: AuditService
   ) {}
 
   async onModuleInit() {
     try {
       await this.db.execute(sql`CREATE SEQUENCE IF NOT EXISTS machine_code_seq START WITH 1 INCREMENT BY 1;`);
+      await this.db.execute(sql`
+        CREATE TABLE IF NOT EXISTS machine_classes (
+          id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+          class_name varchar(64) NOT NULL UNIQUE,
+          description text,
+          is_active boolean DEFAULT true,
+          created_at timestamptz NOT NULL DEFAULT now()
+        );
+      `);
+      const defaultClasses = [
+        'JET_DYEING',
+        'JIGGER',
+        'STENTER',
+        'PADDING_MANGLE',
+        'DRYER',
+        'CALENDER',
+        'COMPACTOR',
+        'SINGEING',
+      ];
+      for (const cls of defaultClasses) {
+        await this.db.execute(sql`
+          INSERT INTO machine_classes (class_name)
+          VALUES (${cls})
+          ON CONFLICT (class_name) DO NOTHING;
+        `);
+      }
     } catch (err) {
-      console.error('Failed to initialize machine_code_seq:', err);
+      console.error('Failed to initialize machine_classes / machine_code_seq:', err);
+    }
+  }
+
+  async findAllClasses() {
+    const defaultList = [
+      { id: '1', class_name: 'JET_DYEING' },
+      { id: '2', class_name: 'JIGGER' },
+      { id: '3', class_name: 'STENTER' },
+      { id: '4', class_name: 'PADDING_MANGLE' },
+      { id: '5', class_name: 'DRYER' },
+      { id: '6', class_name: 'CALENDER' },
+      { id: '7', class_name: 'COMPACTOR' },
+      { id: '8', class_name: 'SINGEING' },
+    ];
+
+    try {
+      const records = await this.db
+        .select()
+        .from(schema.machineClasses)
+        .where(eq(schema.machineClasses.is_active, true))
+        .orderBy(schema.machineClasses.class_name);
+
+      if (!records || records.length === 0) {
+        return defaultList;
+      }
+      return records;
+    } catch (err) {
+      return defaultList;
+    }
+  }
+
+  async createClass(className: string, userId?: string) {
+    if (!className || !className.trim()) {
+      throw new BadRequestException('Machine class name cannot be empty');
+    }
+
+    const normalized = className.trim().toUpperCase().replace(/\s+/g, '_');
+
+    if (normalized.length > 64) {
+      throw new BadRequestException('Machine class name must be 64 characters or fewer');
+    }
+
+    try {
+      const existing = await this.db
+        .select()
+        .from(schema.machineClasses)
+        .where(sql`UPPER(${schema.machineClasses.class_name}) = ${normalized}`);
+
+      if (existing.length > 0) {
+        throw new ConflictException(`Machine class "${normalized}" already exists`);
+      }
+
+      const result = await this.db
+        .insert(schema.machineClasses)
+        .values({
+          class_name: normalized,
+        })
+        .returning();
+
+      if (userId) {
+        try {
+          await this.auditService.logTx(this.db as any, {
+            userId,
+            action: 'CREATE_MACHINE_CLASS',
+            entityType: 'machine_classes',
+            entityId: result[0].id,
+            newData: result[0],
+          });
+        } catch {}
+      }
+
+      return result[0];
+    } catch (error: any) {
+      if (error instanceof ConflictException || error instanceof BadRequestException) {
+        throw error;
+      }
+      if (error.code === '23505') {
+        throw new ConflictException(`Machine class "${normalized}" already exists`);
+      }
+      throw error;
     }
   }
 
@@ -110,6 +220,10 @@ export class MachinesService implements OnModuleInit {
       const existing = await tx.select().from(schema.machines).where(eq(schema.machines.id, id));
       if (existing.length === 0) throw new NotFoundException('Machine not found');
 
+      if (existing[0].status === 'RUNNING') {
+        throw new ConflictException('Cannot deactivate machine while it is RUNNING an execution');
+      }
+
       const result = await tx.update(schema.machines)
         .set({
           is_operational: false,
@@ -130,6 +244,73 @@ export class MachinesService implements OnModuleInit {
       });
 
       return result[0];
+    });
+  }
+
+  async reactivate(id: string, userId: string) {
+    return await this.db.transaction(async (tx) => {
+      const existing = await tx.select().from(schema.machines).where(eq(schema.machines.id, id));
+      if (existing.length === 0) throw new NotFoundException('Machine not found');
+
+      const result = await tx.update(schema.machines)
+        .set({
+          is_operational: true,
+          status: 'IDLE',
+          version: existing[0].version + 1,
+          updated_at: new Date(),
+        })
+        .where(eq(schema.machines.id, id))
+        .returning();
+
+      await this.auditService.logTx(tx, {
+        userId,
+        action: 'REACTIVATE_MACHINE',
+        entityType: 'machines',
+        entityId: id,
+        oldData: existing[0],
+        newData: result[0],
+      });
+
+      return result[0];
+    });
+  }
+
+  async remove(id: string, userId: string) {
+    return await this.db.transaction(async (tx) => {
+      const existing = await tx.select().from(schema.machines).where(eq(schema.machines.id, id));
+      if (existing.length === 0) throw new NotFoundException('Machine not found');
+
+      // Check references across process_executions and machine_breakdowns
+      const [executions, breakdowns] = await Promise.all([
+        tx.select({ id: executionSchema.process_executions.id }).from(executionSchema.process_executions).where(eq(executionSchema.process_executions.machine_id, id)),
+        tx.select({ id: qcSchema.machine_breakdowns.id }).from(qcSchema.machine_breakdowns).where(or(
+          eq(qcSchema.machine_breakdowns.machine_id, id),
+          eq(qcSchema.machine_breakdowns.rerouted_to_machine_id, id)
+        )),
+      ]);
+
+      const refCounts: string[] = [];
+      if (executions.length > 0) refCounts.push(`${executions.length} process execution(s)`);
+      if (breakdowns.length > 0) refCounts.push(`${breakdowns.length} breakdown record(s)`);
+
+      if (refCounts.length > 0) {
+        throw new ConflictException(
+          `Cannot delete machine because it is referenced by ${refCounts.join(', ')}. Set its status to INACTIVE instead.`
+        );
+      }
+
+      const result = await tx.delete(schema.machines).where(eq(schema.machines.id, id)).returning();
+
+      await this.auditService.logTx(tx, {
+        userId,
+        action: 'DELETE_MACHINE',
+        entityType: 'machines',
+        entityId: id,
+        oldData: existing[0],
+        newData: null,
+      });
+
+      return { success: true, message: 'Machine deleted successfully', deleted: result[0] };
     });
   }
 }

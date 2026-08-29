@@ -6,6 +6,24 @@ import { useRouter, useParams } from 'next/navigation';
 import { api } from '@/lib/api';
 import Link from 'next/link';
 
+function normalizeHex(val: string): string {
+  if (!val) return '';
+  const clean = val.trim().replace(/^#/, '');
+  if (/^[0-9A-Fa-f]{6}$/.test(clean)) {
+    return `#${clean.toUpperCase()}`;
+  }
+  return val.trim();
+}
+
+function getPickerColor(val?: string): string {
+  if (!val) return '#3B82F6';
+  const clean = val.trim().replace(/^#/, '');
+  if (/^[0-9A-Fa-f]{6}$/.test(clean)) {
+    return `#${clean}`;
+  }
+  return '#3B82F6';
+}
+
 export default function EditColorPage() {
   const router = useRouter();
   const params = useParams();
@@ -25,8 +43,8 @@ export default function EditColorPage() {
           const data = res.data;
           setCodeValue(data['color_code'] || '');
           
-          
           const initialForm: any = {};
+          initialForm['color_code'] = data['color_code'] || '';
           initialForm['color_name'] = data['color_name'] || '';
           initialForm['description'] = data['description'] || '';
           setFormData(initialForm);
@@ -45,7 +63,9 @@ export default function EditColorPage() {
 
     try {
       const payload = { ...formData };
-      
+      if (payload.color_code) {
+        payload.color_code = normalizeHex(payload.color_code);
+      }
       
       await api.put(`/colors/${id}`, payload);
       router.push('/colors');
@@ -87,14 +107,43 @@ export default function EditColorPage() {
 
       <form onSubmit={handleSubmit} className="bg-white p-6 rounded shadow border border-slate-200 space-y-4">
         <div>
-          <label className="block text-sm font-medium text-slate-700 mb-1 capitalize">color code (Read-Only)</label>
-          <input
-            type="text"
-            value={codeValue}
-            disabled
-            readOnly
-            className="w-full border border-slate-300 bg-slate-100 text-slate-600 rounded p-2 cursor-not-allowed font-mono"
-          />
+          <label className="block text-sm font-medium text-slate-700 mb-1">
+            Color Code / Shade (Pick or Enter 6-Digit Hex)
+          </label>
+          <div className="flex items-center gap-3">
+            <div className="relative flex items-center">
+              <input
+                type="color"
+                value={getPickerColor(formData.color_code)}
+                onChange={(e) => {
+                  setFormData({ ...formData, color_code: e.target.value.toUpperCase() });
+                }}
+                className="w-12 h-10 p-1 rounded border border-slate-300 cursor-pointer bg-white"
+                title="Choose color from palette"
+              />
+            </div>
+            <div className="flex-1">
+              <input
+                type="text"
+                name="color_code"
+                value={formData.color_code || ''}
+                onChange={(e) => {
+                  setFormData({ ...formData, color_code: e.target.value.toUpperCase() });
+                }}
+                placeholder="#3B82F6 or 3B82F6"
+                maxLength={7}
+                className="w-full font-mono border border-slate-300 text-slate-900 bg-white rounded p-2 focus:ring-blue-500 focus:border-blue-500 uppercase"
+              />
+            </div>
+            <div
+              className="w-10 h-10 rounded border border-slate-300 shadow-inner flex-shrink-0"
+              style={{ backgroundColor: getPickerColor(formData.color_code) }}
+              title="Color Preview"
+            />
+          </div>
+          <p className="text-xs text-slate-500 mt-1">
+            Click the color box to pick a color visually, or type a 6-digit hex code manually.
+          </p>
         </div>
 
         
