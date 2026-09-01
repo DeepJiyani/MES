@@ -155,17 +155,19 @@ export class ColorsService implements OnModuleInit {
       const existing = await tx.select().from(schema.colors).where(eq(schema.colors.id, id));
       if (existing.length === 0) throw new NotFoundException('Color not found');
 
-      // Check references across shade_splits, lab_trials, recipes
-      const [shadeSplits, labTrials, recipesRows] = await Promise.all([
+      // Check references across shade_splits, lab_trials, recipes, recipe_colors
+      const [shadeSplits, labTrials, recipesRows, recipeColorsRows] = await Promise.all([
         tx.select({ id: inwardSchema.shade_splits.id }).from(inwardSchema.shade_splits).where(eq(inwardSchema.shade_splits.color_id, id)),
         tx.select({ id: labSchema.lab_trials.id }).from(labSchema.lab_trials).where(eq(labSchema.lab_trials.color_id, id)),
         tx.select({ id: recipesSchema.recipes.id }).from(recipesSchema.recipes).where(eq(recipesSchema.recipes.color_id, id)),
+        tx.select({ id: recipesSchema.recipe_colors.id }).from(recipesSchema.recipe_colors).where(eq(recipesSchema.recipe_colors.color_id, id)),
       ]);
 
       const refCounts: string[] = [];
       if (shadeSplits.length > 0) refCounts.push(`${shadeSplits.length} shade split(s)`);
       if (labTrials.length > 0) refCounts.push(`${labTrials.length} lab trial(s)`);
       if (recipesRows.length > 0) refCounts.push(`${recipesRows.length} recipe(s)`);
+      if (recipeColorsRows.length > 0) refCounts.push(`${recipeColorsRows.length} process step color(s)`);
 
       if (refCounts.length > 0) {
         throw new ConflictException(

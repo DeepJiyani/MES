@@ -4,10 +4,11 @@ import React, { createContext, useContext, useEffect, useState, useCallback } fr
 import { api } from '../api';
 import { useRouter } from 'next/navigation';
 
-interface User {
+export interface User {
   id: string;
   username: string;
   role: string;
+  permissions?: string[];
 }
 
 interface AuthContextType {
@@ -16,6 +17,7 @@ interface AuthContextType {
   login: (user: User) => void;
   logout: () => Promise<void>;
   refreshToken: () => Promise<boolean>;
+  hasPermission: (permission: string | string[]) => boolean;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -85,8 +87,21 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
+  const hasPermission = useCallback(
+    (perm: string | string[]): boolean => {
+      if (!user) return false;
+      if (user.role === 'MILL_MASTER') return true;
+      if (!user.permissions) return false;
+      if (Array.isArray(perm)) {
+        return perm.some((p) => user.permissions?.includes(p));
+      }
+      return user.permissions.includes(perm);
+    },
+    [user]
+  );
+
   return (
-    <AuthContext.Provider value={{ user, loading, login, logout, refreshToken }}>
+    <AuthContext.Provider value={{ user, loading, login, logout, refreshToken, hasPermission }}>
       {children}
     </AuthContext.Provider>
   );

@@ -118,4 +118,76 @@ describe('WeaversService - System Generated Weaver Code & Concurrency', () => {
       })
     ).rejects.toThrow(BadRequestException);
   });
+
+  it('should return default loom types when query succeeds or is empty', async () => {
+    mockDb.select = jest.fn().mockReturnValue({
+      from: jest.fn().mockReturnValue({
+        where: jest.fn().mockReturnValue({
+          orderBy: jest.fn().mockResolvedValue([]),
+        }),
+      }),
+    });
+
+    const loomTypes = await service.findAllLoomTypes();
+    expect(loomTypes.length).toBeGreaterThanOrEqual(6);
+    expect(loomTypes.map((l: any) => l.type_name)).toContain('RAPPIER');
+    expect(loomTypes.map((l: any) => l.type_name)).toContain('AIRJET');
+  });
+
+  it('should create a new loom type with normalized uppercase name', async () => {
+    mockDb.select = jest.fn().mockReturnValue({
+      from: jest.fn().mockReturnValue({
+        where: jest.fn().mockResolvedValue([]),
+      }),
+    });
+    mockDb.insert = jest.fn().mockReturnValue({
+      values: jest.fn().mockReturnValue({
+        returning: jest.fn().mockResolvedValue([{ id: 'lt-1', type_name: 'JACQUARD_LOOM' }]),
+      }),
+    });
+
+    const result = await service.createLoomType('Jacquard Loom', 'Electronic jacquard', 'user-1');
+    expect(result.type_name).toBe('JACQUARD_LOOM');
+    expect(mockAuditService.logTx).toHaveBeenCalled();
+  });
+
+  it('should reject empty loom type name', async () => {
+    await expect(service.createLoomType('   ')).rejects.toThrow(BadRequestException);
+  });
+
+  it('should return default quality ratings when query succeeds or is empty', async () => {
+    mockDb.select = jest.fn().mockReturnValue({
+      from: jest.fn().mockReturnValue({
+        where: jest.fn().mockReturnValue({
+          orderBy: jest.fn().mockResolvedValue([]),
+        }),
+      }),
+    });
+
+    const ratings = await service.findAllQualityRatings();
+    expect(ratings.length).toBeGreaterThanOrEqual(5);
+    expect(ratings.map((r: any) => r.rating_name)).toContain('A+');
+    expect(ratings.map((r: any) => r.rating_name)).toContain('B');
+  });
+
+  it('should create a new quality rating', async () => {
+    mockDb.select = jest.fn().mockReturnValue({
+      from: jest.fn().mockReturnValue({
+        where: jest.fn().mockResolvedValue([]),
+      }),
+    });
+    mockDb.insert = jest.fn().mockReturnValue({
+      values: jest.fn().mockReturnValue({
+        returning: jest.fn().mockResolvedValue([{ id: 'qr-1', rating_name: 'A++' }]),
+      }),
+    });
+
+    const result = await service.createQualityRating('A++', 'Super premium grade', 'user-1');
+    expect(result.rating_name).toBe('A++');
+    expect(mockAuditService.logTx).toHaveBeenCalled();
+  });
+
+  it('should reject empty quality rating name', async () => {
+    await expect(service.createQualityRating('')).rejects.toThrow(BadRequestException);
+  });
 });

@@ -1,6 +1,7 @@
 import { IsString, IsOptional, IsNumber, IsUUID, IsArray, ValidateNested } from 'class-validator';
 import { Type } from 'class-transformer';
 import { CreateStepChemicalDto } from './create-step-chemical.dto';
+import { CreateStepColorDto } from './create-step-color.dto';
 
 export class UpdateTrialStepDto {
   @IsOptional()
@@ -24,9 +25,23 @@ export class UpdateTrialStepDto {
   dwell_time?: string;
 
   @IsOptional()
+  @IsString()
+  gsm?: string;
+
+  @IsOptional()
+  @IsString()
+  glm?: string;
+
+  @IsOptional()
   @IsArray()
   @ValidateNested({ each: true })
   @Type(() => CreateStepChemicalDto)
   chemicals?: CreateStepChemicalDto[];
+
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => CreateStepColorDto)
+  colors?: CreateStepColorDto[];
 }
 

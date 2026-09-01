@@ -26,12 +26,21 @@ export class RecipesService implements OnModuleInit {
     try {
       await this.db.execute(sql`CREATE SEQUENCE IF NOT EXISTS recipe_id_seq START WITH 1 INCREMENT BY 1;`);
       await this.db.execute(sql`CREATE SEQUENCE IF NOT EXISTS lab_process_id_seq START WITH 1 INCREMENT BY 1;`);
+      await this.db.execute(sql`
+        CREATE TABLE IF NOT EXISTS recipe_colors (
+          id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+          recipe_step_id uuid REFERENCES recipe_steps(id) ON DELETE CASCADE,
+          color_id uuid REFERENCES colors(id),
+          dosage numeric(12, 3) NOT NULL,
+          unit varchar(32) NOT NULL
+        );
+      `);
       
-      // Auto-sync any pending/rejected/approved lab trials to recipes table as placeholders if missing
-      const trials = await this.db.select().from(labSchema.lab_trials);
+      // Auto-sync only approved lab trials to recipes table if missing
+      const trials = await this.db.select().from(labSchema.lab_trials).where(eq(labSchema.lab_trials.status, 'APPROVED'));
       if (Array.isArray(trials)) {
         for (const t of trials) {
-          if (!t.customer_id || !t.weaver_id || !t.quality_id || !t.color_id) continue;
+          if (!t.quality_id) continue;
 
           const existing = await this.db
             .select()
@@ -41,12 +50,12 @@ export class RecipesService implements OnModuleInit {
             await this.db.insert(recipesSchema.recipes).values({
               id: t.id,
               recipe_id: t.lab_process_id,
-              customer_id: t.customer_id,
-              weaver_id: t.weaver_id,
+              customer_id: t.customer_id || null,
+              weaver_id: t.weaver_id || null,
               quality_id: t.quality_id,
-              color_id: t.color_id,
+              color_id: t.color_id || null,
               revision_no: 1,
-              status: t.status,
+              status: 'ACTIVE',
               approved_by: t.approved_by,
               approved_at: t.approved_at,
             } as any);
@@ -90,38 +99,50 @@ export class RecipesService implements OnModuleInit {
 
       const trial = trialResult[0];
 
-      if (trial.status !== 'PENDING') {
-        throw new ConflictException('Lab trial is not in PENDING status');
+      if (trial.status === 'APPROVED') {
+        throw new ConflictException('Lab trial is already approved');
       }
 
-      if (!trial.customer_id || !trial.weaver_id || !trial.quality_id || !trial.color_id) {
-        throw new BadRequestException('Lab trial is missing required customer, weaver, quality, or color binding');
+      if (!trial.quality_id) {
+        throw new BadRequestException('Lab trial is missing required fabric quality');
       }
 
-      const customerId = trial.customer_id;
-      const weaverId = trial.weaver_id;
+      const customerId = trial.customer_id || null;
+      const weaverId = trial.weaver_id || null;
       const qualityId = trial.quality_id;
-      const colorId = trial.color_id;
+      const colorId = trial.color_id || null;
 
-      // 2. Verify no active recipe exists for this composite key
-      const existingRecipe = await tx
-        .select()
-        .from(recipesSchema.recipes)
-        .where(
-          and(
-            eq(recipesSchema.recipes.customer_id, customerId),
-            eq(recipesSchema.recipes.weaver_id, weaverId),
-            eq(recipesSchema.recipes.quality_id, qualityId),
-            eq(recipesSchema.recipes.color_id, colorId),
-            eq(recipesSchema.recipes.status, 'ACTIVE')
-          )
-        );
+      // 2. Verify no active recipe exists for this combination if color is specified
+      if (qualityId && colorId) {
+        const conditions = [
+          customerId ? eq(recipesSchema.recipes.customer_id, customerId) : sql`${recipesSchema.recipes.customer_id} IS NULL`,
+          weaverId ? eq(recipesSchema.recipes.weaver_id, weaverId) : sql`${recipesSchema.recipes.weaver_id} IS NULL`,
+          eq(recipesSchema.recipes.quality_id, qualityId),
+          eq(recipesSchema.recipes.color_id, colorId),
+          eq(recipesSchema.recipes.status, 'ACTIVE'),
+        ];
 
-      if (existingRecipe.length > 0 && existingRecipe[0].id !== trialId) {
-        throw new ConflictException('An active master recipe already exists for this Customer + Weaver + Quality + Color combination');
+        const existingRecipe = await tx
+          .select()
+          .from(recipesSchema.recipes)
+          .where(and(...conditions));
+
+        if (existingRecipe.length > 0 && existingRecipe[0].id !== trialId) {
+          throw new ConflictException('An active master recipe already exists for this Customer + Weaver + Quality + Color combination');
+        }
       }
 
-      // 3. Generate recipe_id
+      // 3. Fetch original trial steps
+      const trialSteps = await tx
+        .select()
+        .from(recipesSchema.recipe_steps)
+        .where(eq(recipesSchema.recipe_steps.lab_trial_id, trialId));
+
+      if (trialSteps.length === 0) {
+        throw new BadRequestException('Lab trial must have at least one process step before approval');
+      }
+
+      // 4. Generate recipe_id
       const dateStr = this.formatDatePrefix();
       const seqResult = await tx.execute(sql`SELECT 'REC-' || ${dateStr} || '-' || lpad(nextval('recipe_id_seq')::text, 4, '0') as code`);
       const firstRow = (seqResult && seqResult[0]) ? (seqResult[0] as any) : null;
@@ -129,7 +150,7 @@ export class RecipesService implements OnModuleInit {
 
       const approvalTimestamp = new Date();
 
-      // 4. Create Master Recipe
+      // 5. Create Master Recipe
       const recipePayload = {
         recipe_id: generatedRecipeId,
         customer_id: customerId,
@@ -145,13 +166,7 @@ export class RecipesService implements OnModuleInit {
       const recipeResult = await tx.insert(recipesSchema.recipes).values(recipePayload as any).returning();
       const newRecipe = recipeResult[0];
 
-      // 5. Fetch original trial steps
-      const trialSteps = await tx
-        .select()
-        .from(recipesSchema.recipe_steps)
-        .where(eq(recipesSchema.recipe_steps.lab_trial_id, trialId));
-
-      // 6. Clone steps and chemicals for the new recipe
+      // 6. Clone steps and chemicals for the new recipe (with lab_trial_id null)
       for (const step of trialSteps) {
         const stepPayload = {
           recipe_id: newRecipe.id,
@@ -181,6 +196,22 @@ export class RecipesService implements OnModuleInit {
             unit: chem.unit,
           };
           await tx.insert(recipesSchema.recipe_chemicals).values(chemPayload as any);
+        }
+
+        // Fetch colors for original step
+        const originalColors = await tx
+          .select()
+          .from(recipesSchema.recipe_colors)
+          .where(eq(recipesSchema.recipe_colors.recipe_step_id, step.id));
+
+        for (const col of (originalColors || [])) {
+          const colPayload = {
+            recipe_step_id: clonedStep.id,
+            color_id: col.color_id,
+            dosage: col.dosage,
+            unit: col.unit,
+          };
+          await tx.insert(recipesSchema.recipe_colors).values(colPayload as any);
         }
       }
 
@@ -344,29 +375,29 @@ export class RecipesService implements OnModuleInit {
     const sourceRecipe = await this.findOneRecipe(recipeId);
     const sourceSteps = sourceRecipe.steps || [];
 
-    const customerId = dto.customer_id || sourceRecipe.customer_id;
-    const weaverId = dto.weaver_id || sourceRecipe.weaver_id;
+    const customerId = dto.customer_id !== undefined ? (dto.customer_id || null) : sourceRecipe.customer_id;
+    const weaverId = dto.weaver_id !== undefined ? (dto.weaver_id || null) : sourceRecipe.weaver_id;
     const qualityId = dto.quality_id || sourceRecipe.quality_id;
     const colorId = dto.color_id || sourceRecipe.color_id;
     const targetColor = dto.target_color || `Duplicate of ${sourceRecipe.recipe_id}`;
     const colorDensityPercent = dto.color_density_percent || '0.00';
 
-    if (!customerId || !weaverId || !qualityId || !colorId) {
-      throw new BadRequestException('Duplicate recipe requires customer, weaver, quality, and color binding');
+    if (!qualityId || !colorId) {
+      throw new BadRequestException('Duplicate recipe requires quality and color binding');
     }
+
+    const conditions = [
+      customerId ? eq(recipesSchema.recipes.customer_id, customerId) : sql`${recipesSchema.recipes.customer_id} IS NULL`,
+      weaverId ? eq(recipesSchema.recipes.weaver_id, weaverId) : sql`${recipesSchema.recipes.weaver_id} IS NULL`,
+      eq(recipesSchema.recipes.quality_id, qualityId),
+      eq(recipesSchema.recipes.color_id, colorId),
+      eq(recipesSchema.recipes.status, 'ACTIVE'),
+    ];
 
     const existingRecipe = await this.db
       .select()
       .from(recipesSchema.recipes)
-      .where(
-        and(
-          eq(recipesSchema.recipes.customer_id, customerId),
-          eq(recipesSchema.recipes.weaver_id, weaverId),
-          eq(recipesSchema.recipes.quality_id, qualityId),
-          eq(recipesSchema.recipes.color_id, colorId),
-          eq(recipesSchema.recipes.status, 'ACTIVE')
-        )
-      );
+      .where(and(...conditions));
 
     if (existingRecipe.length > 0) {
       throw new ConflictException('An active master recipe already exists for this Customer + Weaver + Quality + Color combination');
@@ -434,7 +465,20 @@ export class RecipesService implements OnModuleInit {
           }
         }
 
-        clonedSteps.push({ ...clonedStep, chemicals: clonedChems });
+        const clonedColors: any[] = [];
+        if (step.colors && Array.isArray(step.colors)) {
+          for (const col of step.colors) {
+            const colRes = await tx.insert(recipesSchema.recipe_colors).values({
+              recipe_step_id: clonedStep.id,
+              color_id: col.color_id,
+              dosage: col.dosage,
+              unit: col.unit,
+            } as any).returning();
+            clonedColors.push(colRes[0]);
+          }
+        }
+
+        clonedSteps.push({ ...clonedStep, chemicals: clonedChems, colors: clonedColors });
       }
 
       await this.auditService.logTx(tx, {
@@ -513,6 +557,7 @@ export class RecipesService implements OnModuleInit {
       .leftJoin(mastersSchema.weavers, eq(labSchema.lab_trials.weaver_id, mastersSchema.weavers.id))
       .leftJoin(mastersSchema.qualities, eq(labSchema.lab_trials.quality_id, mastersSchema.qualities.id))
       .leftJoin(mastersSchema.colors, eq(labSchema.lab_trials.color_id, mastersSchema.colors.id))
+      .where(sql`${labSchema.lab_trials.status} != 'DRAFT'`)
       .orderBy(sql`${labSchema.lab_trials.created_at} DESC`);
 
     const itemsMap = new Map<string, any>();
@@ -656,27 +701,44 @@ export class RecipesService implements OnModuleInit {
     }
 
     const stepIds = steps.map((s) => s.id);
-    const chemicals = await this.db
-      .select({
-        id: recipesSchema.recipe_chemicals.id,
-        recipe_step_id: recipesSchema.recipe_chemicals.recipe_step_id,
-        chemical_id: recipesSchema.recipe_chemicals.chemical_id,
-        dosage: recipesSchema.recipe_chemicals.dosage,
-        unit: recipesSchema.recipe_chemicals.unit,
-        chemical_name: chemicalsSchema.chemicals.chemical_name,
-        chemical_code: chemicalsSchema.chemicals.chemical_code,
-      })
-      .from(recipesSchema.recipe_chemicals)
-      .leftJoin(chemicalsSchema.chemicals, eq(recipesSchema.recipe_chemicals.chemical_id, chemicalsSchema.chemicals.id))
-      .where(inArray(recipesSchema.recipe_chemicals.recipe_step_id, stepIds));
+    const [chemicals, colors] = await Promise.all([
+      this.db
+        .select({
+          id: recipesSchema.recipe_chemicals.id,
+          recipe_step_id: recipesSchema.recipe_chemicals.recipe_step_id,
+          chemical_id: recipesSchema.recipe_chemicals.chemical_id,
+          dosage: recipesSchema.recipe_chemicals.dosage,
+          unit: recipesSchema.recipe_chemicals.unit,
+          chemical_name: chemicalsSchema.chemicals.chemical_name,
+          chemical_code: chemicalsSchema.chemicals.chemical_code,
+        })
+        .from(recipesSchema.recipe_chemicals)
+        .leftJoin(chemicalsSchema.chemicals, eq(recipesSchema.recipe_chemicals.chemical_id, chemicalsSchema.chemicals.id))
+        .where(inArray(recipesSchema.recipe_chemicals.recipe_step_id, stepIds)),
+      this.db
+        .select({
+          id: recipesSchema.recipe_colors.id,
+          recipe_step_id: recipesSchema.recipe_colors.recipe_step_id,
+          color_id: recipesSchema.recipe_colors.color_id,
+          dosage: recipesSchema.recipe_colors.dosage,
+          unit: recipesSchema.recipe_colors.unit,
+          color_name: mastersSchema.colors.color_name,
+          color_code: mastersSchema.colors.color_code,
+        })
+        .from(recipesSchema.recipe_colors)
+        .leftJoin(mastersSchema.colors, eq(recipesSchema.recipe_colors.color_id, mastersSchema.colors.id))
+        .where(inArray(recipesSchema.recipe_colors.recipe_step_id, stepIds)),
+    ]);
 
     const safeChems = Array.isArray(chemicals) ? chemicals : [];
+    const safeColors = Array.isArray(colors) ? colors : [];
 
     return {
       ...recipeRecord,
       steps: steps.map((step) => ({
         ...step,
         chemicals: safeChems.filter((c) => c.recipe_step_id === step.id),
+        colors: safeColors.filter((c) => c.recipe_step_id === step.id),
       })),
     };
   }
@@ -741,16 +803,13 @@ export class RecipesService implements OnModuleInit {
     return await this.db.transaction(async (tx) => {
       const existing = await tx.select().from(recipesSchema.recipes).where(eq(recipesSchema.recipes.id, id));
       if (existing.length === 0) throw new NotFoundException('Recipe not found');
-
       const recipe = existing[0];
 
       // Check references in programs
-      const programsWithRecipe = await tx.select({ id: programsSchema.programs.id }).from(programsSchema.programs).where(
-        or(
-          eq(programsSchema.programs.recipe_id, id),
-          recipe.recipe_id ? eq(programsSchema.programs.recipe_id, recipe.recipe_id) : sql`1=0`
-        )
-      );
+      const programsWithRecipe = await tx
+        .select({ id: programsSchema.programs.id })
+        .from(programsSchema.programs)
+        .where(eq(programsSchema.programs.recipe_id, id));
 
       if (programsWithRecipe.length > 0) {
         throw new ConflictException(

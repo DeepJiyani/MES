@@ -126,18 +126,17 @@ describe('MachinesService Optimistic Locking & CRUD', () => {
     it('should return all machine classes from DB or fallback', async () => {
       mockDb.select = jest.fn().mockReturnValue({
         from: jest.fn().mockReturnValue({
-          where: jest.fn().mockReturnValue({
-            orderBy: jest.fn().mockResolvedValue([
-              { id: 'mc-1', class_name: 'JET_DYEING' },
-              { id: 'mc-2', class_name: 'STENTER' },
-            ]),
-          }),
+          where: jest.fn().mockResolvedValue([
+            { id: 'mc-1', class_name: 'JETS' },
+            { id: 'mc-2', class_name: 'STENTER' },
+          ]),
         }),
       });
 
       const classes = await service.findAllClasses();
       expect(classes.length).toBe(2);
-      expect(classes[0].class_name).toBe('JET_DYEING');
+      expect(classes[0].class_name).toBe('JETS');
+      expect(classes[1].class_name).toBe('STENTER');
     });
 
     it('should create a new machine class with normalized uppercase name', async () => {

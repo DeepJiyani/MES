@@ -1,9 +1,28 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 "use client";
-import { useState, Suspense } from 'react';
+import { useState, useEffect, useCallback, Suspense } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { api } from '@/lib/api';
 import Link from 'next/link';
+import { X } from 'lucide-react';
+import { AddNewButton } from '@/components/ui/AddNewButton';
+
+const DEFAULT_LOOM_TYPES = [
+  'RAPPIER',
+  'AIRJET',
+  'WATERJET',
+  'PROJECTILE',
+  'SHUTTLE',
+  'AUTO_LOOM',
+];
+
+const DEFAULT_QUALITY_RATINGS = [
+  'A+',
+  'A',
+  'B+',
+  'B',
+  'C',
+];
 
 function NewWeaverContent() {
   const router = useRouter();
@@ -12,8 +31,53 @@ function NewWeaverContent() {
   const targetKey = searchParams.get('targetKey');
 
   const [formData, setFormData] = useState<any>({});
+  const [loomTypes, setLoomTypes] = useState<string[]>(DEFAULT_LOOM_TYPES);
+  const [qualityRatings, setQualityRatings] = useState<string[]>(DEFAULT_QUALITY_RATINGS);
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
+
+  // Add New Loom Type Modal State
+  const [showAddLoomTypeModal, setShowAddLoomTypeModal] = useState(false);
+  const [newLoomTypeName, setNewLoomTypeName] = useState('');
+  const [newLoomTypeDesc, setNewLoomTypeDesc] = useState('');
+  const [newLoomTypeError, setNewLoomTypeError] = useState('');
+  const [savingLoomType, setSavingLoomType] = useState(false);
+
+  // Add New Quality Rating Modal State
+  const [showAddQualityRatingModal, setShowAddQualityRatingModal] = useState(false);
+  const [newQualityRatingName, setNewQualityRatingName] = useState('');
+  const [newQualityRatingDesc, setNewQualityRatingDesc] = useState('');
+  const [newQualityRatingError, setNewQualityRatingError] = useState('');
+  const [savingQualityRating, setSavingQualityRating] = useState(false);
+
+  const loadLoomTypes = useCallback(async () => {
+    try {
+      const res = await api.get('/weavers/loom-types');
+      if (Array.isArray(res.data) && res.data.length > 0) {
+        const names = res.data.map((item: any) => item.type_name || item.name || item).filter(Boolean);
+        setLoomTypes(Array.from(new Set([...DEFAULT_LOOM_TYPES, ...names])));
+      }
+    } catch {
+      // Keep default loom types if endpoint fails
+    }
+  }, []);
+
+  const loadQualityRatings = useCallback(async () => {
+    try {
+      const res = await api.get('/weavers/quality-ratings');
+      if (Array.isArray(res.data) && res.data.length > 0) {
+        const names = res.data.map((item: any) => item.rating_name || item.name || item).filter(Boolean);
+        setQualityRatings(Array.from(new Set([...DEFAULT_QUALITY_RATINGS, ...names])));
+      }
+    } catch {
+      // Keep default ratings if endpoint fails
+    }
+  }, []);
+
+  useEffect(() => {
+    loadLoomTypes();
+    loadQualityRatings();
+  }, [loadLoomTypes, loadQualityRatings]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -50,6 +114,90 @@ function NewWeaverContent() {
     setFormData({ ...formData, [e.target.name]: e.target.value });
   };
 
+  // Loom Type Modal Handlers
+  const handleSaveNewLoomType = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newLoomTypeName.trim()) {
+      setNewLoomTypeError('Loom type name cannot be empty.');
+      return;
+    }
+    setSavingLoomType(true);
+    setNewLoomTypeError('');
+
+    try {
+      const res = await api.post('/weavers/loom-types', {
+        type_name: newLoomTypeName.trim(),
+        description: newLoomTypeDesc.trim() || undefined,
+      });
+      const createdName = res.data?.type_name || newLoomTypeName.trim().toUpperCase().replace(/\s+/g, '_');
+      setLoomTypes((prev) => Array.from(new Set([...prev, createdName])));
+      setFormData((prev: any) => ({ ...prev, loom_type: createdName }));
+      setShowAddLoomTypeModal(false);
+      setNewLoomTypeName('');
+      setNewLoomTypeDesc('');
+    } catch (err: any) {
+      if (err.response?.status === 409) {
+        setNewLoomTypeError(err.response.data?.message || `Loom type "${newLoomTypeName.trim().toUpperCase()}" already exists.`);
+      } else if (err.response?.status === 400) {
+        const msg = err.response.data?.message;
+        setNewLoomTypeError(Array.isArray(msg) ? msg.join(', ') : (msg || 'Validation failed.'));
+      } else {
+        setNewLoomTypeError(err.response?.data?.message || 'Failed to save loom type.');
+      }
+    } finally {
+      setSavingLoomType(false);
+    }
+  };
+
+  const handleCancelNewLoomType = () => {
+    setShowAddLoomTypeModal(false);
+    setNewLoomTypeName('');
+    setNewLoomTypeDesc('');
+    setNewLoomTypeError('');
+  };
+
+  // Quality Rating Modal Handlers
+  const handleSaveNewQualityRating = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newQualityRatingName.trim()) {
+      setNewQualityRatingError('Quality rating name cannot be empty.');
+      return;
+    }
+    setSavingQualityRating(true);
+    setNewQualityRatingError('');
+
+    try {
+      const res = await api.post('/weavers/quality-ratings', {
+        rating_name: newQualityRatingName.trim(),
+        description: newQualityRatingDesc.trim() || undefined,
+      });
+      const createdName = res.data?.rating_name || newQualityRatingName.trim();
+      setQualityRatings((prev) => Array.from(new Set([...prev, createdName])));
+      setFormData((prev: any) => ({ ...prev, quality_rating: createdName }));
+      setShowAddQualityRatingModal(false);
+      setNewQualityRatingName('');
+      setNewQualityRatingDesc('');
+    } catch (err: any) {
+      if (err.response?.status === 409) {
+        setNewQualityRatingError(err.response.data?.message || `Quality rating "${newQualityRatingName.trim()}" already exists.`);
+      } else if (err.response?.status === 400) {
+        const msg = err.response.data?.message;
+        setNewQualityRatingError(Array.isArray(msg) ? msg.join(', ') : (msg || 'Validation failed.'));
+      } else {
+        setNewQualityRatingError(err.response?.data?.message || 'Failed to save quality rating.');
+      }
+    } finally {
+      setSavingQualityRating(false);
+    }
+  };
+
+  const handleCancelNewQualityRating = () => {
+    setShowAddQualityRatingModal(false);
+    setNewQualityRatingName('');
+    setNewQualityRatingDesc('');
+    setNewQualityRatingError('');
+  };
+
   const cancelHref = returnUrl || '/weavers';
 
   return (
@@ -62,81 +210,119 @@ function NewWeaverContent() {
       </div>
 
       {error && (
-        <div className="mb-4 p-4 bg-red-50 border border-red-200 text-red-700 rounded">
+        <div className="mb-4 p-4 bg-red-50 border border-red-200 text-red-700 rounded-lg">
           <p className="font-semibold text-red-800">Error saving record:</p>
           <p className="text-sm">{error}</p>
         </div>
       )}
 
-      <form onSubmit={handleSubmit} className="bg-white p-6 rounded shadow border border-slate-200 space-y-4">
+      <form onSubmit={handleSubmit} className="bg-white p-6 rounded-xl shadow-xs border border-slate-200 space-y-4">
         <div>
           <label className="block text-sm font-medium text-slate-700 mb-1 capitalize">weaver name *</label>
           <input
             type="text"
             name="weaver_name"
+            value={formData.weaver_name || ''}
             onChange={handleChange}
-            className="w-full border border-slate-300 text-slate-900 bg-white rounded p-2 focus:ring-blue-500 focus:border-blue-500"
+            placeholder="e.g. Acme Weaving Mills"
+            className="w-full border border-slate-300 text-slate-900 bg-white rounded-lg p-2.5 text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
             required
           />
         </div>
+
         <div>
-          <label className="block text-sm font-medium text-slate-700 mb-1 capitalize">loom type *</label>
+          <div className="flex justify-between items-center mb-1">
+            <label className="block text-sm font-medium text-slate-700 capitalize">loom type *</label>
+            <AddNewButton
+              onAddNew={() => {
+                setNewLoomTypeError('');
+                setNewLoomTypeName('');
+                setNewLoomTypeDesc('');
+                setShowAddLoomTypeModal(true);
+              }}
+              allowedRoles={['MILL_MASTER', 'GATE_CLERK', 'PRODUCTION_PLANNER']}
+              label="+ Add New Loom Type"
+            />
+          </div>
           <select
             name="loom_type"
+            value={formData.loom_type || ''}
             onChange={handleChange}
-            className="w-full border border-slate-300 text-slate-900 bg-white rounded p-2 focus:ring-blue-500 focus:border-blue-500"
+            className="w-full border border-slate-300 text-slate-900 bg-white rounded-lg p-2.5 text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
             required
           >
             <option value="">-- Select loom type --</option>
-            <option value="RAPPIER">RAPPIER</option>
-            <option value="AIRJET">AIRJET</option>
-            <option value="WATERJET">WATERJET</option>
-            <option value="PROJECTILE">PROJECTILE</option>
-            <option value="SHUTTLE">SHUTTLE</option>
-            <option value="AUTO_LOOM">AUTO_LOOM</option>
+            {loomTypes.map((lt) => (
+              <option key={lt} value={lt}>
+                {lt}
+              </option>
+            ))}
           </select>
         </div>
+
         <div>
           <label className="block text-sm font-medium text-slate-700 mb-1 capitalize">city cluster *</label>
           <input
             type="text"
             name="city_cluster"
+            value={formData.city_cluster || ''}
             onChange={handleChange}
-            className="w-full border border-slate-300 text-slate-900 bg-white rounded p-2 focus:ring-blue-500 focus:border-blue-500"
+            placeholder="e.g. Surat, Bhiwandi, Ichalkaranji"
+            className="w-full border border-slate-300 text-slate-900 bg-white rounded-lg p-2.5 text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
             required
           />
         </div>
+
         <div>
-          <label className="block text-sm font-medium text-slate-700 mb-1 capitalize">quality rating</label>
+          <div className="flex justify-between items-center mb-1">
+            <label className="block text-sm font-medium text-slate-700 capitalize">quality rating</label>
+            <AddNewButton
+              onAddNew={() => {
+                setNewQualityRatingError('');
+                setNewQualityRatingName('');
+                setNewQualityRatingDesc('');
+                setShowAddQualityRatingModal(true);
+              }}
+              allowedRoles={['MILL_MASTER', 'GATE_CLERK', 'PRODUCTION_PLANNER']}
+              label="+ Add New Quality Rating"
+            />
+          </div>
           <select
             name="quality_rating"
+            value={formData.quality_rating || ''}
             onChange={handleChange}
-            className="w-full border border-slate-300 text-slate-900 bg-white rounded p-2 focus:ring-blue-500 focus:border-blue-500"
+            className="w-full border border-slate-300 text-slate-900 bg-white rounded-lg p-2.5 text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
           >
             <option value="">-- Select quality rating --</option>
-            <option value="A+">A+</option>
-            <option value="A">A</option>
-            <option value="B+">B+</option>
-            <option value="B">B</option>
-            <option value="C">C</option>
+            {qualityRatings.map((qr) => (
+              <option key={qr} value={qr}>
+                {qr}
+              </option>
+            ))}
           </select>
         </div>
+
         <div>
           <label className="block text-sm font-medium text-slate-700 mb-1 capitalize">specialties</label>
           <input
             type="text"
             name="specialties"
+            value={formData.specialties || ''}
             onChange={handleChange}
-            className="w-full border border-slate-300 text-slate-900 bg-white rounded p-2 focus:ring-blue-500 focus:border-blue-500"
+            placeholder="e.g. Cotton Voile, Rayon, Jacquard"
+            className="w-full border border-slate-300 text-slate-900 bg-white rounded-lg p-2.5 text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
           />
         </div>
+
         <div>
           <label className="block text-sm font-medium text-slate-700 mb-1 capitalize">notes</label>
           <input
             type="text"
             name="notes"
+            value={formData.notes || ''}
             onChange={handleChange}
-            className="w-full border border-slate-300 text-slate-900 bg-white rounded p-2 focus:ring-blue-500 focus:border-blue-500"
+            placeholder="e.g. Preferred delivery in morning batches"
+            className="w-full border border-slate-300 text-slate-900 bg-white rounded-lg p-2.5 text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
           />
         </div>
 
@@ -144,18 +330,162 @@ function NewWeaverContent() {
           <button
             type="submit"
             disabled={submitting}
-            className="px-4 py-2 bg-blue-600 text-white font-medium rounded hover:bg-blue-700 w-full disabled:opacity-50 transition"
+            className="px-5 py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-semibold rounded-lg shadow-xs w-full disabled:opacity-50 transition"
           >
-            {submitting ? 'Saving...' : 'Save weaver'}
+            {submitting ? 'Saving...' : 'Save Weaver'}
           </button>
           <Link
             href={cancelHref}
-            className="px-4 py-2 bg-slate-100 text-slate-700 font-medium rounded hover:bg-slate-200 text-center w-full transition border border-slate-300"
+            className="px-5 py-2.5 bg-white hover:bg-slate-50 text-slate-700 font-semibold rounded-lg border border-slate-300 shadow-2xs text-center w-full transition"
           >
             Cancel
           </Link>
         </div>
       </form>
+
+      {/* Modal: Add New Loom Type */}
+      {showAddLoomTypeModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-4 animate-in fade-in duration-150">
+          <div className="bg-white rounded-xl shadow-2xl border border-slate-200 max-w-md w-full p-6 animate-in zoom-in-95 duration-150">
+            <div className="flex justify-between items-center mb-4 border-b pb-3">
+              <h2 className="text-lg font-bold text-slate-900">New Loom Type</h2>
+              <button
+                type="button"
+                onClick={handleCancelNewLoomType}
+                className="text-slate-400 hover:text-slate-600 p-1 rounded-lg hover:bg-slate-100 transition"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {newLoomTypeError && (
+              <div className="mb-4 p-3 bg-red-50 border border-red-200 text-red-700 text-xs rounded-lg font-medium">
+                {newLoomTypeError}
+              </div>
+            )}
+
+            <form onSubmit={handleSaveNewLoomType} className="space-y-4 text-xs">
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">
+                  Loom Type Name *
+                </label>
+                <input
+                  type="text"
+                  value={newLoomTypeName}
+                  onChange={(e) => setNewLoomTypeName(e.target.value)}
+                  placeholder="e.g. AIRJET, WATERJET, ELECTRONIC_JACQUARD"
+                  autoFocus
+                  required
+                  maxLength={64}
+                  className="w-full border border-slate-300 text-slate-900 bg-white rounded-lg p-2.5 text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 shadow-xs"
+                />
+              </div>
+
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">
+                  Description (Optional)
+                </label>
+                <input
+                  type="text"
+                  value={newLoomTypeDesc}
+                  onChange={(e) => setNewLoomTypeDesc(e.target.value)}
+                  placeholder="e.g. High-speed electronic shedding motion"
+                  className="w-full border border-slate-300 text-slate-900 bg-white rounded-lg p-2.5 text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 shadow-xs"
+                />
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={handleCancelNewLoomType}
+                  className="px-4 py-2 bg-white hover:bg-slate-50 text-slate-700 font-semibold rounded-lg border border-slate-300 text-xs sm:text-sm transition"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingLoomType || !newLoomTypeName.trim()}
+                  className="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-lg text-xs sm:text-sm shadow-xs transition disabled:opacity-50"
+                >
+                  {savingLoomType ? 'Saving...' : 'Save Loom Type'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Add New Quality Rating */}
+      {showAddQualityRatingModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-4 animate-in fade-in duration-150">
+          <div className="bg-white rounded-xl shadow-2xl border border-slate-200 max-w-md w-full p-6 animate-in zoom-in-95 duration-150">
+            <div className="flex justify-between items-center mb-4 border-b pb-3">
+              <h2 className="text-lg font-bold text-slate-900">New Quality Rating</h2>
+              <button
+                type="button"
+                onClick={handleCancelNewQualityRating}
+                className="text-slate-400 hover:text-slate-600 p-1 rounded-lg hover:bg-slate-100 transition"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {newQualityRatingError && (
+              <div className="mb-4 p-3 bg-red-50 border border-red-200 text-red-700 text-xs rounded-lg font-medium">
+                {newQualityRatingError}
+              </div>
+            )}
+
+            <form onSubmit={handleSaveNewQualityRating} className="space-y-4 text-xs">
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">
+                  Quality Rating Grade / Name *
+                </label>
+                <input
+                  type="text"
+                  value={newQualityRatingName}
+                  onChange={(e) => setNewQualityRatingName(e.target.value)}
+                  placeholder="e.g. A++, AAA, Tier 1, Premium"
+                  autoFocus
+                  required
+                  maxLength={32}
+                  className="w-full border border-slate-300 text-slate-900 bg-white rounded-lg p-2.5 text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 shadow-xs"
+                />
+              </div>
+
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">
+                  Description (Optional)
+                </label>
+                <input
+                  type="text"
+                  value={newQualityRatingDesc}
+                  onChange={(e) => setNewQualityRatingDesc(e.target.value)}
+                  placeholder="e.g. Zero-defect certified weaving"
+                  className="w-full border border-slate-300 text-slate-900 bg-white rounded-lg p-2.5 text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 shadow-xs"
+                />
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={handleCancelNewQualityRating}
+                  className="px-4 py-2 bg-white hover:bg-slate-50 text-slate-700 font-semibold rounded-lg border border-slate-300 text-xs sm:text-sm transition"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingQualityRating || !newQualityRatingName.trim()}
+                  className="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-lg text-xs sm:text-sm shadow-xs transition disabled:opacity-50"
+                >
+                  {savingQualityRating ? 'Saving...' : 'Save Quality Rating'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -28,6 +28,8 @@ export const recipe_steps = pgTable('recipe_steps', {
   temperature_target: numeric('temperature_target', { precision: 8, scale: 2 }),
   ramp_rate: numeric('ramp_rate', { precision: 8, scale: 3 }),
   dwell_time: numeric('dwell_time', { precision: 10, scale: 2 }),
+  gsm: numeric('gsm', { precision: 10, scale: 2 }),
+  glm: numeric('glm', { precision: 10, scale: 2 }),
   lab_trial_id: uuid('lab_trial_id').references(() => lab_trials.id),
 });
 
@@ -35,6 +37,14 @@ export const recipe_chemicals = pgTable('recipe_chemicals', {
   id: uuid('id').primaryKey().defaultRandom(),
   recipe_step_id: uuid('recipe_step_id').references(() => recipe_steps.id),
   chemical_id: uuid('chemical_id').references(() => chemicals.id),
+  dosage: numeric('dosage', { precision: 12, scale: 3 }).notNull(),
+  unit: varchar('unit', { length: 32 }).notNull(),
+});
+
+export const recipe_colors = pgTable('recipe_colors', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  recipe_step_id: uuid('recipe_step_id').references(() => recipe_steps.id),
+  color_id: uuid('color_id').references(() => colors.id),
   dosage: numeric('dosage', { precision: 12, scale: 3 }).notNull(),
   unit: varchar('unit', { length: 32 }).notNull(),
 });

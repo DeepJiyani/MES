@@ -1,5 +1,5 @@
 import { pgTable, uuid, varchar, numeric, date, timestamp, integer } from 'drizzle-orm/pg-core';
-import { inward_lots, shade_splits } from './inward.schema';
+import { inward_lots, inward_pieces, shade_splits } from './inward.schema';
 import { recipes } from './recipes.schema';
 import { users } from './security.schema';
 import { processes } from './masters.schema';
@@ -10,7 +10,9 @@ export const programs = pgTable('programs', {
   lot_id: uuid('lot_id').references(() => inward_lots.id),
   shade_split_id: uuid('shade_split_id').references(() => shade_splits.id),
   recipe_id: uuid('recipe_id').references(() => recipes.id),
-  assigned_shade_meters: numeric('assigned_shade_meters', { precision: 14, scale: 3 }).notNull(),
+  assigned_shade_meters: numeric('assigned_shade_meters', { precision: 14, scale: 3 }),
+  meters_used: numeric('meters_used', { precision: 14, scale: 3 }),
+  number_of_rolls: integer('number_of_rolls'),
   expected_completion_date: date('expected_completion_date').notNull(),
   status: varchar('status', { length: 32 }).notNull(),
   priority: integer('priority').default(0),
@@ -30,4 +32,11 @@ export const program_steps = pgTable('program_steps', {
   required_machine_class: varchar('required_machine_class', { length: 64 }).notNull(),
   started_at: timestamp('started_at', { withTimezone: true }),
   completed_at: timestamp('completed_at', { withTimezone: true }),
+});
+
+export const program_rolls = pgTable('program_rolls', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  program_id: uuid('program_id').references(() => programs.id, { onDelete: 'cascade' }).notNull(),
+  piece_id: uuid('piece_id').references(() => inward_pieces.id).notNull(),
+  created_at: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 });

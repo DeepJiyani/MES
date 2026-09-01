@@ -22,6 +22,7 @@
     "db:migrate": "drizzle-kit migrate",
     "db:seed": "ts-node -r dotenv/config src/drizzle/seed.ts",
     "db:reset": "ts-node -r dotenv/config src/drizzle/reset.ts",
+    "db:clear-keep-users": "ts-node -r dotenv/config src/drizzle/clear-data-keep-users.ts",
     "db:studio": "drizzle-kit studio"
   },
   "dependencies": {

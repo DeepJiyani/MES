@@ -81,7 +81,50 @@ export class AuthService {
     return result;
   }
 
+  async resolveUserPermissions(userId: string, roleCode?: string): Promise<string[]> {
+    try {
+      if (roleCode === 'MILL_MASTER') {
+        const allPerms = await this.db.select({ code: securitySchema.permissions.code }).from(securitySchema.permissions);
+        return Array.from(new Set(allPerms.map((p) => p.code)));
+      }
+
+      // Check if user has explicit customized permissions
+      const userPerms = await this.db
+        .select({ code: securitySchema.permissions.code })
+        .from(securitySchema.user_permissions)
+        .innerJoin(securitySchema.permissions, eq(securitySchema.user_permissions.permission_id, securitySchema.permissions.id))
+        .where(eq(securitySchema.user_permissions.user_id, userId));
+
+      if (userPerms.length > 0) {
+        return userPerms.map((p) => p.code);
+      }
+
+      // Fallback to role permissions
+      const userRecords = await this.db
+        .select({ roleId: hrSchema.employees.role_id })
+        .from(securitySchema.users)
+        .leftJoin(hrSchema.employees, eq(securitySchema.users.employee_id, hrSchema.employees.id))
+        .where(eq(securitySchema.users.id, userId));
+
+      const roleId = userRecords[0]?.roleId;
+      if (roleId) {
+        const rolePerms = await this.db
+          .select({ code: securitySchema.permissions.code })
+          .from(securitySchema.role_permissions)
+          .innerJoin(securitySchema.permissions, eq(securitySchema.role_permissions.permission_id, securitySchema.permissions.id))
+          .where(eq(securitySchema.role_permissions.role_id, roleId));
+        return rolePerms.map((p) => p.code);
+      }
+
+      return [];
+    } catch {
+      return [];
+    }
+  }
+
   async login(user: any) {
+    const permissions = await this.resolveUserPermissions(user.id, user.roleCode);
+
     const accessPayload = { username: user.username, sub: user.id, role: user.roleCode, token_type: 'access' };
     const refreshPayload = { username: user.username, sub: user.id, role: user.roleCode, token_type: 'refresh' };
 
@@ -97,6 +140,7 @@ export class AuthService {
         id: user.id,
         username: user.username,
         role: user.roleCode,
+        permissions,
       },
     };
   }
@@ -122,6 +166,8 @@ export class AuthService {
       throw new UnauthorizedException('Refresh token revoked or invalid');
     }
 
+    const permissions = await this.resolveUserPermissions(payload.sub, payload.role);
+
     const accessPayload = { username: payload.username, sub: payload.sub, role: payload.role, token_type: 'access' };
     const newRefreshPayload = { username: payload.username, sub: payload.sub, role: payload.role, token_type: 'refresh' };
 
@@ -145,6 +191,7 @@ export class AuthService {
         id: payload.sub,
         username: payload.username,
         role: payload.role,
+        permissions,
       },
     };
   }

@@ -30,15 +30,14 @@ export class MachinesService implements OnModuleInit {
           created_at timestamptz NOT NULL DEFAULT now()
         );
       `);
+
       const defaultClasses = [
-        'JET_DYEING',
-        'JIGGER',
+        'JETS',
+        'DRUMS',
+        'WR',
         'STENTER',
-        'PADDING_MANGLE',
-        'DRYER',
+        'ZERO',
         'CALENDER',
-        'COMPACTOR',
-        'SINGEING',
       ];
       for (const cls of defaultClasses) {
         await this.db.execute(sql`
@@ -47,33 +46,44 @@ export class MachinesService implements OnModuleInit {
           ON CONFLICT (class_name) DO NOTHING;
         `);
       }
+
+      // Clean up unreferenced legacy seed classes if not assigned to any machine
+      const legacyDefaults = ['JET_DYEING', 'JIGGER', 'PADDING_MANGLE', 'DRYER', 'COMPACTOR', 'SINGEING'];
+      for (const leg of legacyDefaults) {
+        const used = await this.db.select().from(schema.machines).where(eq(schema.machines.machine_class, leg));
+        if (used.length === 0) {
+          await this.db.delete(schema.machineClasses).where(eq(schema.machineClasses.class_name, leg));
+        }
+      }
     } catch (err) {
       console.error('Failed to initialize machine_classes / machine_code_seq:', err);
     }
   }
 
   async findAllClasses() {
-    const defaultList = [
-      { id: '1', class_name: 'JET_DYEING' },
-      { id: '2', class_name: 'JIGGER' },
-      { id: '3', class_name: 'STENTER' },
-      { id: '4', class_name: 'PADDING_MANGLE' },
-      { id: '5', class_name: 'DRYER' },
-      { id: '6', class_name: 'CALENDER' },
-      { id: '7', class_name: 'COMPACTOR' },
-      { id: '8', class_name: 'SINGEING' },
-    ];
+    const PREDEFINED_ORDER = ['JETS', 'DRUMS', 'WR', 'STENTER', 'ZERO', 'CALENDER'];
+    const defaultList = PREDEFINED_ORDER.map((name, i) => ({ id: String(i + 1), class_name: name }));
 
     try {
       const records = await this.db
         .select()
         .from(schema.machineClasses)
-        .where(eq(schema.machineClasses.is_active, true))
-        .orderBy(schema.machineClasses.class_name);
+        .where(eq(schema.machineClasses.is_active, true));
 
       if (!records || records.length === 0) {
         return defaultList;
       }
+
+      // Sort with predefined order first, then custom classes alphabetically
+      records.sort((a, b) => {
+        const idxA = PREDEFINED_ORDER.indexOf(a.class_name);
+        const idxB = PREDEFINED_ORDER.indexOf(b.class_name);
+        if (idxA !== -1 && idxB !== -1) return idxA - idxB;
+        if (idxA !== -1) return -1;
+        if (idxB !== -1) return 1;
+        return a.class_name.localeCompare(b.class_name);
+      });
+
       return records;
     } catch (err) {
       return defaultList;

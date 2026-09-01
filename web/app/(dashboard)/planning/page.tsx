@@ -1,11 +1,12 @@
 /* eslint-disable */
 'use client';
 
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import Link from 'next/link';
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth/AuthContext';
 import { planningSocket } from '@/lib/websocket/planning-socket';
+import html2canvas from 'html2canvas';
 import {
   Play,
   Check,
@@ -22,6 +23,12 @@ import {
   FileText,
   FlaskConical,
   Search,
+  ChevronDown,
+  ChevronRight,
+  Download,
+  Building2,
+  Upload,
+  Settings,
 } from 'lucide-react';
 
 export default function PlanningKanbanPage() {
@@ -36,15 +43,30 @@ export default function PlanningKanbanPage() {
   const [successMsg, setSuccessMsg] = useState('');
   const [actionLoading, setActionLoading] = useState(false);
 
+  // Accordion State: Set of expanded process group IDs (empty by default so all start collapsed)
+  const [expandedGroupIds, setExpandedGroupIds] = useState<Set<string>>(new Set());
+
+  // Company Branding Configuration State
+  const [companyName, setCompanyName] = useState<string>('');
+  const [companyLogo, setCompanyLogo] = useState<string>('');
+  const [isBrandingModalOpen, setIsBrandingModalOpen] = useState(false);
+  const [brandFormName, setBrandFormName] = useState('');
+  const [uploadingLogo, setUploadingLogo] = useState(false);
+  const [savingSettings, setSavingSettings] = useState(false);
+
   // Filters & Search
-  const [selectedProcessFilter, setSelectedProcessFilter] = useState<string>('ALL');
+  const [selectedMachineClassFilter, setSelectedMachineClassFilter] = useState<string>('ALL');
   const [searchQuery, setSearchQuery] = useState<string>('');
 
   // Selected Step for Detail Modal (Process Details Popup)
   const [selectedDetailStep, setSelectedDetailStep] = useState<any | null>(null);
+  const [downloadingSheet, setDownloadingSheet] = useState(false);
 
   // Active dragging step
   const [draggingStep, setDraggingStep] = useState<any | null>(null);
+
+  // Hidden print sheet container ref
+  const printSheetRef = useRef<HTMLDivElement | null>(null);
 
   // Technical parameter catalog
   const [paramCatalog, setParamCatalog] = useState<Record<string, { name: string; unit: string }>>({
@@ -90,6 +112,7 @@ export default function PlanningKanbanPage() {
 
   const canOperate = user && ['MILL_MASTER', 'MACHINE_OPERATOR'].includes(user.role);
   const canPlan = user && ['MILL_MASTER', 'PRODUCTION_PLANNER'].includes(user.role);
+  const canManageBranding = user && user.role === 'MILL_MASTER';
 
   const fetchKanbanState = async () => {
     try {
@@ -115,8 +138,26 @@ export default function PlanningKanbanPage() {
     }
   };
 
+  const fetchSettings = async () => {
+    try {
+      const res = await api.get('/settings');
+      if (res.data) {
+        if (res.data.company_name) {
+          setCompanyName(res.data.company_name);
+          setBrandFormName(res.data.company_name);
+        }
+        if (res.data.company_logo) {
+          setCompanyLogo(res.data.company_logo);
+        }
+      }
+    } catch (e) {
+      console.error('Failed to load settings:', e);
+    }
+  };
+
   useEffect(() => {
     fetchKanbanState();
+    fetchSettings();
 
     planningSocket.connect();
 
@@ -160,6 +201,119 @@ export default function PlanningKanbanPage() {
     } else {
       setSuccessMsg(msg);
       setTimeout(() => setSuccessMsg(''), 4000);
+    }
+  };
+
+  // Toggle Accordion Group Expansion
+  const toggleGroupExpand = (processId: string) => {
+    setExpandedGroupIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(processId)) {
+        next.delete(processId);
+      } else {
+        next.add(processId);
+      }
+      return next;
+    });
+  };
+
+  // Save Company Branding
+  const handleSaveBranding = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      setSavingSettings(true);
+      await api.put('/settings', { company_name: brandFormName });
+      setCompanyName(brandFormName);
+      showNotification('Company branding saved successfully!');
+      setIsBrandingModalOpen(false);
+    } catch (err: any) {
+      showNotification(err.response?.data?.message || 'Failed to save branding', true);
+    } finally {
+      setSavingSettings(false);
+    }
+  };
+
+  // Logo File Upload
+  const handleLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    // Validate size (max 5MB)
+    if (file.size > 5 * 1024 * 1024) {
+      showNotification('Logo file size must be under 5MB', true);
+      return;
+    }
+
+    const allowed = ['image/png', 'image/jpeg', 'image/jpg', 'image/webp', 'image/svg+xml'];
+    if (!allowed.includes(file.type)) {
+      showNotification('Invalid image format. Allowed: PNG, JPG, WebP, SVG', true);
+      return;
+    }
+
+    try {
+      setUploadingLogo(true);
+      const formData = new FormData();
+      formData.append('logo', file);
+      const res = await api.post('/settings/logo', formData, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+      });
+      if (res.data?.company_logo) {
+        setCompanyLogo(res.data.company_logo);
+        showNotification('Company logo uploaded successfully!');
+      }
+    } catch (err: any) {
+      showNotification(err.response?.data?.message || 'Failed to upload logo', true);
+    } finally {
+      setUploadingLogo(false);
+    }
+  };
+
+  // Remove Company Logo
+  const handleRemoveLogo = async () => {
+    try {
+      setUploadingLogo(true);
+      await api.put('/settings', { company_logo: null });
+      setCompanyLogo('');
+      showNotification('Company logo removed');
+    } catch (err: any) {
+      showNotification(err.response?.data?.message || 'Failed to remove logo', true);
+    } finally {
+      setUploadingLogo(false);
+    }
+  };
+
+  // Download Process Sheet as PNG (Part 4)
+  const handleDownloadProcessSheet = async () => {
+    if (!selectedDetailStep || !printSheetRef.current) return;
+
+    try {
+      setDownloadingSheet(true);
+      const element = printSheetRef.current;
+
+      const canvas = await html2canvas(element, {
+        scale: 2,
+        useCORS: true,
+        allowTaint: true,
+        backgroundColor: '#ffffff',
+        logging: false,
+      });
+
+      const programId = selectedDetailStep.program?.program_id || 'PRG';
+      const fileName = `${programId}-process-sheet.png`;
+
+      const link = document.createElement('a');
+      link.download = fileName;
+      link.href = canvas.toDataURL('image/png');
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+
+      showNotification(`Downloaded process sheet: ${fileName}`);
+    } catch (err) {
+      console.error('Download error:', err);
+      showNotification('Failed to generate process sheet image', true);
+    } finally {
+      setDownloadingSheet(false);
     }
   };
 
@@ -363,64 +517,53 @@ export default function PlanningKanbanPage() {
     }
   };
 
-  // Build Process Groups: PROCESS STEP -> SUPPORTED MACHINES
-  const processGroups = useMemo(() => {
-    const processMap = new Map<string, any>();
+  // Predefined default machine class order: JETS, DRUMS, WR, STENTER, ZERO, CALENDER
+  const PREDEFINED_MACHINE_CLASSES = useMemo(
+    () => ['JETS', 'DRUMS', 'WR', 'STENTER', 'ZERO', 'CALENDER'],
+    []
+  );
 
-    // 1. Seed from board.processes
-    if (board.processes && Array.isArray(board.processes)) {
-      for (const p of board.processes) {
-        processMap.set(p.id, {
-          id: p.id,
-          process_name: p.process_name,
-          process_code: p.process_code,
-          required_machine_class: p.required_machine_class,
-          applicable_parameters: p.applicable_parameters,
-          visual_icon: p.visual_icon,
-        });
-      }
-    }
+  // Collect all available machine classes for filtering and display
+  const allAvailableMachineClasses = useMemo(() => {
+    const classSet = new Set<string>(PREDEFINED_MACHINE_CLASSES);
 
-    // 2. Add any processes referenced in pendingQueue
-    for (const item of board.pendingQueue) {
-      if (item.process && !processMap.has(item.process.id)) {
-        processMap.set(item.process.id, item.process);
-      }
-    }
-
-    // 3. Add any processes referenced in active executions
     for (const m of board.machines) {
-      if (m.activeExecution?.process && !processMap.has(m.activeExecution.process.id)) {
-        processMap.set(m.activeExecution.process.id, m.activeExecution.process);
+      if (m.machine?.machine_class) {
+        classSet.add(m.machine.machine_class);
       }
     }
 
-    // If no processes found yet, gather from machines
-    if (processMap.size === 0) {
-      for (const m of board.machines) {
-        const pId = `proc-${m.machine.machine_class}`;
-        if (!processMap.has(pId)) {
-          processMap.set(pId, {
-            id: pId,
-            process_name: m.machine.machine_class.replace(/_/g, ' '),
-            required_machine_class: m.machine.machine_class,
-          });
-        }
+    for (const item of board.pendingQueue) {
+      const cls = item.step?.required_machine_class || item.process?.required_machine_class;
+      if (cls) {
+        classSet.add(cls);
       }
     }
 
+    return Array.from(classSet).sort((a, b) => {
+      const idxA = PREDEFINED_MACHINE_CLASSES.indexOf(a);
+      const idxB = PREDEFINED_MACHINE_CLASSES.indexOf(b);
+      if (idxA !== -1 && idxB !== -1) return idxA - idxB;
+      if (idxA !== -1) return -1;
+      if (idxB !== -1) return 1;
+      return a.localeCompare(b);
+    });
+  }, [board, PREDEFINED_MACHINE_CLASSES]);
+
+  // Build Machine Class Groups: Top-level Kanban grouping by Machine Class
+  const machineClassGroups = useMemo(() => {
     const groups: {
-      process: any;
+      machineClass: string;
       pendingJobs: any[];
-      compatibleMachines: any[];
+      machines: any[];
     }[] = [];
 
-    const allProcessesList: any[] = Array.from(processMap.values());
-    for (const process of allProcessesList) {
-      // Pending jobs for this process
-      let pendingJobs = board.pendingQueue.filter(
-        (p) => p.step.process_id === process.id || p.process?.id === process.id
-      );
+    for (const cls of allAvailableMachineClasses) {
+      // Pending jobs requiring this machine class
+      let pendingJobs = board.pendingQueue.filter((item) => {
+        const reqClass = item.step?.required_machine_class || item.process?.required_machine_class;
+        return reqClass === cls;
+      });
 
       // Search query filter
       if (searchQuery.trim()) {
@@ -433,50 +576,84 @@ export default function PlanningKanbanPage() {
             j.quality?.quality_name?.toLowerCase().includes(q) ||
             j.shadeSplit?.shade_code?.toLowerCase().includes(q) ||
             j.color?.color_name?.toLowerCase().includes(q) ||
-            j.recipe?.recipe_id?.toLowerCase().includes(q)
+            j.recipe?.recipe_id?.toLowerCase().includes(q) ||
+            j.process?.process_name?.toLowerCase().includes(q) ||
+            j.step?.step_name?.toLowerCase().includes(q)
         );
       }
 
-      // Compatible machines for this process (only machines whose machine_class matches required_machine_class)
-      const compatibleMachines = board.machines.filter(
-        (m) => m.machine.machine_class === process.required_machine_class
-      );
+      // Machines belonging to this machine class
+      const classMachines = board.machines.filter((m) => m.machine?.machine_class === cls);
 
-      // Only include process group if matching filter
-      if (selectedProcessFilter !== 'ALL' && process.id !== selectedProcessFilter) {
+      // Empty group handling: If a class has neither machines nor pending jobs, omit it
+      if (pendingJobs.length === 0 && classMachines.length === 0) {
+        continue;
+      }
+
+      // Filter by selectedMachineClassFilter if not 'ALL'
+      if (selectedMachineClassFilter !== 'ALL' && cls !== selectedMachineClassFilter) {
         continue;
       }
 
       groups.push({
-        process,
+        machineClass: cls,
         pendingJobs,
-        compatibleMachines,
+        machines: classMachines,
       });
     }
 
-    // Sort: groups with pending jobs or active running machines first
-    groups.sort((a, b) => {
-      const aScore = a.pendingJobs.length * 10 + a.compatibleMachines.filter((m) => m.machine.status === 'RUNNING').length;
-      const bScore = b.pendingJobs.length * 10 + b.compatibleMachines.filter((m) => m.machine.status === 'RUNNING').length;
-      return bScore - aScore;
-    });
-
     return groups;
-  }, [board, selectedProcessFilter, searchQuery]);
+  }, [board, allAvailableMachineClasses, selectedMachineClassFilter, searchQuery]);
 
   return (
     <div className="p-4 sm:p-6 min-h-screen flex flex-col space-y-5 bg-slate-50/50">
+      {/* Company Branding Bar (Horizontal Layout: [ LOGO ] COMPANY NAME) */}
+      {(companyName || companyLogo || canManageBranding) && (
+        <div className="bg-white p-3.5 sm:p-4 rounded-xl border border-slate-200 shadow-xs flex items-center justify-between gap-4">
+          <div className="flex items-center gap-3">
+            {companyLogo && (
+              <img
+                src={companyLogo}
+                alt="Company Logo"
+                className="h-9 sm:h-10 w-auto max-w-[120px] object-contain rounded"
+              />
+            )}
+            {companyName && (
+              <span className="text-base sm:text-lg font-bold text-slate-900 tracking-wide">
+                {companyName}
+              </span>
+            )}
+            {!companyName && !companyLogo && canManageBranding && (
+              <span className="text-xs text-slate-400 italic">
+                No company branding configured yet.
+              </span>
+            )}
+          </div>
+
+          {canManageBranding && (
+            <button
+              type="button"
+              onClick={() => setIsBrandingModalOpen(true)}
+              className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold rounded-lg transition flex items-center gap-1.5 shrink-0"
+            >
+              <Settings className="w-3.5 h-3.5 text-slate-500" />
+              <span>Configure Branding</span>
+            </button>
+          )}
+        </div>
+      )}
+
       {/* Page Header */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-white p-4 sm:p-5 rounded-xl border border-slate-200 shadow-xs">
         <div>
           <div className="flex items-center gap-2">
             <h1 className="text-xl sm:text-2xl font-bold text-slate-900">Planning &amp; Operations Kanban</h1>
             <span className="px-2 py-0.5 bg-blue-100 text-blue-800 text-xs font-bold rounded-full">
-              Process-Centric
+              Machine-Class Centric
             </span>
           </div>
           <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
-            Workstation control center organized by <strong>Process Step → Compatible Workstations</strong>
+            Workstation control center organized by <strong>Machine Class → Pending Processes &amp; Workstations</strong>
           </p>
         </div>
 
@@ -501,16 +678,16 @@ export default function PlanningKanbanPage() {
       <div className="bg-white p-3.5 rounded-xl border border-slate-200 shadow-xs flex flex-col sm:flex-row items-center justify-between gap-3">
         <div className="flex items-center gap-2 w-full sm:w-auto">
           <Filter className="w-4 h-4 text-slate-500" />
-          <span className="text-xs font-semibold text-slate-700">Filter by Process:</span>
+          <span className="text-xs font-semibold text-slate-700">Filter by Machine Class:</span>
           <select
-            value={selectedProcessFilter}
-            onChange={(e) => setSelectedProcessFilter(e.target.value)}
+            value={selectedMachineClassFilter}
+            onChange={(e) => setSelectedMachineClassFilter(e.target.value)}
             className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs text-slate-900 bg-white font-medium focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
           >
-            <option value="ALL">All Processes ({board.processes?.length || processGroups.length})</option>
-            {board.processes?.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.process_name} ({p.required_machine_class})
+            <option value="ALL">All Machine Classes ({allAvailableMachineClasses.length})</option>
+            {allAvailableMachineClasses.map((cls) => (
+              <option key={cls} value={cls}>
+                {cls}
               </option>
             ))}
           </select>
@@ -543,56 +720,68 @@ export default function PlanningKanbanPage() {
             </div>
           ))}
         </div>
-      ) : processGroups.length === 0 ? (
+      ) : machineClassGroups.length === 0 ? (
         <div className="bg-white rounded-xl p-12 text-center border border-slate-200 text-slate-400">
           <Layers className="w-12 h-12 mx-auto mb-2 text-slate-300" />
-          <p className="font-semibold text-slate-600">No active process groups found</p>
-          <p className="text-xs text-slate-400 mt-1">Configure processes and machines in Masters to start planning.</p>
+          <p className="font-semibold text-slate-600">No active machine class groups found</p>
+          <p className="text-xs text-slate-400 mt-1">Configure machines in Masters to start planning.</p>
         </div>
       ) : (
-        <div className="space-y-6">
-          {processGroups.map((group) => {
-            const { process, pendingJobs, compatibleMachines } = group;
-            const idleCount = compatibleMachines.filter(
+        <div className="space-y-5">
+          {machineClassGroups.map((group) => {
+            const { machineClass, pendingJobs, machines } = group;
+            const isExpanded = expandedGroupIds.has(machineClass);
+            const isCollapsed = !isExpanded;
+
+            const idleCount = machines.filter(
               (m) => m.machine.status === 'IDLE' && m.machine.is_operational !== false
             ).length;
-            const runningCount = compatibleMachines.filter((m) => m.machine.status === 'RUNNING').length;
-            const maintenanceCount = compatibleMachines.filter(
+            const runningCount = machines.filter((m) => m.machine.status === 'RUNNING').length;
+            const maintenanceCount = machines.filter(
               (m) => m.machine.status === 'MAINTENANCE' || m.machine.status === 'DOWN'
             ).length;
 
             return (
               <div
-                key={process.id}
+                key={machineClass}
                 className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden transition"
               >
-                {/* Process Group Header */}
-                <div className="p-4 bg-gradient-to-r from-slate-900 to-slate-800 text-white flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                {/* Machine Class Group Header with Accordion Toggle */}
+                <div
+                  onClick={() => toggleGroupExpand(machineClass)}
+                  className="p-4 bg-gradient-to-r from-slate-900 to-slate-800 text-white flex flex-col sm:flex-row sm:items-center justify-between gap-3 cursor-pointer hover:bg-slate-800/90 transition select-none"
+                >
                   <div className="flex items-center gap-3">
+                    {/* Accordion Chevron Icon */}
+                    <div className="text-slate-400 group-hover:text-white transition-transform">
+                      {isCollapsed ? (
+                        <ChevronRight className="w-5 h-5 text-slate-400" />
+                      ) : (
+                        <ChevronDown className="w-5 h-5 text-slate-300" />
+                      )}
+                    </div>
+
                     <div className="w-8 h-8 rounded-lg bg-blue-600/80 flex items-center justify-center font-bold text-sm text-white shadow-2xs">
-                      {process.process_name?.charAt(0) || 'P'}
+                      {machineClass.charAt(0)}
                     </div>
                     <div>
                       <div className="flex items-center gap-2">
-                        <h2 className="font-bold text-base text-white tracking-wide">{process.process_name}</h2>
-                        {process.process_code && (
-                          <span className="text-[10px] font-mono bg-slate-700 text-slate-300 px-1.5 py-0.5 rounded">
-                            {process.process_code}
-                          </span>
-                        )}
+                        <h2 className="font-bold text-base text-white tracking-wide">{machineClass}</h2>
+                        <span className="text-[10px] font-mono bg-blue-900/80 text-blue-200 border border-blue-700/60 px-1.5 py-0.5 rounded font-semibold">
+                          MACHINE CLASS
+                        </span>
                       </div>
                       <div className="text-xs text-slate-300 flex items-center gap-2 mt-0.5">
                         <span>
-                          Required Machine Class:{' '}
-                          <strong className="font-mono text-blue-300 font-bold">
-                            {process.required_machine_class}
-                          </strong>
+                          Pending Steps: <strong className="font-bold text-amber-300">{pendingJobs.length}</strong>
+                          {' • '}
+                          Machines: <strong className="font-bold text-slate-100">{machines.length}</strong>
                         </span>
                       </div>
                     </div>
                   </div>
 
-                  {/* Summary Badges */}
+                  {/* Summary Badges (Always visible whether expanded or collapsed) */}
                   <div className="flex items-center gap-2 flex-wrap">
                     <span
                       className={`text-xs px-2.5 py-1 rounded-md font-semibold flex items-center gap-1 ${
@@ -606,7 +795,7 @@ export default function PlanningKanbanPage() {
                     </span>
 
                     <span className="text-xs px-2.5 py-1 rounded-md font-semibold bg-slate-700 text-slate-300 flex items-center gap-1.5">
-                      <span>Workstations: {compatibleMachines.length}</span>
+                      <span>Workstations: {machines.length}</span>
                       <span className="text-[11px] text-emerald-400">({idleCount} IDLE)</span>
                       {runningCount > 0 && (
                         <span className="text-[11px] text-blue-400 font-bold">({runningCount} RUNNING)</span>
@@ -618,418 +807,423 @@ export default function PlanningKanbanPage() {
                   </div>
                 </div>
 
-                {/* Process Group Body: 2-Column Responsive Layout */}
-                <div className="p-4 sm:p-5 flex flex-col lg:flex-row gap-5 bg-slate-50/40">
-                  {/* Left Column: Pending Jobs Queue for this Process */}
-                  <div className="w-full lg:w-96 shrink-0 flex flex-col space-y-3">
-                    <div className="flex items-center justify-between pb-1 border-b border-slate-200">
-                      <span className="text-xs font-bold uppercase tracking-wider text-slate-700 flex items-center gap-1.5">
-                        <Clock className="w-3.5 h-3.5 text-amber-600" />
-                        Pending Queue ({pendingJobs.length})
-                      </span>
-                      <span className="text-[10px] text-slate-400">Drag to allocate</span>
-                    </div>
-
-                    {pendingJobs.length === 0 ? (
-                      <div className="p-6 rounded-lg border-2 border-dashed border-slate-200 bg-white text-center text-xs text-slate-400">
-                        No pending jobs for {process.process_name}
+                {/* Machine Class Group Body: Collapsible 2-Column Responsive Layout */}
+                {!isCollapsed && (
+                  <div className="p-4 sm:p-5 flex flex-col lg:flex-row gap-5 bg-slate-50/40">
+                    {/* Left Column: Pending Jobs Queue for this Machine Class */}
+                    <div className="w-full lg:w-96 shrink-0 flex flex-col space-y-3">
+                      <div className="flex items-center justify-between pb-1 border-b border-slate-200">
+                        <span className="text-xs font-bold uppercase tracking-wider text-slate-700 flex items-center gap-1.5">
+                          <Clock className="w-3.5 h-3.5 text-amber-600" />
+                          Pending Queue ({pendingJobs.length})
+                        </span>
+                        <span className="text-[10px] text-slate-400">Requires {machineClass}</span>
                       </div>
-                    ) : (
-                      <div className="space-y-3 max-h-[460px] overflow-y-auto pr-1">
-                        {pendingJobs.map((item) => {
-                          const isRecipeBlocked =
-                            item.program.status === 'PENDING_RECIPE_APPROVAL' ||
-                            item.program.status === 'BLOCKED' ||
-                            item.step.status === 'PENDING_RECIPE_APPROVAL';
 
-                          return (
-                            <div
-                              key={item.step.id}
-                              draggable={!isRecipeBlocked}
-                              onDragStart={(e) => !isRecipeBlocked && handleDragStart(e, item)}
-                              onDragEnd={handleDragEnd}
-                              className={`border rounded-lg p-3 space-y-2 select-none transition bg-white shadow-2xs ${
-                                isRecipeBlocked
-                                  ? 'border-amber-300 bg-amber-50/60 opacity-90 cursor-not-allowed'
-                                  : 'border-slate-200 hover:border-blue-400 hover:shadow-sm cursor-grab active:cursor-grabbing'
-                              }`}
-                            >
-                              <div className="flex items-center justify-between">
-                                <span className="font-bold text-xs text-slate-900">{item.program.program_id}</span>
-                                <span className="text-[10px] px-1.5 py-0.5 rounded font-semibold bg-amber-100 text-amber-800">
-                                  Priority: {item.program.priority ?? 0}
-                                </span>
-                              </div>
+                      {pendingJobs.length === 0 ? (
+                        <div className="p-6 rounded-lg border-2 border-dashed border-slate-200 bg-white text-center text-xs text-slate-400">
+                          No pending jobs requiring {machineClass}
+                        </div>
+                      ) : (
+                        <div className="space-y-3 max-h-[460px] overflow-y-auto pr-1">
+                          {pendingJobs.map((item) => {
+                            const isRecipeBlocked =
+                              item.program.status === 'PENDING_RECIPE_APPROVAL' ||
+                              item.program.status === 'BLOCKED' ||
+                              item.step.status === 'PENDING_RECIPE_APPROVAL';
 
-                              <div className="space-y-0.5 text-[11px] text-slate-600">
-                                <div>
-                                  <span className="font-semibold text-slate-700">Customer:</span>{' '}
-                                  {item.customer?.company_name || 'N/A'}
-                                </div>
-                                <div>
-                                  <span className="font-semibold text-slate-700">Fabric Quality:</span>{' '}
-                                  {item.quality?.quality_name || item.lot?.quality_name || 'N/A'}
-                                </div>
-                                <div>
-                                  <span className="font-semibold text-slate-700">Shade:</span>{' '}
-                                  {item.shadeSplit?.shade_code || item.color?.color_name || 'N/A'}
-                                </div>
-                                <div>
-                                  <span className="font-semibold text-slate-700">Recipe:</span>{' '}
-                                  <span className="font-mono text-purple-700 font-medium">
-                                    {item.recipe?.recipe_id || 'N/A'}
-                                  </span>
-                                </div>
-                              </div>
-
-                              {isRecipeBlocked && (
-                                <div className="text-[10px] font-semibold text-amber-900 bg-amber-100/90 px-2 py-1 rounded border border-amber-200 flex items-center gap-1">
-                                  <span>⏳</span>
-                                  <span>Recipe Pending Mill Master Approval</span>
-                                </div>
-                              )}
-
-                              <div className="pt-2 flex items-center justify-between border-t border-slate-100">
-                                <span className="text-xs font-bold text-blue-700 font-mono">
-                                  {item.program.assigned_shade_meters} m
-                                </span>
-                                <button
-                                  type="button"
-                                  onClick={() => setSelectedDetailStep(item)}
-                                  className="text-[11px] font-semibold text-blue-600 hover:text-blue-800 flex items-center gap-1 hover:underline p-0.5"
-                                  title="View process parameters and chemicals"
-                                >
-                                  <Eye className="w-3.5 h-3.5" />
-                                  <span>Process Details</span>
-                                </button>
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Right Column: Supported Workstations for this Process */}
-                  <div className="flex-1 flex flex-col space-y-3">
-                    <div className="flex items-center justify-between pb-1 border-b border-slate-200">
-                      <span className="text-xs font-bold uppercase tracking-wider text-slate-700 flex items-center gap-1.5">
-                        <Cpu className="w-3.5 h-3.5 text-blue-600" />
-                        Supported Workstations ({compatibleMachines.length})
-                      </span>
-                      <span className="text-[10px] text-slate-400">Class: {process.required_machine_class}</span>
-                    </div>
-
-                    {compatibleMachines.length === 0 ? (
-                      <div className="p-6 rounded-lg border-2 border-dashed border-slate-200 bg-white text-center text-xs text-slate-400">
-                        No machines currently configured with machine class{' '}
-                        <strong className="text-slate-600 font-mono">{process.required_machine_class}</strong>
-                      </div>
-                    ) : (
-                      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3.5">
-                        {compatibleMachines.map((m) => {
-                          const isOperational = m.machine.is_operational !== false;
-                          const isIdle = m.machine.status === 'IDLE';
-                          const isRunning = m.machine.status === 'RUNNING';
-                          const isBreakdown =
-                            m.machine.status === 'MAINTENANCE' || m.machine.status === 'DOWN';
-                          const isInactive = m.machine.status === 'INACTIVE';
-
-                          const isAvailableForScheduling = isOperational && isIdle && !m.activeExecution;
-                          const isExecutionPaused = m.activeExecution?.execution?.status === 'PAUSED';
-                          const isBreakdownActive =
-                            isExecutionPaused &&
-                            (m.activeExecution?.breakdown?.status === 'OPEN' ||
-                              m.machine.status === 'MAINTENANCE' ||
-                              m.machine.status === 'DOWN');
-                          const isBreakdownResolved =
-                            isExecutionPaused &&
-                            (m.activeExecution?.breakdown?.status === 'RESOLVED' ||
-                              (m.machine.status === 'IDLE' &&
-                                (!m.activeExecution?.breakdown ||
-                                  m.activeExecution?.breakdown?.status !== 'OPEN')));
-
-                          return (
-                            <div
-                              key={m.machine.id}
-                              onDragOver={(e) => handleDragOver(e, isAvailableForScheduling, true)}
-                              onDrop={(e) => handleDrop(e, m.machine)}
-                              className={`bg-white rounded-lg shadow-2xs flex flex-col border transition ${
-                                !isOperational || isBreakdown
-                                  ? 'border-red-300'
-                                  : isRunning
-                                  ? 'border-blue-400 ring-1 ring-blue-200'
-                                  : 'border-slate-200 hover:border-slate-300'
-                              }`}
-                            >
-                              {/* Machine Header */}
+                            return (
                               <div
-                                className={`p-3 border-b rounded-t-lg flex items-center justify-between ${
-                                  !isOperational || isBreakdown
-                                    ? 'bg-red-700 text-white'
-                                    : isRunning
-                                    ? 'bg-blue-600 text-white'
-                                    : 'bg-slate-50 text-slate-800'
+                                key={item.step.id}
+                                draggable={!isRecipeBlocked}
+                                onDragStart={(e) => !isRecipeBlocked && handleDragStart(e, item)}
+                                onDragEnd={handleDragEnd}
+                                className={`border rounded-lg p-3 space-y-2 select-none transition bg-white shadow-2xs ${
+                                  isRecipeBlocked
+                                    ? 'border-amber-300 bg-amber-50/60 opacity-90 cursor-not-allowed'
+                                    : 'border-slate-200 hover:border-blue-400 hover:shadow-sm cursor-grab active:cursor-grabbing'
                                 }`}
                               >
-                                <div>
-                                  <h3 className="font-bold text-xs">{m.machine.machine_name}</h3>
-                                  <div
-                                    className={`text-[10px] font-mono ${
-                                      isRunning || isBreakdown || !isOperational
-                                        ? 'text-white/80'
-                                        : 'text-slate-500'
-                                    }`}
-                                  >
-                                    {m.machine.machine_code || m.machine.machine_class}
+                                <div className="flex items-center justify-between">
+                                  <span className="font-bold text-xs text-slate-900">{item.program.program_id}</span>
+                                  <span className="text-[10px] px-1.5 py-0.5 rounded font-semibold bg-amber-100 text-amber-800">
+                                    Priority: {item.program.priority ?? 0}
+                                  </span>
+                                </div>
+
+                                <div className="space-y-0.5 text-[11px] text-slate-600">
+                                  <div className="flex items-center gap-1 text-blue-700 font-semibold">
+                                    <Layers className="w-3.5 h-3.5 shrink-0" />
+                                    <span>{item.process?.process_name || item.step?.step_name || 'Process Step'}</span>
+                                    {item.step?.step_number && (
+                                      <span className="text-[10px] text-slate-500 font-normal">
+                                        (Step {item.step.step_number})
+                                      </span>
+                                    )}
+                                  </div>
+                                  <div>
+                                    <span className="font-semibold text-slate-700">Customer:</span>{' '}
+                                    {item.customer?.company_name || 'N/A'}
+                                  </div>
+                                  <div>
+                                    <span className="font-semibold text-slate-700">Fabric Quality:</span>{' '}
+                                    {item.quality?.quality_name || item.lot?.quality_name || 'N/A'}
+                                  </div>
+                                  <div>
+                                    <span className="font-semibold text-slate-700">Shade:</span>{' '}
+                                    {item.shadeSplit?.shade_code || item.color?.color_name || 'N/A'}
+                                  </div>
+                                  <div>
+                                    <span className="font-semibold text-slate-700">Recipe:</span>{' '}
+                                    <span className="font-mono text-purple-700 font-medium">
+                                      {item.recipe?.recipe_id || 'N/A'}
+                                    </span>
                                   </div>
                                 </div>
 
-                                <div>
-                                  {!isOperational ? (
-                                    <span className="text-[9px] uppercase font-bold px-1.5 py-0.5 bg-red-800 text-white rounded">
-                                      NON-OPERATIONAL
-                                    </span>
-                                  ) : isRunning ? (
-                                    <span className="text-[9px] uppercase font-bold px-1.5 py-0.5 bg-blue-100 text-blue-900 rounded flex items-center gap-1">
-                                      <span className="w-1.5 h-1.5 rounded-full bg-blue-600 animate-ping"></span>
-                                      RUNNING
-                                    </span>
-                                  ) : isBreakdown ? (
-                                    <span className="text-[9px] uppercase font-bold px-1.5 py-0.5 bg-red-900 text-red-100 rounded flex items-center gap-1">
-                                      <AlertTriangle className="w-3 h-3 text-red-300" />
-                                      MAINTENANCE
-                                    </span>
-                                  ) : isInactive ? (
-                                    <span className="text-[9px] uppercase font-bold px-1.5 py-0.5 bg-slate-300 text-slate-700 rounded">
-                                      INACTIVE
-                                    </span>
-                                  ) : (
-                                    <span className="text-[9px] uppercase font-bold px-1.5 py-0.5 bg-emerald-100 text-emerald-800 rounded">
-                                      IDLE
-                                    </span>
-                                  )}
+                                {isRecipeBlocked && (
+                                  <div className="text-[10px] font-semibold text-amber-900 bg-amber-100/90 px-2 py-1 rounded border border-amber-200 flex items-center gap-1">
+                                    <span>⏳</span>
+                                    <span>Recipe Pending Mill Master Approval</span>
+                                  </div>
+                                )}
+
+                                <div className="pt-2 flex items-center justify-between border-t border-slate-100">
+                                  <span className="text-xs font-bold text-blue-700 font-mono">
+                                    {item.program.assigned_shade_meters} m
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() => setSelectedDetailStep(item)}
+                                    className="text-[11px] font-semibold text-blue-600 hover:text-blue-800 flex items-center gap-1 hover:underline p-0.5"
+                                    title="View process parameters and chemicals"
+                                  >
+                                    <Eye className="w-3.5 h-3.5" />
+                                    <span>Process Details</span>
+                                  </button>
                                 </div>
                               </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
 
-                              {/* Machine Body */}
-                              <div className="p-3 flex-1 flex flex-col justify-between text-xs">
-                                {m.activeExecution ? (
-                                  <div
-                                    className={`rounded-lg p-3 space-y-2.5 relative border ${
-                                      m.activeExecution.execution.status === 'IN_PROGRESS'
-                                        ? 'bg-blue-50/60 border-blue-200'
-                                        : isBreakdownActive
-                                        ? 'bg-amber-50 border-amber-300'
-                                        : isExecutionPaused
-                                        ? 'bg-slate-50 border-slate-300'
-                                        : 'bg-emerald-50/60 border-emerald-200'
-                                    }`}
-                                  >
-                                    <div className="flex items-center justify-between">
-                                      <span className="text-xs font-bold text-slate-900">
-                                        {m.activeExecution.program?.program_id}
-                                      </span>
-                                      <span
-                                        className={`text-[9px] uppercase font-bold px-1.5 py-0.5 rounded ${
-                                          m.activeExecution.execution.status === 'IN_PROGRESS'
-                                            ? 'bg-blue-200 text-blue-900'
-                                            : isBreakdownActive
-                                            ? 'bg-amber-200 text-amber-900'
-                                            : isExecutionPaused
-                                            ? 'bg-slate-200 text-slate-800'
-                                            : 'bg-emerald-200 text-emerald-800'
-                                        }`}
-                                      >
-                                        {m.activeExecution.execution.status}
-                                      </span>
+                    {/* Right Column: Workstations belonging to this Machine Class */}
+                    <div className="flex-1 flex flex-col space-y-3">
+                      <div className="flex items-center justify-between pb-1 border-b border-slate-200">
+                        <span className="text-xs font-bold uppercase tracking-wider text-slate-700 flex items-center gap-1.5">
+                          <Cpu className="w-3.5 h-3.5 text-blue-600" />
+                          {machineClass} Workstations ({machines.length})
+                        </span>
+                        <span className="text-[10px] text-slate-400">Class: {machineClass}</span>
+                      </div>
+
+                      {machines.length === 0 ? (
+                        <div className="p-6 rounded-lg border-2 border-dashed border-slate-200 bg-white text-center text-xs text-slate-400">
+                          No machines currently configured in class{' '}
+                          <strong className="text-slate-600 font-mono">{machineClass}</strong>
+                        </div>
+                      ) : (
+                        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3.5">
+                          {machines.map((m) => {
+                            const isOperational = m.machine.is_operational !== false;
+                            const isIdle = m.machine.status === 'IDLE';
+                            const isRunning = m.machine.status === 'RUNNING';
+                            const isBreakdown =
+                              m.machine.status === 'MAINTENANCE' || m.machine.status === 'DOWN';
+                            const isInactive = m.machine.status === 'INACTIVE';
+
+                            const isAvailableForScheduling = isOperational && isIdle && !m.activeExecution;
+                            const isExecutionPaused = m.activeExecution?.execution?.status === 'PAUSED';
+                            const isBreakdownActive =
+                              isExecutionPaused &&
+                              (m.activeExecution?.breakdown?.status === 'OPEN' ||
+                                m.machine.status === 'MAINTENANCE' ||
+                                m.machine.status === 'DOWN');
+
+                            return (
+                              <div
+                                key={m.machine.id}
+                                onDragOver={(e) => handleDragOver(e, isAvailableForScheduling, true)}
+                                onDrop={(e) => handleDrop(e, m.machine)}
+                                className={`bg-white rounded-lg shadow-2xs flex flex-col border transition ${
+                                  !isOperational || isBreakdown
+                                    ? 'border-red-300'
+                                    : isRunning
+                                    ? 'border-blue-400 ring-1 ring-blue-200'
+                                    : 'border-slate-200 hover:border-slate-300'
+                                }`}
+                              >
+                                {/* Machine Header */}
+                                <div
+                                  className={`p-3 border-b rounded-t-lg flex items-center justify-between ${
+                                    !isOperational || isBreakdown
+                                      ? 'bg-red-700 text-white'
+                                      : isRunning
+                                      ? 'bg-blue-600 text-white'
+                                      : 'bg-slate-50 text-slate-800'
+                                  }`}
+                                >
+                                  <div>
+                                    <h3 className="font-bold text-xs">{m.machine.machine_name}</h3>
+                                    <div
+                                      className={`text-[10px] font-mono ${
+                                        isRunning || isBreakdown || !isOperational
+                                          ? 'text-white/80'
+                                          : 'text-slate-500'
+                                      }`}
+                                    >
+                                      {m.machine.machine_code || m.machine.machine_class}
                                     </div>
+                                  </div>
 
-                                    <div className="space-y-0.5 text-[11px] text-slate-600">
-                                      <div>
-                                        <span className="font-semibold text-slate-700">Customer:</span>{' '}
-                                        {m.activeExecution.customer?.company_name || 'N/A'}
+                                  <div>
+                                    {!isOperational ? (
+                                      <span className="text-[9px] uppercase font-bold px-1.5 py-0.5 bg-red-800 text-white rounded">
+                                        NON-OPERATIONAL
+                                      </span>
+                                    ) : isRunning ? (
+                                      <span className="text-[9px] uppercase font-bold px-1.5 py-0.5 bg-blue-100 text-blue-900 rounded flex items-center gap-1">
+                                        <span className="w-1.5 h-1.5 rounded-full bg-blue-600 animate-ping"></span>
+                                        RUNNING
+                                      </span>
+                                    ) : isBreakdown ? (
+                                      <span className="text-[9px] uppercase font-bold px-1.5 py-0.5 bg-red-900 text-red-100 rounded flex items-center gap-1">
+                                        <AlertTriangle className="w-3 h-3 text-red-300" />
+                                        MAINTENANCE
+                                      </span>
+                                    ) : isInactive ? (
+                                      <span className="text-[9px] uppercase font-bold px-1.5 py-0.5 bg-slate-300 text-slate-700 rounded">
+                                        INACTIVE
+                                      </span>
+                                    ) : (
+                                      <span className="text-[9px] uppercase font-bold px-1.5 py-0.5 bg-emerald-100 text-emerald-800 rounded">
+                                        IDLE
+                                      </span>
+                                    )}
+                                  </div>
+                                </div>
+
+                                {/* Machine Body */}
+                                <div className="p-3 flex-1 flex flex-col justify-between text-xs">
+                                  {m.activeExecution ? (
+                                    <div
+                                      className={`rounded-lg p-3 space-y-2.5 relative border ${
+                                        m.activeExecution.execution.status === 'IN_PROGRESS'
+                                          ? 'bg-blue-50/60 border-blue-200'
+                                          : isBreakdownActive
+                                          ? 'bg-amber-50 border-amber-300'
+                                          : isExecutionPaused
+                                          ? 'bg-slate-50 border-slate-300'
+                                          : 'bg-emerald-50/60 border-emerald-200'
+                                      }`}
+                                    >
+                                      <div className="flex items-center justify-between">
+                                        <span className="text-xs font-bold text-slate-900">
+                                          {m.activeExecution.program?.program_id}
+                                        </span>
+                                        <span
+                                          className={`text-[9px] uppercase font-bold px-1.5 py-0.5 rounded ${
+                                            m.activeExecution.execution.status === 'IN_PROGRESS'
+                                              ? 'bg-blue-200 text-blue-900'
+                                              : isBreakdownActive
+                                              ? 'bg-amber-200 text-amber-900'
+                                              : isExecutionPaused
+                                              ? 'bg-slate-200 text-slate-800'
+                                              : 'bg-emerald-200 text-emerald-800'
+                                          }`}
+                                        >
+                                          {m.activeExecution.execution.status}
+                                        </span>
                                       </div>
-                                      <div>
-                                        <span className="font-semibold text-slate-700">Shade:</span>{' '}
-                                        {m.activeExecution.shadeSplit?.shade_code ||
-                                          m.activeExecution.color?.color_name ||
-                                          'N/A'}
+
+                                      <div className="space-y-0.5 text-[11px] text-slate-600">
+                                        <div>
+                                          <span className="font-semibold text-slate-700">Customer:</span>{' '}
+                                          {m.activeExecution.customer?.company_name || 'N/A'}
+                                        </div>
+                                        <div>
+                                          <span className="font-semibold text-slate-700">Shade:</span>{' '}
+                                          {m.activeExecution.shadeSplit?.shade_code ||
+                                            m.activeExecution.color?.color_name ||
+                                            'N/A'}
+                                        </div>
+                                        <div>
+                                          <span className="font-semibold text-slate-700">Quantity:</span>{' '}
+                                          <strong className="font-mono text-blue-700">
+                                            {m.activeExecution.program?.assigned_shade_meters} m
+                                          </strong>
+                                        </div>
+                                        {m.activeExecution.execution.started_at && (
+                                          <div className="flex items-center gap-1 text-slate-500 text-[10px]">
+                                            <Clock className="w-3 h-3" />
+                                            <span>
+                                              Started:{' '}
+                                              {new Date(
+                                                m.activeExecution.execution.started_at
+                                              ).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                                            </span>
+                                          </div>
+                                        )}
                                       </div>
-                                      <div>
-                                        <span className="font-semibold text-slate-700">Quantity:</span>{' '}
-                                        <strong className="font-mono text-blue-700">
-                                          {m.activeExecution.program?.assigned_shade_meters} m
-                                        </strong>
-                                      </div>
-                                      {m.activeExecution.execution.started_at && (
-                                        <div className="flex items-center gap-1 text-slate-500 text-[10px]">
-                                          <Clock className="w-3 h-3" />
-                                          <span>
-                                            Started:{' '}
-                                            {new Date(
-                                              m.activeExecution.execution.started_at
-                                            ).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                                          </span>
+
+                                      {/* Breakdown Warnings */}
+                                      {isBreakdownActive && (
+                                        <div className="bg-amber-100 border border-amber-300 p-1.5 rounded text-[10px] text-amber-900 font-semibold flex items-center gap-1">
+                                          <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                                          <span>Breakdown — Execution PAUSED</span>
                                         </div>
                                       )}
-                                    </div>
 
-                                    {/* Breakdown Warnings */}
-                                    {isBreakdownActive && (
-                                      <div className="bg-amber-100 border border-amber-300 p-1.5 rounded text-[10px] text-amber-900 font-semibold flex items-center gap-1">
-                                        <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
-                                        <span>Breakdown — Execution PAUSED</span>
+                                      <div className="pt-1 flex items-center justify-between">
+                                        <button
+                                          type="button"
+                                          onClick={() => setSelectedDetailStep(m.activeExecution)}
+                                          className="text-[11px] font-semibold text-blue-600 hover:text-blue-800 flex items-center gap-1 hover:underline"
+                                        >
+                                          <Eye className="w-3.5 h-3.5" />
+                                          <span>Process Details</span>
+                                        </button>
                                       </div>
-                                    )}
 
-                                    <div className="pt-1 flex items-center justify-between">
-                                      <button
-                                        type="button"
-                                        onClick={() => setSelectedDetailStep(m.activeExecution)}
-                                        className="text-[11px] font-semibold text-blue-600 hover:text-blue-800 flex items-center gap-1 hover:underline"
-                                      >
-                                        <Eye className="w-3.5 h-3.5" />
-                                        <span>Process Details</span>
-                                      </button>
-                                    </div>
+                                      {/* Operational Action Controls */}
+                                      <div className="pt-2 border-t border-slate-200 space-y-1.5">
+                                        {/* ALLOCATED State */}
+                                        {m.activeExecution.execution.status === 'ALLOCATED' && (
+                                          <div className="space-y-1.5">
+                                            <div className="flex items-center gap-1.5">
+                                              {canOperate && (
+                                                <button
+                                                  onClick={() =>
+                                                    handleStartTask(
+                                                      m.activeExecution.execution.id,
+                                                      m.machine.machine_name
+                                                    )
+                                                  }
+                                                  disabled={actionLoading}
+                                                  className="flex-1 bg-blue-600 hover:bg-blue-700 text-white font-bold py-1 px-2 rounded text-xs flex items-center justify-center gap-1 shadow-xs transition disabled:opacity-50"
+                                                >
+                                                  <Play className="w-3 h-3 fill-current" />
+                                                  <span>START TASK</span>
+                                                </button>
+                                              )}
+                                              {canPlan && (
+                                                <button
+                                                  onClick={() =>
+                                                    handleDeallocate(m.activeExecution.execution.id)
+                                                  }
+                                                  disabled={actionLoading}
+                                                  className="text-[11px] bg-red-50 text-red-600 border border-red-200 hover:bg-red-100 font-semibold px-2 py-1 rounded transition disabled:opacity-50"
+                                                >
+                                                  Deallocate
+                                                </button>
+                                              )}
+                                            </div>
+                                            {canOperate && (
+                                              <button
+                                                onClick={() => openIssueModal(m.machine, m.activeExecution)}
+                                                disabled={actionLoading}
+                                                className="w-full bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300 font-semibold py-1 px-2 rounded text-[10px] flex items-center justify-center gap-1 transition"
+                                              >
+                                                <Wrench className="w-3 h-3 text-amber-600" />
+                                                <span>RAISE ISSUE</span>
+                                              </button>
+                                            )}
+                                          </div>
+                                        )}
 
-                                    {/* Operational Action Controls */}
-                                    <div className="pt-2 border-t border-slate-200 space-y-1.5">
-                                      {/* ALLOCATED State */}
-                                      {m.activeExecution.execution.status === 'ALLOCATED' && (
-                                        <div className="space-y-1.5">
-                                          <div className="flex items-center gap-1.5">
+                                        {/* IN_PROGRESS State */}
+                                        {m.activeExecution.execution.status === 'IN_PROGRESS' && (
+                                          <div className="space-y-1.5">
+                                            {canOperate && (
+                                              <button
+                                                onClick={() => openFinishModal(m.machine, m.activeExecution)}
+                                                disabled={actionLoading}
+                                                className="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold py-1.5 px-2 rounded text-xs flex items-center justify-center gap-1 shadow-xs transition disabled:opacity-50"
+                                              >
+                                                <Check className="w-3.5 h-3.5" />
+                                                <span>FINISH TASK</span>
+                                              </button>
+                                            )}
+                                            {canOperate && (
+                                              <button
+                                                onClick={() => openIssueModal(m.machine, m.activeExecution)}
+                                                disabled={actionLoading}
+                                                className="w-full bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300 font-semibold py-1 px-2 rounded text-[10px] flex items-center justify-center gap-1 transition"
+                                              >
+                                                <Wrench className="w-3 h-3 text-amber-600" />
+                                                <span>RAISE ISSUE</span>
+                                              </button>
+                                            )}
+                                          </div>
+                                        )}
+
+                                        {/* PAUSED Breakdown State */}
+                                        {isBreakdownActive && (
+                                          <Link
+                                            href="/breakdowns"
+                                            className="w-full bg-amber-600 hover:bg-amber-700 text-white font-bold py-1 px-2 rounded text-[11px] flex items-center justify-center gap-1 shadow-xs transition text-center"
+                                          >
+                                            <span>Resolve in Breakdowns →</span>
+                                          </Link>
+                                        )}
+
+                                        {/* PAUSED Resume State */}
+                                        {isExecutionPaused && !isBreakdownActive && (
+                                          <div className="space-y-1">
                                             {canOperate && (
                                               <button
                                                 onClick={() =>
-                                                  handleStartTask(
+                                                  handleResumeTask(
                                                     m.activeExecution.execution.id,
                                                     m.machine.machine_name
                                                   )
                                                 }
                                                 disabled={actionLoading}
-                                                className="flex-1 bg-blue-600 hover:bg-blue-700 text-white font-bold py-1 px-2 rounded text-xs flex items-center justify-center gap-1 shadow-xs transition disabled:opacity-50"
+                                                className="w-full bg-blue-600 hover:bg-blue-700 text-white font-bold py-1 px-2 rounded text-xs flex items-center justify-center gap-1 shadow-xs transition disabled:opacity-50"
                                               >
                                                 <Play className="w-3 h-3 fill-current" />
-                                                <span>START TASK</span>
-                                              </button>
-                                            )}
-                                            {canPlan && (
-                                              <button
-                                                onClick={() =>
-                                                  handleDeallocate(m.activeExecution.execution.id)
-                                                }
-                                                disabled={actionLoading}
-                                                className="text-[11px] bg-red-50 text-red-600 border border-red-200 hover:bg-red-100 font-semibold px-2 py-1 rounded transition disabled:opacity-50"
-                                              >
-                                                Deallocate
+                                                <span>Resume Execution</span>
                                               </button>
                                             )}
                                           </div>
-                                          {canOperate && (
-                                            <button
-                                              onClick={() => openIssueModal(m.machine, m.activeExecution)}
-                                              disabled={actionLoading}
-                                              className="w-full bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300 font-semibold py-1 px-2 rounded text-[10px] flex items-center justify-center gap-1 transition"
-                                            >
-                                              <Wrench className="w-3 h-3 text-amber-600" />
-                                              <span>RAISE ISSUE</span>
-                                            </button>
-                                          )}
-                                        </div>
-                                      )}
-
-                                      {/* IN_PROGRESS State */}
-                                      {m.activeExecution.execution.status === 'IN_PROGRESS' && (
-                                        <div className="space-y-1.5">
-                                          {canOperate && (
-                                            <button
-                                              onClick={() => openFinishModal(m.machine, m.activeExecution)}
-                                              disabled={actionLoading}
-                                              className="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold py-1.5 px-2 rounded text-xs flex items-center justify-center gap-1 shadow-xs transition disabled:opacity-50"
-                                            >
-                                              <Check className="w-3.5 h-3.5" />
-                                              <span>FINISH TASK</span>
-                                            </button>
-                                          )}
-                                          {canOperate && (
-                                            <button
-                                              onClick={() => openIssueModal(m.machine, m.activeExecution)}
-                                              disabled={actionLoading}
-                                              className="w-full bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300 font-semibold py-1 px-2 rounded text-[10px] flex items-center justify-center gap-1 transition"
-                                            >
-                                              <Wrench className="w-3 h-3 text-amber-600" />
-                                              <span>RAISE ISSUE</span>
-                                            </button>
-                                          )}
-                                        </div>
-                                      )}
-
-                                      {/* PAUSED Breakdown State */}
-                                      {isBreakdownActive && (
-                                        <Link
-                                          href="/breakdowns"
-                                          className="w-full bg-amber-600 hover:bg-amber-700 text-white font-bold py-1 px-2 rounded text-[11px] flex items-center justify-center gap-1 shadow-xs transition text-center"
-                                        >
-                                          <span>Resolve in Breakdowns →</span>
-                                        </Link>
-                                      )}
-
-                                      {/* PAUSED Resume State */}
-                                      {isExecutionPaused && !isBreakdownActive && (
-                                        <div className="space-y-1">
-                                          {canOperate && (
-                                            <button
-                                              onClick={() =>
-                                                handleResumeTask(
-                                                  m.activeExecution.execution.id,
-                                                  m.machine.machine_name
-                                                )
-                                              }
-                                              disabled={actionLoading}
-                                              className="w-full bg-blue-600 hover:bg-blue-700 text-white font-bold py-1 px-2 rounded text-xs flex items-center justify-center gap-1 shadow-xs transition disabled:opacity-50"
-                                            >
-                                              <Play className="w-3 h-3 fill-current" />
-                                              <span>Resume Execution</span>
-                                            </button>
-                                          )}
-                                        </div>
-                                      )}
+                                        )}
+                                      </div>
                                     </div>
-                                  </div>
-                                ) : !isOperational || isBreakdown || isInactive ? (
-                                  <div className="h-full min-h-[110px] flex flex-col items-center justify-center border-2 border-dashed border-slate-200 rounded-lg text-slate-400 text-xs text-center p-3 bg-slate-50 space-y-1">
-                                    <ShieldAlert className="w-4 h-4 text-slate-400" />
-                                    <span className="font-semibold text-slate-600 text-[11px]">Unavailable</span>
-                                    <span className="text-[10px] text-slate-400 uppercase">
-                                      Status: {m.machine.status}
-                                    </span>
-                                  </div>
-                                ) : (
-                                  <div
-                                    className={`h-full min-h-[110px] flex flex-col items-center justify-center border-2 border-dashed rounded-lg text-xs text-center p-3 transition ${
-                                      draggingStep
-                                        ? 'border-emerald-400 bg-emerald-50/50 text-emerald-700 font-medium scale-[1.01]'
-                                        : 'border-slate-300 text-slate-400 hover:border-blue-400 hover:text-blue-600'
-                                    }`}
-                                  >
-                                    <span className="font-semibold text-[11px]">
-                                      {draggingStep ? '✓ DROP HERE TO ALLOCATE' : 'READY / IDLE'}
-                                    </span>
-                                    <span className="text-[10px] mt-0.5 text-slate-500">
-                                      Drag pending {process.process_name} job here
-                                    </span>
-                                  </div>
-                                )}
+                                  ) : !isOperational || isBreakdown || isInactive ? (
+                                    <div className="h-full min-h-[110px] flex flex-col items-center justify-center border-2 border-dashed border-slate-200 rounded-lg text-slate-400 text-xs text-center p-3 bg-slate-50 space-y-1">
+                                      <ShieldAlert className="w-4 h-4 text-slate-400" />
+                                      <span className="font-semibold text-slate-600 text-[11px]">Unavailable</span>
+                                      <span className="text-[10px] text-slate-400 uppercase">
+                                        Status: {m.machine.status}
+                                      </span>
+                                    </div>
+                                  ) : (
+                                    <div
+                                      className={`h-full min-h-[110px] flex flex-col items-center justify-center border-2 border-dashed rounded-lg text-xs text-center p-3 transition ${
+                                        draggingStep
+                                          ? 'border-emerald-400 bg-emerald-50/50 text-emerald-700 font-medium scale-[1.01]'
+                                          : 'border-slate-300 text-slate-400 hover:border-blue-400 hover:text-blue-600'
+                                      }`}
+                                    >
+                                      <span className="font-semibold text-[11px]">
+                                        {draggingStep ? '✓ DROP HERE TO ALLOCATE' : 'READY / IDLE'}
+                                      </span>
+                                      <span className="text-[10px] mt-0.5 text-slate-500">
+                                        Drag pending {machineClass} job here
+                                      </span>
+                                    </div>
+                                  )}
+                                </div>
                               </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    )}
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
                   </div>
-                </div>
+                )}
               </div>
             );
           })}
@@ -1037,14 +1231,32 @@ export default function PlanningKanbanPage() {
       )}
 
       {/* ========================================================================= */}
-      {/* PROCESS DETAILS POPUP / MODAL (Sections 8-11) */}
+      {/* PROCESS DETAILS POPUP / MODAL (Sections 8-11 & 15-24) */}
       {/* ========================================================================= */}
       {selectedDetailStep && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-4 animate-in fade-in duration-150">
           <div className="bg-white rounded-xl shadow-2xl max-w-2xl w-full max-h-[90vh] flex flex-col border border-slate-200 animate-in zoom-in-95 duration-150">
             {/* Modal Header */}
             <div className="p-4 sm:p-5 border-b border-slate-200 flex items-start justify-between bg-slate-50/90 rounded-t-xl">
-              <div className="space-y-1">
+              <div className="space-y-1.5 w-full pr-4">
+                {/* Company Branding in Popup Header (Horizontal Layout: [ LOGO ] COMPANY NAME) */}
+                {(companyName || companyLogo) && (
+                  <div className="flex items-center gap-3 bg-white px-3 py-2 rounded-lg border border-slate-200 shadow-2xs mb-2">
+                    {companyLogo && (
+                      <img
+                        src={companyLogo}
+                        alt="Company Logo"
+                        className="h-8 w-auto max-w-[100px] object-contain rounded"
+                      />
+                    )}
+                    {companyName && (
+                      <span className="text-sm font-bold text-slate-900 tracking-wide">
+                        {companyName}
+                      </span>
+                    )}
+                  </div>
+                )}
+
                 <div className="flex items-center gap-2 flex-wrap">
                   <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-blue-100 text-blue-800 uppercase tracking-wide">
                     {selectedDetailStep.process?.process_name || 'Process'}
@@ -1076,10 +1288,11 @@ export default function PlanningKanbanPage() {
                   </strong>
                 </p>
               </div>
+
               <button
                 type="button"
                 onClick={() => setSelectedDetailStep(null)}
-                className="text-slate-400 hover:text-slate-600 p-1.5 rounded-lg hover:bg-slate-200 transition"
+                className="text-slate-400 hover:text-slate-600 p-1.5 rounded-lg hover:bg-slate-200 transition shrink-0"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -1270,8 +1483,18 @@ export default function PlanningKanbanPage() {
               </div>
             </div>
 
-            {/* Modal Footer */}
-            <div className="p-3.5 border-t border-slate-200 bg-slate-50 rounded-b-xl flex justify-end">
+            {/* Modal Footer with Download Action */}
+            <div className="p-3.5 border-t border-slate-200 bg-slate-50 rounded-b-xl flex items-center justify-between">
+              <button
+                type="button"
+                onClick={handleDownloadProcessSheet}
+                disabled={downloadingSheet}
+                className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-lg transition text-xs flex items-center gap-1.5 shadow-xs disabled:opacity-50"
+              >
+                <Download className="w-4 h-4" />
+                <span>{downloadingSheet ? 'Generating Sheet...' : 'Download Process Sheet'}</span>
+              </button>
+
               <button
                 type="button"
                 onClick={() => setSelectedDetailStep(null)}
@@ -1280,6 +1503,361 @@ export default function PlanningKanbanPage() {
                 Close
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* ========================================================================= */}
+      {/* OFF-SCREEN HIGH-RES PRINT SHEET CONTAINER FOR DOWNLOAD (Part 4) */}
+      {/* ========================================================================= */}
+      {selectedDetailStep && (
+        <div style={{ position: 'absolute', left: '-9999px', top: '-9999px', width: '800px' }}>
+          <div
+            ref={printSheetRef}
+            className="bg-white p-8 space-y-6 text-slate-900 border border-slate-300 rounded"
+            style={{ width: '800px', backgroundColor: '#ffffff', color: '#0f172a' }}
+          >
+            {/* Branding Header: [ LOGO ]   COMPANY NAME (On ONE Horizontal Line) */}
+            {(companyName || companyLogo) && (
+              <div className="flex items-center gap-4 border-b pb-4 border-slate-300">
+                {companyLogo && (
+                  <img
+                    src={companyLogo}
+                    alt="Logo"
+                    className="h-12 w-auto max-w-[140px] object-contain rounded"
+                  />
+                )}
+                {companyName && (
+                  <span className="text-2xl font-black text-slate-900 tracking-wide uppercase">
+                    {companyName}
+                  </span>
+                )}
+              </div>
+            )}
+
+            {/* Document Title */}
+            <div className="flex items-center justify-between border-b pb-3 border-slate-200">
+              <div>
+                <h1 className="text-xl font-bold text-slate-900">PRODUCTION PROCESS SHEET</h1>
+                <p className="text-xs text-slate-500 font-mono mt-0.5">
+                  Program ID: {selectedDetailStep.program?.program_id} | Generated on{' '}
+                  {new Date().toLocaleString()}
+                </p>
+              </div>
+              <div className="text-right">
+                <span className="px-3 py-1 bg-slate-100 text-slate-800 text-xs font-bold rounded border border-slate-300 uppercase">
+                  {selectedDetailStep.process?.process_name || 'Process Step'}
+                </span>
+              </div>
+            </div>
+
+            {/* Program Context Grid */}
+            <div className="border border-slate-300 rounded p-4 bg-slate-50/50 space-y-3">
+              <h2 className="text-xs font-bold text-slate-800 uppercase tracking-wider">
+                1. Program Specifications
+              </h2>
+              <div className="grid grid-cols-3 gap-3 text-xs">
+                <div>
+                  <span className="text-[10px] text-slate-500 font-semibold block uppercase">Customer</span>
+                  <span className="font-bold">{selectedDetailStep.customer?.company_name || 'N/A'}</span>
+                </div>
+                <div>
+                  <span className="text-[10px] text-slate-500 font-semibold block uppercase">Weaver</span>
+                  <span className="font-bold">
+                    {selectedDetailStep.weaver?.weaver_name || selectedDetailStep.lot?.weaver_name || 'N/A'}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-[10px] text-slate-500 font-semibold block uppercase">Fabric Quality</span>
+                  <span className="font-bold">
+                    {selectedDetailStep.quality?.quality_name || selectedDetailStep.lot?.quality_name || 'N/A'}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-[10px] text-slate-500 font-semibold block uppercase">Shade / Color</span>
+                  <span className="font-bold">
+                    {selectedDetailStep.shadeSplit?.shade_code || selectedDetailStep.color?.color_name || 'N/A'}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-[10px] text-slate-500 font-semibold block uppercase">Assigned Quantity</span>
+                  <span className="font-bold text-blue-700 font-mono text-sm">
+                    {selectedDetailStep.program?.assigned_shade_meters} m
+                  </span>
+                </div>
+                <div>
+                  <span className="text-[10px] text-slate-500 font-semibold block uppercase">Recipe ID</span>
+                  <span className="font-bold font-mono text-purple-800">
+                    {selectedDetailStep.recipe?.recipe_id || 'N/A'}
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            {/* Process Step Specs */}
+            <div className="border border-slate-300 rounded p-4 bg-white space-y-2 text-xs">
+              <h2 className="text-xs font-bold text-slate-800 uppercase tracking-wider">
+                2. Process Step Details
+              </h2>
+              <div className="grid grid-cols-3 gap-3">
+                <div>
+                  <span className="text-[10px] text-slate-500 font-semibold block uppercase">Step Number</span>
+                  <span className="font-bold">#{selectedDetailStep.step?.sequence_no || 1}</span>
+                </div>
+                <div>
+                  <span className="text-[10px] text-slate-500 font-semibold block uppercase">Process Name</span>
+                  <span className="font-bold">{selectedDetailStep.process?.process_name}</span>
+                </div>
+                <div>
+                  <span className="text-[10px] text-slate-500 font-semibold block uppercase">Required Machine Class</span>
+                  <span className="font-bold font-mono">{selectedDetailStep.step?.required_machine_class}</span>
+                </div>
+              </div>
+            </div>
+
+            {/* Technical Parameters */}
+            <div className="border border-slate-300 rounded p-4 bg-white space-y-2.5 text-xs">
+              <h2 className="text-xs font-bold text-slate-800 uppercase tracking-wider">
+                3. Technical Parameters
+              </h2>
+              {(() => {
+                const recipeStep = selectedDetailStep.recipeStep;
+                const params: { label: string; value: any; unit?: string }[] = [];
+
+                if (recipeStep?.temperature_target || selectedDetailStep.step?.temperature_target) {
+                  params.push({
+                    label: 'Target Temperature',
+                    value: recipeStep?.temperature_target || selectedDetailStep.step?.temperature_target,
+                    unit: '°C',
+                  });
+                }
+                if (recipeStep?.ramp_rate || selectedDetailStep.step?.ramp_rate) {
+                  params.push({
+                    label: 'Ramp Rate',
+                    value: recipeStep?.ramp_rate || selectedDetailStep.step?.ramp_rate,
+                    unit: '°C/min',
+                  });
+                }
+                if (recipeStep?.dwell_time || selectedDetailStep.step?.dwell_time) {
+                  params.push({
+                    label: 'Dwell Time',
+                    value: recipeStep?.dwell_time || selectedDetailStep.step?.dwell_time,
+                    unit: 'min',
+                  });
+                }
+
+                const customParams = selectedDetailStep.step?.parameters || recipeStep?.parameters;
+                if (customParams && typeof customParams === 'object') {
+                  for (const [k, v] of Object.entries(customParams)) {
+                    if (
+                      v !== undefined &&
+                      v !== null &&
+                      v !== '' &&
+                      !['TEMP_TARGET', 'RAMP_RATE', 'DWELL_TIME'].includes(k)
+                    ) {
+                      const def = paramCatalog[k] || { name: k.replace(/_/g, ' '), unit: '' };
+                      params.push({
+                        label: def.name,
+                        value: v,
+                        unit: def.unit,
+                      });
+                    }
+                  }
+                }
+
+                if (params.length === 0) {
+                  return <p className="text-slate-400 italic">No specific technical parameters configured.</p>;
+                }
+
+                return (
+                  <table className="w-full text-left border-collapse border border-slate-300">
+                    <thead>
+                      <tr className="bg-slate-100 border-b border-slate-300 font-semibold text-slate-700">
+                        <th className="p-2 border-r border-slate-300">Parameter</th>
+                        <th className="p-2">Configured Value</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-300">
+                      {params.map((p, idx) => (
+                        <tr key={idx}>
+                          <td className="p-2 font-medium border-r border-slate-300">{p.label}</td>
+                          <td className="p-2 font-bold font-mono">
+                            {p.value} {p.unit || ''}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                );
+              })()}
+            </div>
+
+            {/* Chemicals & Auxiliaries */}
+            <div className="border border-slate-300 rounded p-4 bg-white space-y-2.5 text-xs">
+              <h2 className="text-xs font-bold text-slate-800 uppercase tracking-wider">
+                4. Chemicals &amp; Auxiliaries
+              </h2>
+              {(() => {
+                const chemicalsList = selectedDetailStep.recipeStep?.chemicals || [];
+                if (!chemicalsList || chemicalsList.length === 0) {
+                  return <p className="text-slate-400 italic">No chemicals configured for this step.</p>;
+                }
+
+                return (
+                  <table className="w-full text-left border-collapse border border-slate-300">
+                    <thead>
+                      <tr className="bg-slate-100 border-b border-slate-300 font-semibold text-slate-700">
+                        <th className="p-2 border-r border-slate-300">Chemical Name</th>
+                        <th className="p-2 border-r border-slate-300">Code</th>
+                        <th className="p-2">Dosage / Ratio</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-300">
+                      {chemicalsList.map((c: any, idx: number) => (
+                        <tr key={idx}>
+                          <td className="p-2 font-medium border-r border-slate-300">
+                            {c.chemical_name || 'Chemical'}
+                          </td>
+                          <td className="p-2 font-mono text-slate-600 border-r border-slate-300">
+                            {c.chemical_code || '-'}
+                          </td>
+                          <td className="p-2 font-bold font-mono text-emerald-800">
+                            {c.dosage} {c.unit}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                );
+              })()}
+            </div>
+
+            {/* Sign-off Footer */}
+            <div className="pt-8 border-t border-slate-300 grid grid-cols-3 gap-8 text-center text-xs">
+              <div>
+                <div className="border-t border-slate-400 pt-1 font-semibold text-slate-700">
+                  Machine Operator Signature
+                </div>
+              </div>
+              <div>
+                <div className="border-t border-slate-400 pt-1 font-semibold text-slate-700">
+                  QC Inspector Signature
+                </div>
+              </div>
+              <div>
+                <div className="border-t border-slate-400 pt-1 font-semibold text-slate-700">
+                  Mill Master Authorization
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ========================================================================= */}
+      {/* COMPANY BRANDING CONFIGURATION MODAL (Part 5) */}
+      {/* ========================================================================= */}
+      {isBrandingModalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4 animate-in fade-in duration-150">
+          <div className="bg-white rounded-xl shadow-2xl max-w-md w-full p-6 space-y-5 border border-slate-200 animate-in zoom-in-95 duration-150">
+            <div className="flex items-center justify-between border-b pb-3">
+              <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
+                <Building2 className="w-5 h-5 text-blue-600" />
+                <span>Company Branding Settings</span>
+              </h3>
+              <button
+                type="button"
+                onClick={() => setIsBrandingModalOpen(false)}
+                className="text-slate-400 hover:text-slate-600 p-1 rounded-full hover:bg-slate-100 transition"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveBranding} className="space-y-4 text-xs">
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">Company Name</label>
+                <input
+                  type="text"
+                  placeholder="e.g. ABC Textile Mills Pvt. Ltd."
+                  value={brandFormName}
+                  onChange={(e) => setBrandFormName(e.target.value)}
+                  className="w-full border border-slate-300 rounded-lg px-3 py-2 text-slate-900 focus:ring-2 focus:ring-blue-500 focus:outline-none text-sm"
+                />
+              </div>
+
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">Company Logo</label>
+                <div className="flex items-center gap-3">
+                  <label className="cursor-pointer px-3.5 py-2 bg-slate-100 hover:bg-slate-200 border border-slate-300 rounded-lg font-semibold text-slate-700 flex items-center gap-2 transition text-xs">
+                    <Upload className="w-4 h-4" />
+                    <span>{uploadingLogo ? 'Uploading...' : 'Upload Logo Image'}</span>
+                    <input
+                      type="file"
+                      accept="image/png, image/jpeg, image/jpg, image/webp, image/svg+xml"
+                      onChange={handleLogoUpload}
+                      disabled={uploadingLogo}
+                      className="hidden"
+                    />
+                  </label>
+
+                  {companyLogo && (
+                    <button
+                      type="button"
+                      onClick={handleRemoveLogo}
+                      disabled={uploadingLogo}
+                      className="text-xs text-red-600 hover:text-red-800 font-semibold hover:underline"
+                    >
+                      Remove Logo
+                    </button>
+                  )}
+                </div>
+                <span className="text-[10px] text-slate-400 block mt-1">
+                  Supported formats: PNG, JPG, WebP, SVG (Max size: 5MB)
+                </span>
+              </div>
+
+              {/* Live Preview of Horizontal Layout: [ LOGO ]   COMPANY NAME */}
+              <div className="border border-slate-200 rounded-lg p-3 bg-slate-50/70 space-y-1.5">
+                <span className="text-[10px] font-semibold text-slate-400 uppercase block">
+                  Branding Layout Preview
+                </span>
+                <div className="flex items-center gap-3 bg-white p-2.5 rounded border border-slate-200 shadow-2xs">
+                  {companyLogo ? (
+                    <img
+                      src={companyLogo}
+                      alt="Logo Preview"
+                      className="h-8 w-auto max-w-[90px] object-contain rounded"
+                    />
+                  ) : (
+                    <div className="h-8 w-8 rounded bg-slate-200 text-slate-400 flex items-center justify-center font-bold text-[10px]">
+                      LOGO
+                    </div>
+                  )}
+                  <span className="font-bold text-slate-900 text-sm">
+                    {brandFormName || companyName || 'Company Name'}
+                  </span>
+                </div>
+              </div>
+
+              <div className="flex justify-end gap-3 pt-2 border-t">
+                <button
+                  type="button"
+                  onClick={() => setIsBrandingModalOpen(false)}
+                  className="px-4 py-2 border border-slate-300 rounded-lg text-slate-700 hover:bg-slate-50 font-medium transition"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingSettings}
+                  className="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-lg shadow transition disabled:opacity-50 flex items-center gap-1.5"
+                >
+                  <Check className="w-4 h-4" />
+                  <span>Save Branding</span>
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

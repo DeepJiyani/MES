@@ -20,7 +20,7 @@ describe('WsJwtGuard', () => {
           cookie: cookieHeader,
         },
       },
-      data: {},
+      data: {} as Record<string, any>,
       disconnect: jest.fn(),
     };
   }

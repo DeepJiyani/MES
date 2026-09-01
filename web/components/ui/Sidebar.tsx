@@ -59,7 +59,8 @@ const NAVIGATION_ITEMS: NavGroup[] = [
     icon: Package,
     children: [
       { href: '/inward', label: 'Inward Lots', icon: Package, roles: ['MILL_MASTER', 'GATE_CLERK', 'LAB_ASSISTANT', 'PRODUCTION_PLANNER', 'DISPATCH_BILLING'] },
-      { href: '/store', label: 'Chemical Store', icon: FlaskConical, roles: ['MILL_MASTER', 'GATE_CLERK', 'MACHINE_OPERATOR', 'PRODUCTION_PLANNER', 'LAB_ASSISTANT'] },
+      { href: '/inward/sample', label: 'Inward Sample', icon: FlaskConical, roles: ['MILL_MASTER', 'GATE_CLERK', 'LAB_ASSISTANT', 'PRODUCTION_PLANNER', 'DISPATCH_BILLING'] },
+      { href: '/store', label: 'Chemical Store', icon: Database, roles: ['MILL_MASTER', 'GATE_CLERK', 'MACHINE_OPERATOR', 'PRODUCTION_PLANNER', 'LAB_ASSISTANT'] },
     ],
   },
 
@@ -144,14 +145,63 @@ const NAVIGATION_ITEMS: NavGroup[] = [
   },
 ];
 
+const ROUTE_PERMISSIONS: Record<string, string[]> = {
+  '/dashboard': ['dashboard:read'],
+  '/inward': ['inward:read', 'inwarding:read'],
+  '/inward/sample': ['inward:read', 'inwarding:read', 'sample:read'],
+  '/store': ['store:read', 'chemicals:read'],
+  '/lab': ['lab:read'],
+  '/recipes': ['recipes:read', 'lab:read'],
+  '/qc': ['qc:read'],
+  '/programs': ['programs:read'],
+  '/planning': ['planning:read', 'kanban:read'],
+  '/execution': ['execution:read'],
+  '/breakdowns': ['breakdowns:read'],
+  '/outward': ['outward:read', 'billing:read'],
+  '/hr': ['hr:read'],
+  '/payroll': ['payroll:read', 'hr:read'],
+  '/reports': ['reports:read'],
+  '/customers': ['customers:read', 'masters:read'],
+  '/weavers': ['weavers:read', 'masters:read'],
+  '/qualities': ['qualities:read', 'masters:read'],
+  '/colors': ['colors:read', 'masters:read'],
+  '/processes': ['processes:read', 'masters:read'],
+  '/machines': ['machines:read', 'masters:read'],
+  '/chemicals': ['chemicals:read', 'masters:read'],
+  '/users': ['users:read', 'users:manage'],
+};
+
 export default function Sidebar() {
   const pathname = usePathname();
   const { user, logout } = useAuth();
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({});
 
+  const isItemPermitted = useCallback(
+    (item: { href?: string; roles?: string[] }): boolean => {
+      if (!user) return false;
+      if (user.role === 'MILL_MASTER') return true;
+
+      if (item.href && user.permissions && Array.isArray(user.permissions)) {
+        const routePerms = ROUTE_PERMISSIONS[item.href];
+        if (routePerms) {
+          return routePerms.some((p) => user.permissions?.includes(p));
+        }
+      }
+
+      return item.roles ? item.roles.includes(user.role) : true;
+    },
+    [user]
+  );
+
   const isRouteActive = useCallback((href: string) => {
     if (href === '/dashboard') {
       return pathname === '/dashboard';
+    }
+    if (href === '/inward') {
+      return pathname === '/inward' || pathname === '/inward/new' || (pathname.startsWith('/inward/') && !pathname.startsWith('/inward/sample'));
+    }
+    if (href === '/inward/sample') {
+      return pathname === '/inward/sample' || pathname.startsWith('/inward/sample/');
     }
     return pathname === href || pathname.startsWith(href + '/');
   }, [pathname]);
@@ -200,7 +250,7 @@ export default function Sidebar() {
         {NAVIGATION_ITEMS.map(group => {
           // Direct top-level navigation item
           if (group.href) {
-            if (!user || !group.roles?.includes(user.role)) return null;
+            if (!isItemPermitted(group)) return null;
             const Icon = group.icon;
             const active = isRouteActive(group.href);
 
@@ -223,7 +273,7 @@ export default function Sidebar() {
           // Expandable Submenu group
           if (group.children) {
             const visibleChildren = group.children.filter(
-              child => user && child.roles.includes(user.role)
+              child => isItemPermitted(child)
             );
             if (visibleChildren.length === 0) return null;
 

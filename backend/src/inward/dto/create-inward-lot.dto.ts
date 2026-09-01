@@ -1,4 +1,5 @@
-import { IsString, IsNotEmpty, IsOptional, IsUUID, IsIn } from 'class-validator';
+import { IsString, IsNotEmpty, IsOptional, IsUUID, IsIn, IsNumberString, IsInt, Min } from 'class-validator';
+import { Type } from 'class-transformer';
 
 export class CreateInwardLotDto {
   @IsNotEmpty()
@@ -10,9 +11,9 @@ export class CreateInwardLotDto {
   @IsUUID()
   customer_id: string;
 
-  @IsNotEmpty()
+  @IsOptional()
   @IsUUID()
-  weaver_id: string;
+  weaver_id?: string;
 
   @IsNotEmpty()
   @IsUUID()
@@ -20,9 +21,27 @@ export class CreateInwardLotDto {
 
   @IsOptional()
   @IsString()
+  challan_number?: string;
+
+  @IsOptional()
+  @IsString()
+  lot_number?: string;
+
+  @IsOptional()
+  @IsString()
   voucher_number?: string;
 
+  @IsOptional()
+  @IsNumberString()
+  total_received_meters?: string;
+
+  @IsOptional()
+  @IsNumberString()
+  received_kg?: string;
+
   @IsNotEmpty()
-  @IsString()
-  total_received_meters: string;
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  received_takas: number;
 }

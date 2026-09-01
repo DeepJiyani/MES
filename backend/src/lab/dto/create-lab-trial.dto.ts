@@ -3,29 +3,37 @@ import { Type } from 'class-transformer';
 import { CreateTrialStepDto } from './create-trial-step.dto';
 
 export class CreateLabTrialDto {
-  @IsNotEmpty()
+  @IsOptional()
   @IsUUID()
-  customer_id: string;
+  customer_id?: string;
 
-  @IsNotEmpty()
+  @IsOptional()
   @IsUUID()
-  weaver_id: string;
+  weaver_id?: string;
 
-  @IsNotEmpty()
+  @IsNotEmpty({ message: 'Fabric quality is required' })
   @IsUUID()
   quality_id: string;
 
-  @IsNotEmpty()
+  @IsOptional()
   @IsUUID()
-  color_id: string;
+  color_id?: string;
 
-  @IsNotEmpty()
+  @IsOptional()
   @IsString()
-  target_color: string;
+  target_color?: string;
 
   @IsOptional()
   @IsString()
   color_density_percent?: string;
+
+  @IsOptional()
+  @IsString()
+  gsm?: string;
+
+  @IsOptional()
+  @IsString()
+  glm?: string;
 
   @IsOptional()
   @IsArray()

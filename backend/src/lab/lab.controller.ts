@@ -6,6 +6,7 @@ import { CreateTrialStepDto } from './dto/create-trial-step.dto';
 import { UpdateTrialStepDto } from './dto/update-trial-step.dto';
 import { ReorderTrialStepsDto } from './dto/reorder-trial-steps.dto';
 import { CreateStepChemicalDto } from './dto/create-step-chemical.dto';
+import { CreateStepColorDto } from './dto/create-step-color.dto';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
 import { Roles } from '../common/decorators/roles.decorator';
@@ -19,7 +20,7 @@ export class LabController {
   @Post()
   @Roles('MILL_MASTER', 'LAB_ASSISTANT')
   createTrial(@Body() createDto: CreateLabTrialDto, @CurrentUser() user: any) {
-    return this.service.createTrial(createDto, user.userId);
+    return this.service.createTrial(createDto, user.userId, user.role);
   }
 
   @Get()
@@ -37,13 +38,13 @@ export class LabController {
   @Put(':id')
   @Roles('MILL_MASTER', 'LAB_ASSISTANT')
   updateTrial(@Param('id') id: string, @Body() updateDto: UpdateLabTrialDto, @CurrentUser() user: any) {
-    return this.service.updateTrial(id, updateDto, user.userId);
+    return this.service.updateTrial(id, updateDto, user.userId, user.role);
   }
 
   @Post(':id/steps')
   @Roles('MILL_MASTER', 'LAB_ASSISTANT')
   addStep(@Param('id') id: string, @Body() createDto: CreateTrialStepDto, @CurrentUser() user: any) {
-    return this.service.addStep(id, createDto, user.userId);
+    return this.service.addStep(id, createDto, user.userId, user.role);
   }
 
   @Put(':trialId/steps/reorder')
@@ -53,7 +54,7 @@ export class LabController {
     @Body() dto: ReorderTrialStepsDto,
     @CurrentUser() user: any
   ) {
-    return this.service.reorderSteps(trialId, dto.step_ids, user.userId);
+    return this.service.reorderSteps(trialId, dto.step_ids, user.userId, user.role);
   }
 
   @Put(':trialId/steps/:stepId')
@@ -64,7 +65,7 @@ export class LabController {
     @Body() updateDto: UpdateTrialStepDto,
     @CurrentUser() user: any
   ) {
-    return this.service.updateStep(trialId, stepId, updateDto, user.userId);
+    return this.service.updateStep(trialId, stepId, updateDto, user.userId, user.role);
   }
 
   @Get(':id/steps')
@@ -81,7 +82,7 @@ export class LabController {
     @Body() createDto: CreateStepChemicalDto,
     @CurrentUser() user: any
   ) {
-    return this.service.addChemicalToStep(trialId, stepId, createDto, user.userId);
+    return this.service.addChemicalToStep(trialId, stepId, createDto, user.userId, user.role);
   }
 
   @Delete(':trialId/steps/:stepId/chemicals/:chemicalId')
@@ -92,19 +93,53 @@ export class LabController {
     @Param('chemicalId') chemicalId: string,
     @CurrentUser() user: any
   ) {
-    return this.service.removeChemicalFromStep(trialId, stepId, chemicalId, user.userId);
+    return this.service.removeChemicalFromStep(trialId, stepId, chemicalId, user.userId, user.role);
+  }
+
+  @Post(':trialId/steps/:stepId/colors')
+  @Roles('MILL_MASTER', 'LAB_ASSISTANT')
+  addColorToStep(
+    @Param('trialId') trialId: string,
+    @Param('stepId') stepId: string,
+    @Body() createDto: CreateStepColorDto,
+    @CurrentUser() user: any
+  ) {
+    return this.service.addColorToStep(trialId, stepId, createDto, user.userId, user.role);
+  }
+
+  @Delete(':trialId/steps/:stepId/colors/:colorRowId')
+  @Roles('MILL_MASTER', 'LAB_ASSISTANT')
+  removeColorFromStep(
+    @Param('trialId') trialId: string,
+    @Param('stepId') stepId: string,
+    @Param('colorRowId') colorRowId: string,
+    @CurrentUser() user: any
+  ) {
+    return this.service.removeColorFromStep(trialId, stepId, colorRowId, user.userId, user.role);
   }
 
   @Delete(':trialId/steps/:stepId')
   @Roles('MILL_MASTER', 'LAB_ASSISTANT')
   removeStep(@Param('trialId') trialId: string, @Param('stepId') stepId: string, @CurrentUser() user: any) {
-    return this.service.removeStep(trialId, stepId, user.userId);
+    return this.service.removeStep(trialId, stepId, user.userId, user.role);
+  }
+
+  @Post(':id/submit-for-approval')
+  @Roles('MILL_MASTER', 'LAB_ASSISTANT')
+  submitForApproval(@Param('id') id: string, @CurrentUser() user: any) {
+    return this.service.submitForApproval(id, user.userId);
+  }
+
+  @Post(':id/submit')
+  @Roles('MILL_MASTER', 'LAB_ASSISTANT')
+  submitTrial(@Param('id') id: string, @CurrentUser() user: any) {
+    return this.service.submitForApproval(id, user.userId);
   }
 
   @Post(':id/resubmit')
   @Roles('MILL_MASTER', 'LAB_ASSISTANT')
   resubmitTrial(@Param('id') id: string, @CurrentUser() user: any) {
-    return this.service.resubmitTrial(id, user.userId);
+    return this.service.submitForApproval(id, user.userId);
   }
 
   @Post(':id/duplicate')

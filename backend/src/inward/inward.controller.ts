@@ -1,4 +1,4 @@
-import { Controller, Get, Post, Put, Delete, Body, Param, UseGuards } from '@nestjs/common';
+import { Controller, Get, Post, Put, Delete, Body, Param, Query, UseGuards } from '@nestjs/common';
 import { InwardService } from './inward.service';
 import { CreateInwardLotDto } from './dto/create-inward-lot.dto';
 import { CreateMultipleInwardLotsDto } from './dto/create-multiple-inward-lots.dto';
@@ -32,14 +32,25 @@ export class InwardController {
 
   @Get()
   @Roles('MILL_MASTER', 'GATE_CLERK', 'LAB_ASSISTANT', 'PRODUCTION_PLANNER', 'DISPATCH_BILLING')
-  findAllLots() {
-    return this.service.findAllLots();
+  findAllLots(
+    @Query('type') type?: string,
+    @Query('customer_id') customerId?: string,
+    @Query('quality_id') qualityId?: string,
+    @Query('weaver_id') weaverId?: string,
+  ) {
+    return this.service.findAllLots(type, customerId, qualityId, weaverId);
   }
 
   @Get(':id')
   @Roles('MILL_MASTER', 'GATE_CLERK', 'LAB_ASSISTANT', 'PRODUCTION_PLANNER', 'DISPATCH_BILLING')
   findOneLot(@Param('id') id: string) {
     return this.service.findOneLot(id);
+  }
+
+  @Get(':id/available-rolls')
+  @Roles('MILL_MASTER', 'GATE_CLERK', 'LAB_ASSISTANT', 'PRODUCTION_PLANNER', 'DISPATCH_BILLING')
+  getAvailableRolls(@Param('id') id: string) {
+    return this.service.getAvailableRolls(id);
   }
 
   @Post(':id/pieces')

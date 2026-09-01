@@ -81,9 +81,17 @@ export default function ProgramsPage() {
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold text-slate-900">Production Programs</h1>
-          <p className="text-sm text-slate-500 mt-1">Track fabric production programs, allocated shade meters, and step routes</p>
+          <p className="text-sm text-slate-500 mt-1">Track fabric production programs, allocated whole rolls/meters, and step routes</p>
         </div>
         <div className="flex flex-wrap items-center gap-3 w-full sm:w-auto">
+          {canManage && (
+            <Link
+              href="/programs/new"
+              className="bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold px-4 py-2 rounded shadow-sm transition"
+            >
+              + Add New Program
+            </Link>
+          )}
           <StatusFilter
             value={statusFilter}
             onChange={setStatusFilter}
@@ -129,7 +137,7 @@ export default function ProgramsPage() {
           <thead>
             <tr className="bg-slate-100 border-b">
               <th className="p-4 font-medium text-slate-700">Program ID</th>
-              <th className="p-4 font-medium text-slate-700">Meters</th>
+              <th className="p-4 font-medium text-slate-700">Rolls / Quantity</th>
               <th className="p-4 font-medium text-slate-700">Expected Completion</th>
               <th className="p-4 font-medium text-slate-700">Status</th>
               <th className="p-4 font-medium text-slate-700 text-right">Actions</th>
@@ -158,7 +166,20 @@ export default function ProgramsPage() {
                     <td className="p-4 font-medium">
                       <span className="font-mono text-blue-700 font-bold">{program.program_id}</span>
                     </td>
-                    <td className="p-4 font-semibold text-slate-900">{parseFloat(program.assigned_shade_meters).toLocaleString()} m</td>
+                    <td className="p-4 font-semibold text-slate-900">
+                      <div className="flex flex-col">
+                        {program.number_of_rolls && (
+                          <span className="text-blue-700 font-bold">{program.number_of_rolls} Rolls</span>
+                        )}
+                        <span className="text-xs text-slate-600 font-mono">
+                          {program.meters_used
+                            ? `${parseFloat(program.meters_used).toLocaleString(undefined, { minimumFractionDigits: 1 })} m`
+                            : program.assigned_shade_meters
+                            ? `${parseFloat(program.assigned_shade_meters).toLocaleString(undefined, { minimumFractionDigits: 1 })} m`
+                            : '-'}
+                        </span>
+                      </div>
+                    </td>
                     <td className="p-4 text-slate-600">{new Date(program.expected_completion_date).toLocaleDateString()}</td>
                     <td className="p-4">
                       <span className={`px-2.5 py-1 rounded text-xs font-semibold ${

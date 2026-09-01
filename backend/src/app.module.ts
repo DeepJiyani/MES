@@ -31,6 +31,7 @@ import { ReportsModule } from './reports/reports.module';
 import { NotificationsModule } from './notifications/notifications.module';
 import { AuditModule } from './audit/audit.module';
 import { CommonModule } from './common/common.module';
+import { SettingsModule } from './settings/settings.module';
 
 @Module({
   imports: [
@@ -38,6 +39,7 @@ import { CommonModule } from './common/common.module';
       isGlobal: true,
       envFilePath: '../.env',
     }),
+    SettingsModule,
     DrizzleModule,
     RedisModule,
     AuthModule,

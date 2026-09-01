@@ -5,7 +5,7 @@ import { useState, useEffect, useCallback, Suspense } from 'react';
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth/AuthContext';
 import { planningSocket } from '@/lib/websocket/planning-socket';
-import { ShieldAlert, Wrench, RefreshCw, CheckCircle2, AlertTriangle, ArrowRightCircle, Check } from 'lucide-react';
+import { ShieldAlert, Wrench, RefreshCw, CheckCircle2, AlertTriangle, ArrowRightCircle, Check, X, Layers, Cpu, FileText, ChevronLeft, ChevronRight, Info } from 'lucide-react';
 import { AddNewButton } from '@/components/ui/AddNewButton';
 import { useFormStatePreservation } from '@/lib/hooks/useFormStatePreservation';
 
@@ -41,17 +41,6 @@ function BreakdownsContent() {
     description: '',
   });
 
-  const handleRestoreBreakdownForm = useCallback((restored: any) => {
-    if (restored.isReportModalOpen) {
-      setIsReportModalOpen(true);
-      if (restored.reportForm) setReportForm(restored.reportForm);
-    }
-  }, []);
-
-  const { navigateToCreate } = useFormStatePreservation({
-    formKey: 'breakdowns_page',
-    onRestore: handleRestoreBreakdownForm,
-  });
 
   // Breakdown Records State
   const [breakdownRecords, setBreakdownRecords] = useState<any[]>([]);
@@ -64,10 +53,21 @@ function BreakdownsContent() {
     step: any;
     program?: any;
     process?: any;
+    customer?: any;
+    weaver?: any;
+    quality?: any;
+    color?: any;
+    recipe?: any;
+    shadeSplit?: any;
+    lot?: any;
   } | null>(null);
-  const [rerouteForm, setRerouteForm] = useState({
-    backup_machine_id: '',
-  });
+  const [rerouteStep, setRerouteStep] = useState<1 | 2>(1);
+  const [rerouteType, setRerouteType] = useState<'MACHINE_ONLY' | 'WHOLE_PROCESS'>('MACHINE_ONLY');
+  const [rerouteSelectedRecipeId, setRerouteSelectedRecipeId] = useState<string>('');
+  const [rerouteSelectedRecipeDetail, setRerouteSelectedRecipeDetail] = useState<any | null>(null);
+  const [rerouteBackupMachineId, setRerouteBackupMachineId] = useState<string>('');
+  const [loadingRecipeDetail, setLoadingRecipeDetail] = useState(false);
+  const [recipes, setRecipes] = useState<any[]>([]);
 
   // Resolve Modal State
   const [resolvingMachine, setResolvingMachine] = useState<{
@@ -77,14 +77,46 @@ function BreakdownsContent() {
   } | null>(null);
   const [resolveBreakdownId, setResolveBreakdownId] = useState<string>('');
 
+  const handleRestoreBreakdownForm = useCallback((restored: any, targetKey?: string, createdEntityId?: string) => {
+    if (restored.isReportModalOpen) {
+      setIsReportModalOpen(true);
+      if (restored.reportForm) setReportForm(restored.reportForm);
+    }
+
+    if (restored.reroutingMachine) {
+      setReroutingMachine(restored.reroutingMachine);
+      setRerouteStep(restored.rerouteStep || 2);
+      setRerouteType(restored.rerouteType || 'WHOLE_PROCESS');
+      if (createdEntityId && (targetKey === 'rerouteSelectedRecipeId' || targetKey === 'selectedRecipeId')) {
+        setRerouteSelectedRecipeId(createdEntityId);
+      } else if (restored.rerouteSelectedRecipeId) {
+        setRerouteSelectedRecipeId(restored.rerouteSelectedRecipeId);
+      }
+      if (restored.rerouteBackupMachineId) {
+        setRerouteBackupMachineId(restored.rerouteBackupMachineId);
+      }
+    }
+
+    api.get('/recipes')
+      .then((res: any) => setRecipes(res.data || []))
+      .catch(() => {});
+  }, []);
+
+  const { navigateToCreate } = useFormStatePreservation({
+    formKey: 'breakdowns_page',
+    onRestore: handleRestoreBreakdownForm,
+  });
+
   const fetchBreakdownsData = useCallback(async () => {
     try {
-      const [kanbanRes, breakdownsRes] = await Promise.all([
+      const [kanbanRes, breakdownsRes, recipesRes] = await Promise.all([
         api.get('/planning/kanban'),
         api.get('/breakdowns').catch(() => ({ data: [] })),
+        api.get('/recipes').catch(() => ({ data: [] })),
       ]);
       setBoard(kanbanRes.data);
       setBreakdownRecords(breakdownsRes.data || []);
+      setRecipes(recipesRes.data || []);
     } catch (err: any) {
       console.error('Failed to load machine data', err);
       setMessage({ type: 'error', text: err.response?.data?.message || 'Failed to load breakdown status' });
@@ -117,6 +149,48 @@ function BreakdownsContent() {
     };
   }, [fetchBreakdownsData]);
 
+  // Load recipe details when recipe is selected in Whole-Process reroute
+  useEffect(() => {
+    if (rerouteSelectedRecipeId) {
+      setLoadingRecipeDetail(true);
+      api.get(`/recipes/${rerouteSelectedRecipeId}`)
+        .then((res: any) => {
+          setRerouteSelectedRecipeDetail(res.data);
+        })
+        .catch((err) => {
+          console.error('Failed to load recipe detail', err);
+          setRerouteSelectedRecipeDetail(null);
+        })
+        .finally(() => setLoadingRecipeDetail(false));
+    } else {
+      setRerouteSelectedRecipeDetail(null);
+    }
+  }, [rerouteSelectedRecipeId]);
+
+  const handleAddNewRecipe = () => {
+    if (!reroutingMachine) return;
+    const currentFormState = {
+      reroutingMachine,
+      rerouteStep: 2,
+      rerouteType: 'WHOLE_PROCESS',
+      rerouteSelectedRecipeId,
+      rerouteBackupMachineId,
+    };
+    const queryParams = new URLSearchParams();
+    const customerId = reroutingMachine.customer?.id || reroutingMachine.lot?.customer_id || reroutingMachine.program?.customer_id;
+    const weaverId = reroutingMachine.weaver?.id || reroutingMachine.lot?.weaver_id || reroutingMachine.program?.weaver_id;
+    const qualityId = reroutingMachine.quality?.id || reroutingMachine.lot?.quality_id || reroutingMachine.program?.quality_id;
+    const colorId = reroutingMachine.color?.id || reroutingMachine.shadeSplit?.color_id || reroutingMachine.program?.color_id;
+
+    if (customerId) queryParams.set('customerId', customerId);
+    if (weaverId) queryParams.set('weaverId', weaverId);
+    if (qualityId) queryParams.set('qualityId', qualityId);
+    if (colorId) queryParams.set('colorId', colorId);
+    queryParams.set('returnUrl', '/breakdowns');
+
+    navigateToCreate(`/lab/new?${queryParams.toString()}`, 'rerouteSelectedRecipeId', currentFormState);
+  };
+
   const handleReportBreakdown = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!reportForm.machine_id || !reportForm.program_step_id) {
@@ -146,7 +220,7 @@ function BreakdownsContent() {
 
   const handleReroute = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!reroutingMachine || !rerouteForm.backup_machine_id) {
+    if (!reroutingMachine || !rerouteBackupMachineId) {
       setMessage({ type: 'error', text: 'Select a valid backup machine.' });
       return;
     }
@@ -156,15 +230,41 @@ function BreakdownsContent() {
       return;
     }
 
+    if (rerouteType === 'WHOLE_PROCESS') {
+      if (!rerouteSelectedRecipeId) {
+        setMessage({ type: 'error', text: 'Select a new Recipe or Lab Trial for Whole Process reroute.' });
+        return;
+      }
+
+      if (rerouteSelectedRecipeDetail) {
+        const status = rerouteSelectedRecipeDetail.status;
+        if (status !== 'ACTIVE' && status !== 'APPROVED') {
+          setMessage({ type: 'error', text: 'Selected recipe is pending approval and cannot be allocated for production.' });
+          return;
+        }
+      }
+    }
+
     setSubmitting(true);
     try {
       await api.post(`/breakdowns/${reroutingMachine.breakdown_id}/reroute`, {
-        backup_machine_id: rerouteForm.backup_machine_id,
+        backup_machine_id: rerouteBackupMachineId,
+        reroute_type: rerouteType,
+        new_recipe_id: rerouteType === 'WHOLE_PROCESS' ? rerouteSelectedRecipeId : undefined,
       });
 
-      setMessage({ type: 'success', text: 'Program execution rerouted to backup machine successfully!' });
+      setMessage({
+        type: 'success',
+        text: rerouteType === 'WHOLE_PROCESS'
+          ? 'Whole process redefined and rerouted to backup machine successfully!'
+          : 'Program execution rerouted to backup machine successfully!',
+      });
       setReroutingMachine(null);
-      setRerouteForm({ backup_machine_id: '' });
+      setRerouteStep(1);
+      setRerouteType('MACHINE_ONLY');
+      setRerouteBackupMachineId('');
+      setRerouteSelectedRecipeId('');
+      setRerouteSelectedRecipeDetail(null);
       await fetchBreakdownsData();
     } catch (err: any) {
       setMessage({ type: 'error', text: err.response?.data?.message || 'Failed to reroute program' });
@@ -320,8 +420,19 @@ function BreakdownsContent() {
                                 step: m.activeExecution.step,
                                 program: m.activeExecution.program,
                                 process: m.activeExecution.process,
+                                customer: m.activeExecution.customer,
+                                weaver: m.activeExecution.weaver,
+                                quality: m.activeExecution.quality,
+                                color: m.activeExecution.color,
+                                recipe: m.activeExecution.recipe,
+                                shadeSplit: m.activeExecution.shadeSplit,
+                                lot: m.activeExecution.lot,
                               });
-                              setRerouteForm({ backup_machine_id: '' });
+                              setRerouteStep(1);
+                              setRerouteType('MACHINE_ONLY');
+                              setRerouteSelectedRecipeId('');
+                              setRerouteSelectedRecipeDetail(null);
+                              setRerouteBackupMachineId('');
                             }}
                             className="inline-flex items-center px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold rounded shadow-sm transition"
                           >
@@ -516,67 +627,373 @@ function BreakdownsContent() {
       )}
 
       {/* Reroute Modal */}
-      {reroutingMachine && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-          <div className="bg-white rounded-xl shadow-xl max-w-md w-full p-6 space-y-4">
-            <h3 className="text-lg font-bold text-gray-900 flex items-center gap-2">
-              <ArrowRightCircle className="w-5 h-5 text-blue-600" />
-              Reroute Halted Program
-            </h3>
+      {reroutingMachine && (() => {
+        const customerId = reroutingMachine.customer?.id || reroutingMachine.lot?.customer_id || reroutingMachine.program?.customer_id;
+        const weaverId = reroutingMachine.weaver?.id || reroutingMachine.lot?.weaver_id || reroutingMachine.program?.weaver_id;
+        const qualityId = reroutingMachine.quality?.id || reroutingMachine.lot?.quality_id || reroutingMachine.program?.quality_id;
+        const colorId = reroutingMachine.color?.id || reroutingMachine.shadeSplit?.color_id || reroutingMachine.program?.color_id;
 
-            <div className="bg-blue-50 border border-blue-200 rounded p-3 text-xs text-blue-900 space-y-1.5">
-              <div><span className="font-semibold text-slate-700">Machine:</span> <span className="font-bold">{reroutingMachine.machine.machine_name}</span> ({reroutingMachine.machine.machine_class})</div>
-              {reroutingMachine.program && (
-                <div><span className="font-semibold text-slate-700">Program:</span> <span className="font-bold">{reroutingMachine.program.program_id}</span></div>
+        const matchingRecipes = recipes.filter((r) => {
+          const customerMatch = !r.customer_id || !customerId || r.customer_id === customerId;
+          const weaverMatch = !r.weaver_id || !weaverId || r.weaver_id === weaverId;
+          const qualityMatch = !r.quality_id || !qualityId || r.quality_id === qualityId;
+          const colorMatch = !r.color_id || !colorId || r.color_id === colorId;
+          return customerMatch && weaverMatch && qualityMatch && colorMatch;
+        });
+
+        const currentStepMachineClass = reroutingMachine.step?.required_machine_class || reroutingMachine.machine.machine_class;
+        const newRequiredMachineClass = rerouteSelectedRecipeDetail?.steps?.[0]?.required_machine_class || '';
+
+        const compatibleMachines = rerouteType === 'WHOLE_PROCESS'
+          ? (newRequiredMachineClass ? availableMachines.filter(m => m.machine.machine_class === newRequiredMachineClass) : [])
+          : availableMachines.filter(m => m.machine.machine_class === currentStepMachineClass);
+
+        const isSelectedRecipePendingApproval =
+          rerouteType === 'WHOLE_PROCESS' &&
+          rerouteSelectedRecipeDetail &&
+          rerouteSelectedRecipeDetail.status !== 'ACTIVE' &&
+          rerouteSelectedRecipeDetail.status !== 'APPROVED';
+
+        return (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-4">
+            <div className="bg-white rounded-xl shadow-2xl max-w-lg w-full p-6 space-y-4 max-h-[90vh] overflow-y-auto border border-slate-200">
+              {/* Modal Header */}
+              <div className="flex justify-between items-center border-b border-slate-200 pb-3">
+                <div className="flex items-center gap-2">
+                  <ArrowRightCircle className="w-5 h-5 text-blue-600" />
+                  <div>
+                    <h3 className="text-base font-bold text-slate-900">
+                      {rerouteStep === 1
+                        ? 'Reroute Execution'
+                        : rerouteType === 'MACHINE_ONLY'
+                        ? 'Reroute Machine Only'
+                        : 'Reroute Whole Process'}
+                    </h3>
+                    <p className="text-xs text-slate-500">
+                      Machine: <strong className="text-slate-800 font-mono">{reroutingMachine.machine.machine_name}</strong> | Program: <strong className="text-blue-700 font-mono">{reroutingMachine.program?.program_id || 'N/A'}</strong>
+                    </p>
+                  </div>
+                </div>
+                <button
+                  onClick={() => setReroutingMachine(null)}
+                  className="text-slate-400 hover:text-slate-600 cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              {/* STEP 1: CHOOSE REROUTE TYPE */}
+              {rerouteStep === 1 && (
+                <div className="space-y-4 text-xs">
+                  <div>
+                    <p className="font-semibold text-slate-800 text-sm mb-1">What would you like to reroute?</p>
+                    <p className="text-slate-500">Select whether to move the existing process to another machine or redefine the process with a new recipe.</p>
+                  </div>
+
+                  <div className="space-y-3">
+                    {/* Option A: Machine Only */}
+                    <div
+                      onClick={() => setRerouteType('MACHINE_ONLY')}
+                      className={`p-4 rounded-xl border-2 cursor-pointer transition select-none ${
+                        rerouteType === 'MACHINE_ONLY'
+                          ? 'border-blue-600 bg-blue-50/70 shadow-xs'
+                          : 'border-slate-200 hover:border-slate-300 hover:bg-slate-50/50'
+                      }`}
+                    >
+                      <div className="flex items-start gap-3">
+                        <input
+                          type="radio"
+                          name="reroute_type"
+                          checked={rerouteType === 'MACHINE_ONLY'}
+                          onChange={() => setRerouteType('MACHINE_ONLY')}
+                          className="mt-0.5 w-4 h-4 text-blue-600 focus:ring-blue-500 border-slate-300 pointer-events-none"
+                        />
+                        <div className="space-y-1 flex-1">
+                          <div className="flex items-center gap-2">
+                            <span className="font-bold text-sm text-slate-900">Reroute Machine Only</span>
+                            <span className="px-2 py-0.5 bg-blue-100 text-blue-800 rounded font-semibold text-[10px]">Same Process</span>
+                          </div>
+                          <p className="text-slate-600 font-medium">Continue the same process on another compatible machine.</p>
+                          <p className="text-[11px] text-slate-500">
+                            Preserves program, recipe, technical parameters, chemicals, and progress state. Only changes the physical machine assignment.
+                          </p>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Option B: Whole Process */}
+                    <div
+                      onClick={() => setRerouteType('WHOLE_PROCESS')}
+                      className={`p-4 rounded-xl border-2 cursor-pointer transition select-none ${
+                        rerouteType === 'WHOLE_PROCESS'
+                          ? 'border-blue-600 bg-blue-50/70 shadow-xs'
+                          : 'border-slate-200 hover:border-slate-300 hover:bg-slate-50/50'
+                      }`}
+                    >
+                      <div className="flex items-start gap-3">
+                        <input
+                          type="radio"
+                          name="reroute_type"
+                          checked={rerouteType === 'WHOLE_PROCESS'}
+                          onChange={() => setRerouteType('WHOLE_PROCESS')}
+                          className="mt-0.5 w-4 h-4 text-blue-600 focus:ring-blue-500 border-slate-300 pointer-events-none"
+                        />
+                        <div className="space-y-1 flex-1">
+                          <div className="flex items-center gap-2">
+                            <span className="font-bold text-sm text-slate-900">Reroute Whole Process</span>
+                            <span className="px-2 py-0.5 bg-purple-100 text-purple-800 rounded font-semibold text-[10px]">Process Redefinition</span>
+                          </div>
+                          <p className="text-slate-600 font-medium">Redefine the affected process using an existing or new recipe.</p>
+                          <p className="text-[11px] text-slate-500">
+                            Select or create a new Recipe / Lab Trial, determine new machine requirements, and allocate to a compatible machine.
+                          </p>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex justify-end gap-2 pt-3 border-t border-slate-200">
+                    <button
+                      type="button"
+                      onClick={() => setReroutingMachine(null)}
+                      className="px-3 py-1.5 border border-slate-300 rounded text-slate-700 hover:bg-slate-50 font-medium cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setRerouteStep(2)}
+                      className="px-4 py-1.5 bg-blue-600 text-white rounded font-bold hover:bg-blue-700 flex items-center gap-1 cursor-pointer"
+                    >
+                      Continue
+                      <ChevronRight className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
               )}
-              {reroutingMachine.process && (
-                <div><span className="font-semibold text-slate-700">Current Step:</span> <span className="font-semibold">{reroutingMachine.process.process_name}</span></div>
+
+              {/* STEP 2A: MACHINE-ONLY REROUTE */}
+              {rerouteStep === 2 && rerouteType === 'MACHINE_ONLY' && (
+                <form onSubmit={handleReroute} className="space-y-4 text-xs">
+                  <div className="bg-slate-50 border border-slate-200 rounded-lg p-3 space-y-1.5">
+                    <div className="flex justify-between">
+                      <span className="text-slate-600">Original Machine:</span>
+                      <span className="font-bold text-slate-800">{reroutingMachine.machine.machine_name} ({reroutingMachine.machine.machine_class})</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-slate-600">Current Process:</span>
+                      <span className="font-semibold text-slate-800">{reroutingMachine.process?.process_name || 'N/A'}</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-slate-600">Required Machine Class:</span>
+                      <span className="font-mono font-bold text-blue-700 bg-blue-50 px-1.5 py-0.5 rounded">{currentStepMachineClass}</span>
+                    </div>
+                    <div className="pt-1 text-[11px] text-slate-500 border-t border-slate-200 mt-1">
+                      Recipe parameters, chemicals, and process state will be preserved intact.
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block font-semibold text-slate-700 mb-1">
+                      Select Compatible Backup Machine *
+                    </label>
+                    <select
+                      required
+                      value={rerouteBackupMachineId}
+                      onChange={(e) => setRerouteBackupMachineId(e.target.value)}
+                      className="w-full border border-slate-300 rounded px-3 py-2 text-xs bg-white text-slate-900 focus:ring-2 focus:ring-blue-500"
+                    >
+                      <option value="">-- Choose Compatible IDLE Machine --</option>
+                      {compatibleMachines.map((m) => (
+                        <option key={m.machine.id} value={m.machine.id}>
+                          {m.machine.machine_name} ({m.machine.machine_class}) — IDLE
+                        </option>
+                      ))}
+                    </select>
+                    {compatibleMachines.length === 0 && (
+                      <p className="text-[11px] text-red-600 mt-1">
+                        No operational backup machines currently available in class <strong className="font-mono">{currentStepMachineClass}</strong>.
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="flex justify-between gap-2 pt-3 border-t border-slate-200">
+                    <button
+                      type="button"
+                      onClick={() => setRerouteStep(1)}
+                      className="px-3 py-1.5 border border-slate-300 rounded text-slate-700 hover:bg-slate-50 font-medium flex items-center gap-1 cursor-pointer"
+                    >
+                      <ChevronLeft className="w-4 h-4" />
+                      Back
+                    </button>
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setReroutingMachine(null)}
+                        className="px-3 py-1.5 border border-slate-300 rounded text-slate-700 hover:bg-slate-50 font-medium cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={submitting || !rerouteBackupMachineId}
+                        className="px-4 py-1.5 bg-blue-600 text-white rounded font-bold hover:bg-blue-700 disabled:opacity-50 cursor-pointer disabled:cursor-not-allowed"
+                      >
+                        {submitting ? 'Rerouting...' : 'Confirm Machine Reroute'}
+                      </button>
+                    </div>
+                  </div>
+                </form>
+              )}
+
+              {/* STEP 2B: WHOLE-PROCESS REROUTE */}
+              {rerouteStep === 2 && rerouteType === 'WHOLE_PROCESS' && (
+                <form onSubmit={handleReroute} className="space-y-4 text-xs">
+                  {/* Partial Process Warning Banner (Requirement 12) */}
+                  <div className="p-3 bg-amber-50 border border-amber-300 rounded-lg flex items-start gap-2.5 text-amber-900">
+                    <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+                    <div className="space-y-0.5">
+                      <p className="font-bold text-xs">Whole Process Reroute Notice</p>
+                      <p className="text-[11px] leading-relaxed">
+                        Whole Process Reroute will replace the current process configuration for this execution. Use this when the process cannot safely continue with the existing recipe.
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Context Info */}
+                  <div className="bg-slate-50 border border-slate-200 rounded-lg p-3 space-y-1">
+                    <div className="grid grid-cols-2 gap-2 text-[11px]">
+                      <div><span className="text-slate-500">Customer:</span> <strong className="text-slate-800">{reroutingMachine.customer?.company_name || 'N/A'}</strong></div>
+                      <div><span className="text-slate-500">Quality:</span> <strong className="text-slate-800">{reroutingMachine.quality?.quality_name || 'N/A'}</strong></div>
+                      <div><span className="text-slate-500">Color:</span> <strong className="text-slate-800">{reroutingMachine.color?.color_name || 'N/A'}</strong></div>
+                      <div><span className="text-slate-500">Current Step:</span> <strong className="text-slate-800">{reroutingMachine.process?.process_name || 'N/A'}</strong></div>
+                    </div>
+                  </div>
+
+                  {/* 1. Recipe / Lab Trial Selection (Requirements 7 & 8) */}
+                  <div>
+                    <div className="flex justify-between items-center mb-1">
+                      <label className="block font-semibold text-slate-700">
+                        Recipe / Lab Trial *
+                      </label>
+                      <AddNewButton
+                        onAddNew={handleAddNewRecipe}
+                        allowedRoles={['MILL_MASTER', 'LAB_ASSISTANT', 'PRODUCTION_PLANNER']}
+                        label="+ Add New Recipe / Lab Trial"
+                      />
+                    </div>
+                    <select
+                      required
+                      value={rerouteSelectedRecipeId}
+                      onChange={(e) => {
+                        setRerouteSelectedRecipeId(e.target.value);
+                        setRerouteBackupMachineId('');
+                      }}
+                      className="w-full border border-slate-300 rounded px-3 py-2 text-xs bg-white text-slate-900 focus:ring-2 focus:ring-blue-500"
+                    >
+                      <option value="">-- Select Recipe / Lab Trial --</option>
+                      {matchingRecipes.map((r) => {
+                        const displayCode = r.recipe_id || r.lab_process_id || r.id;
+                        const displayName = r.color_name || r.color?.color_name || 'Recipe';
+                        const statusLabel = r.status ? ` (${r.status})` : '';
+                        return (
+                          <option key={r.id} value={r.id}>
+                            {displayCode} — {displayName}{statusLabel}
+                          </option>
+                        );
+                      })}
+                    </select>
+                  </div>
+
+                  {/* Approval Status Alert (Requirement 9) */}
+                  {isSelectedRecipePendingApproval && (
+                    <div className="p-3 bg-amber-50 border border-amber-300 rounded-lg text-amber-900 text-xs flex items-start gap-2">
+                      <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                      <div>
+                        <span className="font-bold">Pending Approval: </span>
+                        This Lab Trial is currently in <strong className="font-mono font-bold uppercase">{rerouteSelectedRecipeDetail.status}</strong> state. It must be approved by the Mill Master before it can be allocated for production.
+                      </div>
+                    </div>
+                  )}
+
+                  {/* 2. New Machine Selection (Requirement 11) */}
+                  {rerouteSelectedRecipeId && !isSelectedRecipePendingApproval && (
+                    <div>
+                      <div className="flex justify-between items-center mb-1">
+                        <label className="block font-semibold text-slate-700">
+                          Select Compatible Backup Machine *
+                        </label>
+                        {newRequiredMachineClass && (
+                          <span className="text-[11px] text-blue-700 font-mono font-semibold bg-blue-50 px-1.5 py-0.5 rounded">
+                            Class: {newRequiredMachineClass}
+                          </span>
+                        )}
+                      </div>
+
+                      {loadingRecipeDetail ? (
+                        <div className="p-2 text-slate-500 text-xs italic">Loading recipe machine requirements...</div>
+                      ) : (
+                        <>
+                          <select
+                            required
+                            value={rerouteBackupMachineId}
+                            onChange={(e) => setRerouteBackupMachineId(e.target.value)}
+                            className="w-full border border-slate-300 rounded px-3 py-2 text-xs bg-white text-slate-900 focus:ring-2 focus:ring-blue-500"
+                          >
+                            <option value="">-- Choose Compatible IDLE Machine --</option>
+                            {compatibleMachines.map((m) => (
+                              <option key={m.machine.id} value={m.machine.id}>
+                                {m.machine.machine_name} ({m.machine.machine_class}) — IDLE
+                              </option>
+                            ))}
+                          </select>
+                          {compatibleMachines.length === 0 && (
+                            <p className="text-[11px] text-red-600 mt-1">
+                              No operational backup machines currently available in class <strong className="font-mono">{newRequiredMachineClass || 'compatible'}</strong>.
+                            </p>
+                          )}
+                        </>
+                      )}
+                    </div>
+                  )}
+
+                  <div className="flex justify-between gap-2 pt-3 border-t border-slate-200">
+                    <button
+                      type="button"
+                      onClick={() => setRerouteStep(1)}
+                      className="px-3 py-1.5 border border-slate-300 rounded text-slate-700 hover:bg-slate-50 font-medium flex items-center gap-1 cursor-pointer"
+                    >
+                      <ChevronLeft className="w-4 h-4" />
+                      Back
+                    </button>
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setReroutingMachine(null)}
+                        className="px-3 py-1.5 border border-slate-300 rounded text-slate-700 hover:bg-slate-50 font-medium cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={
+                          submitting ||
+                          !rerouteBackupMachineId ||
+                          !rerouteSelectedRecipeId ||
+                          Boolean(isSelectedRecipePendingApproval)
+                        }
+                        className="px-4 py-1.5 bg-purple-600 text-white rounded font-bold hover:bg-purple-700 disabled:opacity-50 cursor-pointer disabled:cursor-not-allowed"
+                      >
+                        {submitting ? 'Rerouting...' : 'Confirm Whole-Process Reroute'}
+                      </button>
+                    </div>
+                  </div>
+                </form>
               )}
             </div>
-
-            <form onSubmit={handleReroute} className="space-y-3 text-xs">
-              <div>
-                <label className="block font-semibold text-gray-700 mb-1">Select Backup Machine *</label>
-                <select
-                  required
-                  value={rerouteForm.backup_machine_id}
-                  onChange={e => setRerouteForm({ backup_machine_id: e.target.value })}
-                  className="w-full border-gray-300 rounded p-2 text-sm border text-gray-900 focus:ring-2 focus:ring-blue-500 focus:outline-none"
-                >
-                  <option value="">-- Choose Available Machine --</option>
-                  {availableMachines
-                    .filter(m => m.machine.machine_class === reroutingMachine.machine.machine_class)
-                    .map(m => (
-                      <option key={m.machine.id} value={m.machine.id}>
-                        {m.machine.machine_name} ({m.machine.machine_class}) — IDLE
-                      </option>
-                    ))}
-                </select>
-                {availableMachines.filter(m => m.machine.machine_class === reroutingMachine.machine.machine_class).length === 0 && (
-                  <p className="text-[11px] text-red-600 mt-1">No operational backup machines currently available in this class.</p>
-                )}
-              </div>
-
-              <div className="pt-3 border-t flex justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={() => setReroutingMachine(null)}
-                  className="px-4 py-2 border rounded text-gray-700 hover:bg-gray-50 text-sm font-medium"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={submitting}
-                  className="px-4 py-2 bg-blue-600 text-white rounded hover:bg-blue-700 text-sm font-semibold shadow-sm disabled:opacity-50"
-                >
-                  {submitting ? 'Rerouting...' : 'Confirm Reroute'}
-                </button>
-              </div>
-            </form>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* Resolve Breakdown Modal */}
       {resolvingMachine && (

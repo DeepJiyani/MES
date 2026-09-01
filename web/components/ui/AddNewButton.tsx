@@ -6,6 +6,7 @@ import { Plus } from 'lucide-react';
 export interface AddNewButtonProps {
   onAddNew: () => void;
   allowedRoles?: string[];
+  permission?: string | string[];
   label?: string;
   className?: string;
 }
@@ -13,13 +14,17 @@ export interface AddNewButtonProps {
 export function AddNewButton({
   onAddNew,
   allowedRoles,
+  permission,
   label = '+ Add New',
   className = '',
 }: AddNewButtonProps) {
-  const { user } = useAuth();
+  const { user, hasPermission } = useAuth();
 
-  // If specific roles are specified and current user's role is not included, do not render (RBAC check)
-  if (allowedRoles && (!user || !allowedRoles.includes(user.role))) {
+  if (user && user.role === 'MILL_MASTER') {
+    // Mill master always has access
+  } else if (permission) {
+    if (!hasPermission(permission)) return null;
+  } else if (allowedRoles && (!user || !allowedRoles.includes(user.role))) {
     return null;
   }
 

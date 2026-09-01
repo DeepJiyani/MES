@@ -107,31 +107,50 @@ export class PlanningService {
         .where(inArray(recipesSchema.recipe_steps.recipe_id, recipeIds));
 
       const rStepIds = rSteps.map((s) => s.id);
-      const rChems =
+      const [rChems, rColors] =
         rStepIds.length > 0
-          ? await this.db
-              .select({
-                id: recipesSchema.recipe_chemicals.id,
-                recipe_step_id: recipesSchema.recipe_chemicals.recipe_step_id,
-                chemical_id: recipesSchema.recipe_chemicals.chemical_id,
-                dosage: recipesSchema.recipe_chemicals.dosage,
-                unit: recipesSchema.recipe_chemicals.unit,
-                chemical_name: chemicalsSchema.chemicals.chemical_name,
-                chemical_code: chemicalsSchema.chemicals.chemical_code,
-              })
-              .from(recipesSchema.recipe_chemicals)
-              .leftJoin(
-                chemicalsSchema.chemicals,
-                eq(recipesSchema.recipe_chemicals.chemical_id, chemicalsSchema.chemicals.id)
-              )
-              .where(inArray(recipesSchema.recipe_chemicals.recipe_step_id, rStepIds))
-          : [];
+          ? await Promise.all([
+              this.db
+                .select({
+                  id: recipesSchema.recipe_chemicals.id,
+                  recipe_step_id: recipesSchema.recipe_chemicals.recipe_step_id,
+                  chemical_id: recipesSchema.recipe_chemicals.chemical_id,
+                  dosage: recipesSchema.recipe_chemicals.dosage,
+                  unit: recipesSchema.recipe_chemicals.unit,
+                  chemical_name: chemicalsSchema.chemicals.chemical_name,
+                  chemical_code: chemicalsSchema.chemicals.chemical_code,
+                })
+                .from(recipesSchema.recipe_chemicals)
+                .leftJoin(
+                  chemicalsSchema.chemicals,
+                  eq(recipesSchema.recipe_chemicals.chemical_id, chemicalsSchema.chemicals.id)
+                )
+                .where(inArray(recipesSchema.recipe_chemicals.recipe_step_id, rStepIds)),
+              this.db
+                .select({
+                  id: recipesSchema.recipe_colors.id,
+                  recipe_step_id: recipesSchema.recipe_colors.recipe_step_id,
+                  color_id: recipesSchema.recipe_colors.color_id,
+                  dosage: recipesSchema.recipe_colors.dosage,
+                  unit: recipesSchema.recipe_colors.unit,
+                  color_name: mastersSchema.colors.color_name,
+                  color_code: mastersSchema.colors.color_code,
+                })
+                .from(recipesSchema.recipe_colors)
+                .leftJoin(
+                  mastersSchema.colors,
+                  eq(recipesSchema.recipe_colors.color_id, mastersSchema.colors.id)
+                )
+                .where(inArray(recipesSchema.recipe_colors.recipe_step_id, rStepIds)),
+            ])
+          : [[], []];
 
       for (const s of rSteps) {
         const key = `${s.recipe_id}_${s.sequence_no}`;
         recipeStepsMap.set(key, {
           ...s,
           chemicals: rChems.filter((c) => c.recipe_step_id === s.id),
+          colors: rColors.filter((c) => c.recipe_step_id === s.id),
         });
       }
     }
@@ -179,7 +198,8 @@ export class PlanningService {
     const allProcesses = await this.db
       .select()
       .from(mastersSchema.processes)
-      .where(eq(mastersSchema.processes.is_active, true));
+      .where(eq(mastersSchema.processes.is_active, true))
+      .orderBy(asc(mastersSchema.processes.process_code), asc(mastersSchema.processes.process_name));
 
     return {
       pendingQueue: enrichedPendingSteps,

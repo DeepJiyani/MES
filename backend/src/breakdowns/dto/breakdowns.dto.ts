@@ -16,6 +16,14 @@ export class ReportBreakdownDto {
 }
 
 export class RerouteDto {
+  @IsOptional()
+  @IsString()
+  reroute_type?: 'MACHINE_ONLY' | 'WHOLE_PROCESS';
+
   @IsUUID()
   backup_machine_id: string;
+
+  @IsOptional()
+  @IsUUID()
+  new_recipe_id?: string;
 }

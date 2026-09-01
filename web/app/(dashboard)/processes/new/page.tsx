@@ -21,7 +21,7 @@ const ICON_OPTIONS = [
   { id: 'wind', label: 'Dryer Air', icon: Wind },
 ];
 
-const DEFAULT_MACHINE_CLASSES = ['JET_DYEING', 'JIGGER', 'STENTER', 'PADDING_MANGLE', 'DRYER', 'CALENDER', 'COMPACTOR', 'SINGEING'];
+const DEFAULT_MACHINE_CLASSES = ['JETS', 'DRUMS', 'WR', 'STENTER', 'ZERO', 'CALENDER'];
 
 function NewProcessContent() {
   const router = useRouter();

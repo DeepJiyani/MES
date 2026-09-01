@@ -38,10 +38,11 @@ export default function LabPage() {
 
   const counts = useMemo(() => {
     const total = data.length;
+    const draft = data.filter((i) => i.status === 'DRAFT').length;
     const pending = data.filter((i) => i.status === 'PENDING').length;
     const approved = data.filter((i) => i.status === 'APPROVED').length;
     const rejected = data.filter((i) => i.status === 'REJECTED').length;
-    return { total, pending, approved, rejected };
+    return { total, draft, pending, approved, rejected };
   }, [data]);
 
   const filteredData = useMemo(() => {
@@ -61,7 +62,7 @@ export default function LabPage() {
   }, [data, statusFilter, searchQuery]);
 
   const handleDelete = async (id: string, code: string) => {
-    if (!confirm(`Permanently delete Lab Trial "${code}"?\n\nDraft trials in PENDING or REJECTED status with zero production references can be deleted.`)) {
+    if (!confirm(`Permanently delete Lab Trial "${code}"?\n\nDraft trials in DRAFT, PENDING, or REJECTED status with zero production references can be deleted.`)) {
       return;
     }
     setError('');
@@ -81,6 +82,9 @@ export default function LabPage() {
         return 'bg-emerald-100 text-emerald-800 border-emerald-300';
       case 'REJECTED':
         return 'bg-red-100 text-red-800 border-red-300';
+      case 'DRAFT':
+        return 'bg-slate-100 text-slate-800 border-slate-300';
+      case 'PENDING':
       default:
         return 'bg-amber-100 text-amber-800 border-amber-300';
     }
@@ -99,6 +103,7 @@ export default function LabPage() {
             onChange={setStatusFilter}
             options={[
               { label: 'All', value: 'ALL', count: counts.total },
+              { label: 'Draft', value: 'DRAFT', count: counts.draft },
               { label: 'Pending', value: 'PENDING', count: counts.pending },
               { label: 'Approved', value: 'APPROVED', count: counts.approved },
               { label: 'Rejected', value: 'REJECTED', count: counts.rejected },
@@ -141,6 +146,7 @@ export default function LabPage() {
             <tr>
               <th className="px-6 py-3 text-left text-xs font-semibold text-slate-700 uppercase tracking-wider">Lab Process ID</th>
               <th className="px-6 py-3 text-left text-xs font-semibold text-slate-700 uppercase tracking-wider">Target Shade</th>
+              <th className="px-6 py-3 text-left text-xs font-semibold text-slate-700 uppercase tracking-wider">GSM / GLM</th>
               <th className="px-6 py-3 text-left text-xs font-semibold text-slate-700 uppercase tracking-wider">Color Density</th>
               <th className="px-6 py-3 text-left text-xs font-semibold text-slate-700 uppercase tracking-wider">Status</th>
               <th className="px-6 py-3 text-right text-xs font-semibold text-slate-700 uppercase tracking-wider">Actions</th>
@@ -152,6 +158,7 @@ export default function LabPage() {
                 <tr key={i} className="animate-pulse">
                   <td className="px-6 py-4"><div className="h-5 bg-slate-200 rounded w-28"></div></td>
                   <td className="px-6 py-4"><div className="h-5 bg-slate-200 rounded w-24"></div></td>
+                  <td className="px-6 py-4"><div className="h-5 bg-slate-200 rounded w-20"></div></td>
                   <td className="px-6 py-4"><div className="h-5 bg-slate-200 rounded w-16"></div></td>
                   <td className="px-6 py-4"><div className="h-5 bg-slate-100 rounded w-20"></div></td>
                   <td className="px-6 py-4 text-right"><div className="h-5 bg-slate-200 rounded w-16 ml-auto"></div></td>
@@ -159,7 +166,7 @@ export default function LabPage() {
               ))
             ) : filteredData.length === 0 ? (
               <tr>
-                <td colSpan={5} className="px-6 py-8 text-center text-slate-500">
+                <td colSpan={6} className="px-6 py-8 text-center text-slate-500">
                   No lab trials found matching the selected filters.
                 </td>
               </tr>
@@ -170,7 +177,17 @@ export default function LabPage() {
                     <span className="font-mono text-purple-700 font-bold bg-purple-50 px-2 py-1 rounded">{item.lab_process_id}</span>
                   </td>
                   <td className="px-6 py-4 whitespace-nowrap text-sm font-semibold text-slate-900">
-                    {item.target_color}
+                    {item.target_color || '—'}
+                  </td>
+                  <td className="px-6 py-4 whitespace-nowrap text-xs text-slate-600 font-mono">
+                    {item.gsm || item.glm ? (
+                      <span className="flex flex-col gap-0.5">
+                        {item.gsm && <span>GSM: <strong>{item.gsm}</strong></span>}
+                        {item.glm && <span>GLM: <strong>{item.glm}</strong></span>}
+                      </span>
+                    ) : (
+                      '—'
+                    )}
                   </td>
                   <td className="px-6 py-4 whitespace-nowrap text-sm font-semibold text-slate-700">
                     {item.color_density_percent}%

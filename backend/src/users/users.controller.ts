@@ -20,6 +20,12 @@ export class UsersController {
   }
 
   @Roles('MILL_MASTER')
+  @Get('permissions')
+  getPermissions() {
+    return this.usersService.getAllPermissions();
+  }
+
+  @Roles('MILL_MASTER')
   @Get()
   findAll() {
     return this.usersService.findAll();

@@ -1,4 +1,4 @@
-import { Injectable, Inject, NotFoundException, ConflictException, OnModuleInit } from '@nestjs/common';
+import { Injectable, Inject, NotFoundException, ConflictException, BadRequestException, OnModuleInit } from '@nestjs/common';
 import { DRIZZLE } from '../drizzle/drizzle.module';
 import { PostgresJsDatabase } from 'drizzle-orm/postgres-js';
 import * as schema from '../drizzle/schema/masters.schema';
@@ -21,8 +21,27 @@ export class QualitysService implements OnModuleInit {
   async onModuleInit() {
     try {
       await this.db.execute(sql`CREATE SEQUENCE IF NOT EXISTS quality_code_seq START WITH 1 INCREMENT BY 1;`);
+
+      // Initialize fabric_types master table
+      await this.db.execute(sql`
+        CREATE TABLE IF NOT EXISTS fabric_types (
+          id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+          type_name varchar(64) NOT NULL UNIQUE,
+          description text,
+          is_active boolean DEFAULT true,
+          created_at timestamptz NOT NULL DEFAULT now()
+        );
+      `);
+      const defaultFabricTypes = ['Polyester', 'Cotton', 'Viscose', 'Nylon', 'Silk', 'Blend', 'Acrylic'];
+      for (const ft of defaultFabricTypes) {
+        await this.db.execute(sql`
+          INSERT INTO fabric_types (type_name)
+          VALUES (${ft})
+          ON CONFLICT (type_name) DO NOTHING;
+        `);
+      }
     } catch (err) {
-      console.error('Failed to initialize quality_code_seq:', err);
+      console.error('Failed to initialize quality schema/fabric_types:', err);
     }
   }
 
@@ -183,5 +202,88 @@ export class QualitysService implements OnModuleInit {
 
       return { success: true, message: 'Fabric quality deleted successfully', deleted: result[0] };
     });
+  }
+
+  // ==========================================
+  // FABRIC TYPES MASTER DATA
+  // ==========================================
+
+  async findAllFabricTypes() {
+    const defaultFabricTypes = [
+      { id: '1', type_name: 'Polyester' },
+      { id: '2', type_name: 'Cotton' },
+      { id: '3', type_name: 'Viscose' },
+      { id: '4', type_name: 'Nylon' },
+      { id: '5', type_name: 'Silk' },
+      { id: '6', type_name: 'Blend' },
+      { id: '7', type_name: 'Acrylic' },
+    ];
+
+    try {
+      const records = await this.db
+        .select()
+        .from(schema.fabricTypes)
+        .where(eq(schema.fabricTypes.is_active, true))
+        .orderBy(schema.fabricTypes.type_name);
+
+      if (!records || records.length === 0) {
+        return defaultFabricTypes;
+      }
+      return records;
+    } catch {
+      return defaultFabricTypes;
+    }
+  }
+
+  async createFabricType(typeName: string, description?: string, userId?: string) {
+    if (!typeName || !typeName.trim()) {
+      throw new BadRequestException('Fabric type name cannot be empty');
+    }
+
+    const trimmed = typeName.trim();
+    if (trimmed.length > 64) {
+      throw new BadRequestException('Fabric type name must be 64 characters or fewer');
+    }
+
+    try {
+      const existing = await this.db
+        .select()
+        .from(schema.fabricTypes)
+        .where(sql`UPPER(${schema.fabricTypes.type_name}) = ${trimmed.toUpperCase()}`);
+
+      if (existing.length > 0) {
+        throw new ConflictException(`Fabric type "${trimmed}" already exists`);
+      }
+
+      const result = await this.db
+        .insert(schema.fabricTypes)
+        .values({
+          type_name: trimmed,
+          description: description?.trim() || null,
+        })
+        .returning();
+
+      if (userId) {
+        try {
+          await this.auditService.logTx(this.db as any, {
+            userId,
+            action: 'CREATE_FABRIC_TYPE',
+            entityType: 'fabric_types',
+            entityId: result[0].id,
+            newData: result[0],
+          });
+        } catch {}
+      }
+
+      return result[0];
+    } catch (error: any) {
+      if (error instanceof ConflictException || error instanceof BadRequestException) {
+        throw error;
+      }
+      if (error.code === '23505') {
+        throw new ConflictException(`Fabric type "${trimmed}" already exists`);
+      }
+      throw error;
+    }
   }
 }

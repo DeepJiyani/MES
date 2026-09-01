@@ -102,4 +102,34 @@ export const defectTypes = pgTable('defect_types', {
   created_at: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 });
 
+export const appSettings = pgTable('app_settings', {
+  key: varchar('key', { length: 64 }).primaryKey(),
+  value: jsonb('value').notNull(),
+  updated_at: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const loomTypes = pgTable('loom_types', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  type_name: varchar('type_name', { length: 64 }).notNull().unique(),
+  description: text('description'),
+  is_active: boolean('is_active').default(true),
+  created_at: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const qualityRatings = pgTable('quality_ratings', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  rating_name: varchar('rating_name', { length: 32 }).notNull().unique(),
+  description: text('description'),
+  is_active: boolean('is_active').default(true),
+  created_at: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const fabricTypes = pgTable('fabric_types', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  type_name: varchar('type_name', { length: 64 }).notNull().unique(),
+  description: text('description'),
+  is_active: boolean('is_active').default(true),
+  created_at: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
 

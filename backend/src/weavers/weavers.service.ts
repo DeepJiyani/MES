@@ -1,4 +1,4 @@
-import { Injectable, Inject, NotFoundException, ConflictException, OnModuleInit } from '@nestjs/common';
+import { Injectable, Inject, NotFoundException, ConflictException, BadRequestException, OnModuleInit } from '@nestjs/common';
 import { DRIZZLE } from '../drizzle/drizzle.module';
 import { PostgresJsDatabase } from 'drizzle-orm/postgres-js';
 import * as schema from '../drizzle/schema/masters.schema';
@@ -22,8 +22,46 @@ export class WeaversService implements OnModuleInit {
     try {
       await this.db.execute(sql`CREATE SEQUENCE IF NOT EXISTS weaver_code_seq START WITH 1 INCREMENT BY 1;`);
       await this.db.execute(sql`ALTER TABLE weavers ALTER COLUMN quality_rating TYPE VARCHAR(16);`);
+
+      // Initialize loom_types master table
+      await this.db.execute(sql`
+        CREATE TABLE IF NOT EXISTS loom_types (
+          id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+          type_name varchar(64) NOT NULL UNIQUE,
+          description text,
+          is_active boolean DEFAULT true,
+          created_at timestamptz NOT NULL DEFAULT now()
+        );
+      `);
+      const defaultLoomTypes = ['RAPPIER', 'AIRJET', 'WATERJET', 'PROJECTILE', 'SHUTTLE', 'AUTO_LOOM'];
+      for (const lt of defaultLoomTypes) {
+        await this.db.execute(sql`
+          INSERT INTO loom_types (type_name)
+          VALUES (${lt})
+          ON CONFLICT (type_name) DO NOTHING;
+        `);
+      }
+
+      // Initialize quality_ratings master table
+      await this.db.execute(sql`
+        CREATE TABLE IF NOT EXISTS quality_ratings (
+          id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+          rating_name varchar(32) NOT NULL UNIQUE,
+          description text,
+          is_active boolean DEFAULT true,
+          created_at timestamptz NOT NULL DEFAULT now()
+        );
+      `);
+      const defaultRatings = ['A+', 'A', 'B+', 'B', 'C'];
+      for (const qr of defaultRatings) {
+        await this.db.execute(sql`
+          INSERT INTO quality_ratings (rating_name)
+          VALUES (${qr})
+          ON CONFLICT (rating_name) DO NOTHING;
+        `);
+      }
     } catch (err) {
-      console.error('Failed to initialize weaver schema:', err);
+      console.error('Failed to initialize weaver schema/loom_types/quality_ratings:', err);
     }
   }
 
@@ -187,5 +225,170 @@ export class WeaversService implements OnModuleInit {
 
       return { success: true, message: 'Weaver deleted successfully', deleted: result[0] };
     });
+  }
+
+  // ==========================================
+  // LOOM TYPES MASTER DATA
+  // ==========================================
+
+  async findAllLoomTypes() {
+    const defaultLoomTypes = [
+      { id: '1', type_name: 'RAPPIER' },
+      { id: '2', type_name: 'AIRJET' },
+      { id: '3', type_name: 'WATERJET' },
+      { id: '4', type_name: 'PROJECTILE' },
+      { id: '5', type_name: 'SHUTTLE' },
+      { id: '6', type_name: 'AUTO_LOOM' },
+    ];
+
+    try {
+      const records = await this.db
+        .select()
+        .from(schema.loomTypes)
+        .where(eq(schema.loomTypes.is_active, true))
+        .orderBy(schema.loomTypes.type_name);
+
+      if (!records || records.length === 0) {
+        return defaultLoomTypes;
+      }
+      return records;
+    } catch {
+      return defaultLoomTypes;
+    }
+  }
+
+  async createLoomType(typeName: string, description?: string, userId?: string) {
+    if (!typeName || !typeName.trim()) {
+      throw new BadRequestException('Loom type name cannot be empty');
+    }
+
+    const trimmed = typeName.trim();
+    if (trimmed.length > 64) {
+      throw new BadRequestException('Loom type name must be 64 characters or fewer');
+    }
+
+    const normalized = trimmed.toUpperCase().replace(/\s+/g, '_');
+
+    try {
+      const existing = await this.db
+        .select()
+        .from(schema.loomTypes)
+        .where(sql`UPPER(${schema.loomTypes.type_name}) = ${normalized}`);
+
+      if (existing.length > 0) {
+        throw new ConflictException(`Loom type "${normalized}" already exists`);
+      }
+
+      const result = await this.db
+        .insert(schema.loomTypes)
+        .values({
+          type_name: normalized,
+          description: description?.trim() || null,
+        })
+        .returning();
+
+      if (userId) {
+        try {
+          await this.auditService.logTx(this.db as any, {
+            userId,
+            action: 'CREATE_LOOM_TYPE',
+            entityType: 'loom_types',
+            entityId: result[0].id,
+            newData: result[0],
+          });
+        } catch {}
+      }
+
+      return result[0];
+    } catch (error: any) {
+      if (error instanceof ConflictException || error instanceof BadRequestException) {
+        throw error;
+      }
+      if (error.code === '23505') {
+        throw new ConflictException(`Loom type "${normalized}" already exists`);
+      }
+      throw error;
+    }
+  }
+
+  // ==========================================
+  // QUALITY RATINGS MASTER DATA
+  // ==========================================
+
+  async findAllQualityRatings() {
+    const defaultRatings = [
+      { id: '1', rating_name: 'A+' },
+      { id: '2', rating_name: 'A' },
+      { id: '3', rating_name: 'B+' },
+      { id: '4', rating_name: 'B' },
+      { id: '5', rating_name: 'C' },
+    ];
+
+    try {
+      const records = await this.db
+        .select()
+        .from(schema.qualityRatings)
+        .where(eq(schema.qualityRatings.is_active, true))
+        .orderBy(schema.qualityRatings.rating_name);
+
+      if (!records || records.length === 0) {
+        return defaultRatings;
+      }
+      return records;
+    } catch {
+      return defaultRatings;
+    }
+  }
+
+  async createQualityRating(ratingName: string, description?: string, userId?: string) {
+    if (!ratingName || !ratingName.trim()) {
+      throw new BadRequestException('Quality rating name cannot be empty');
+    }
+
+    const trimmed = ratingName.trim();
+    if (trimmed.length > 32) {
+      throw new BadRequestException('Quality rating name must be 32 characters or fewer');
+    }
+
+    try {
+      const existing = await this.db
+        .select()
+        .from(schema.qualityRatings)
+        .where(sql`UPPER(${schema.qualityRatings.rating_name}) = ${trimmed.toUpperCase()}`);
+
+      if (existing.length > 0) {
+        throw new ConflictException(`Quality rating "${trimmed}" already exists`);
+      }
+
+      const result = await this.db
+        .insert(schema.qualityRatings)
+        .values({
+          rating_name: trimmed,
+          description: description?.trim() || null,
+        })
+        .returning();
+
+      if (userId) {
+        try {
+          await this.auditService.logTx(this.db as any, {
+            userId,
+            action: 'CREATE_QUALITY_RATING',
+            entityType: 'quality_ratings',
+            entityId: result[0].id,
+            newData: result[0],
+          });
+        } catch {}
+      }
+
+      return result[0];
+    } catch (error: any) {
+      if (error instanceof ConflictException || error instanceof BadRequestException) {
+        throw error;
+      }
+      if (error.code === '23505') {
+        throw new ConflictException(`Quality rating "${trimmed}" already exists`);
+      }
+      throw error;
+    }
   }
 }

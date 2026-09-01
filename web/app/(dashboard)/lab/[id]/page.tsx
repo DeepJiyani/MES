@@ -26,9 +26,32 @@ import { PARAMETER_MAP } from '@/lib/process-parameters.catalog';
 
 const DEFAULT_CHEMICAL_DOSING_UNITS = ['%', 'ml/Kg', 'ml/ml', 'g/L', 'KG', 'kg', 'L', 'mL'];
 
-interface ColorCompositionItem {
-  color_id: string;
-  percentage: string;
+function isValidHexColor(val?: string): boolean {
+  if (!val) return false;
+  const clean = val.trim().replace(/^#/, '');
+  return /^[0-9A-Fa-f]{6}$/.test(clean) || /^[0-9A-Fa-f]{3}$/.test(clean);
+}
+
+function getSwatchColor(colorCode?: string, colorName?: string): string {
+  if (colorCode) {
+    const cleanCode = colorCode.trim();
+    if (isValidHexColor(cleanCode)) {
+      return cleanCode.startsWith('#') ? cleanCode : `#${cleanCode}`;
+    }
+    if (/^(rgb|hsl)/i.test(cleanCode)) {
+      return cleanCode;
+    }
+    if (/^[a-z]+$/i.test(cleanCode) && !cleanCode.toUpperCase().startsWith('CLR-')) {
+      return cleanCode;
+    }
+  }
+  if (colorName) {
+    const cleanName = colorName.trim().toLowerCase();
+    if (/^[a-z]+$/i.test(cleanName)) {
+      return cleanName;
+    }
+  }
+  return '#CBD5E1';
 }
 
 function LabTrialDetailContent() {
@@ -56,14 +79,6 @@ function LabTrialDetailContent() {
   const [activeStepId, setActiveStepId] = useState('');
   const [showEditBasicModal, setShowEditBasicModal] = useState(false);
 
-  // Add New Unit Modal State
-  const [showAddUnitModal, setShowAddUnitModal] = useState(false);
-  const [targetUnitRowIndex, setTargetUnitRowIndex] = useState<number | null>(null);
-  const [newUnitName, setNewUnitName] = useState('');
-  const [newUnitDesc, setNewUnitDesc] = useState('');
-  const [addUnitError, setAddUnitError] = useState('');
-  const [savingUnit, setSavingUnit] = useState(false);
-
   // Edit Basic Details Form state
   const [basicForm, setBasicForm] = useState({
     customer_id: '',
@@ -72,6 +87,8 @@ function LabTrialDetailContent() {
     color_id: '',
     target_color: '',
     color_density_percent: '0.00',
+    gsm: '',
+    glm: '',
   });
   const [basicSubmitting, setBasicSubmitting] = useState(false);
   const [basicError, setBasicError] = useState('');
@@ -80,21 +97,21 @@ function LabTrialDetailContent() {
   const [sequenceNo, setSequenceNo] = useState('1');
   const [selectedProcessId, setSelectedProcessId] = useState('');
   const [stepParams, setStepParams] = useState<Record<string, string>>({});
-  const [colorComposition, setColorComposition] = useState<ColorCompositionItem[]>([
-    { color_id: '', percentage: '100' },
-  ]);
   const [stepChemicals, setStepChemicals] = useState<{ id?: string; chemical_id: string; dosage: string; unit: string }[]>([]);
+  const [stepColors, setStepColors] = useState<{ id?: string; color_id: string; dosage: string; unit: string }[]>([]);
+  const [stepGsm, setStepGsm] = useState<string | null>(null);
+  const [stepGlm, setStepGlm] = useState<string | null>(null);
   const [stepSubmitting, setStepSubmitting] = useState(false);
   const [stepError, setStepError] = useState('');
 
-  // Add New Chemical Modal State
-  const [showAddChemModal, setShowAddChemModal] = useState(false);
-  const [targetChemRowIndex, setTargetChemRowIndex] = useState<number | null>(null);
-  const [newChemName, setNewChemName] = useState('');
-  const [newChemUnit, setNewChemUnit] = useState('kg');
-  const [newChemColorTag, setNewChemColorTag] = useState('');
-  const [addChemError, setAddChemError] = useState('');
-  const [savingChem, setSavingChem] = useState(false);
+  // Add New Unit modal state
+  const [showAddUnitModal, setShowAddUnitModal] = useState(false);
+  const [targetUnitRowType, setTargetUnitRowType] = useState<'CHEMICAL' | 'COLOR'>('CHEMICAL');
+  const [targetUnitRowIndex, setTargetUnitRowIndex] = useState<number | null>(null);
+  const [newUnitName, setNewUnitName] = useState('');
+  const [newUnitDesc, setNewUnitDesc] = useState('');
+  const [addUnitError, setAddUnitError] = useState('');
+  const [savingUnit, setSavingUnit] = useState(false);
 
   // Chemical Form state
   const [selectedChemicalId, setSelectedChemicalId] = useState('');
@@ -114,37 +131,6 @@ function LabTrialDetailContent() {
   const [rejectReason, setRejectReason] = useState('');
   const [showRejectModal, setShowRejectModal] = useState(false);
 
-  const handleRestoreLabTrialForm = useCallback((restored: any) => {
-    if (restored.showStepModal) {
-      setShowStepModal(true);
-      if (restored.sequenceNo !== undefined) setSequenceNo(restored.sequenceNo);
-      if (restored.selectedProcessId !== undefined) setSelectedProcessId(restored.selectedProcessId);
-      if (restored.stepParams !== undefined) setStepParams(restored.stepParams);
-      if (restored.colorComposition !== undefined) setColorComposition(restored.colorComposition);
-    }
-    if (restored.showChemicalModal) {
-      setShowChemicalModal(true);
-      if (restored.activeStepId !== undefined) setActiveStepId(restored.activeStepId);
-      if (restored.selectedChemicalId !== undefined) setSelectedChemicalId(restored.selectedChemicalId);
-      if (restored.dosage !== undefined) setDosage(restored.dosage);
-      if (restored.unit !== undefined) setUnit(restored.unit);
-    }
-    if (restored.showEditBasicModal && restored.basicForm) {
-      setShowEditBasicModal(true);
-      setBasicForm(restored.basicForm);
-    }
-  }, []);
-
-  const { navigateToCreate } = useFormStatePreservation({
-    formKey: `lab_trial_detail_${id}`,
-    onRestore: handleRestoreLabTrialForm,
-  });
-
-  const isMillMaster = user && user.role === 'MILL_MASTER';
-  const isPending = trial && trial.status === 'PENDING';
-  const isRejected = trial && trial.status === 'REJECTED';
-  const canEdit = user && ['MILL_MASTER', 'LAB_ASSISTANT'].includes(user.role) && (isPending || isRejected);
-
   const fetchTrialData = useCallback(() => {
     setLoading(true);
     api.get(`/lab-trials/${id}`)
@@ -160,6 +146,55 @@ function LabTrialDetailContent() {
       })
       .finally(() => setLoading(false));
   }, [id]);
+
+  const handleRestoreLabTrialForm = useCallback((restored: any) => {
+    fetchTrialData();
+    api.get('/chemicals').then((res: any) => {
+      const active = Array.isArray(res.data) ? res.data.filter((c: any) => c.is_active !== false) : [];
+      setChemicals(active);
+    }).catch(() => {});
+
+    if (restored.showStepModal) {
+      setShowStepModal(true);
+      if (restored.editingStep !== undefined) setEditingStep(restored.editingStep);
+      if (restored.sequenceNo !== undefined) setSequenceNo(restored.sequenceNo);
+      if (restored.selectedProcessId !== undefined) setSelectedProcessId(restored.selectedProcessId);
+      if (restored.stepParams !== undefined) setStepParams(restored.stepParams);
+      if (restored.stepGsm !== undefined) setStepGsm(restored.stepGsm);
+      if (restored.stepGlm !== undefined) setStepGlm(restored.stepGlm);
+      if (restored.stepChemicals !== undefined && Array.isArray(restored.stepChemicals)) {
+        setStepChemicals(restored.stepChemicals);
+      }
+      if (restored.stepColors !== undefined && Array.isArray(restored.stepColors)) {
+        setStepColors(restored.stepColors);
+      }
+    }
+    if (restored.showChemicalModal) {
+      setShowChemicalModal(true);
+      if (restored.activeStepId !== undefined) setActiveStepId(restored.activeStepId);
+      if (restored.selectedChemicalId !== undefined) setSelectedChemicalId(restored.selectedChemicalId);
+      if (restored.dosage !== undefined) setDosage(restored.dosage);
+      if (restored.unit !== undefined) setUnit(restored.unit);
+    }
+    if (restored.showEditBasicModal && restored.basicForm) {
+      setShowEditBasicModal(true);
+      setBasicForm(restored.basicForm);
+    }
+  }, [fetchTrialData]);
+
+  const { navigateToCreate } = useFormStatePreservation({
+    formKey: `lab_trial_detail_${id}`,
+    onRestore: handleRestoreLabTrialForm,
+  });
+
+  const isMillMaster = user && user.role === 'MILL_MASTER';
+  const isLabAssistant = user && user.role === 'LAB_ASSISTANT';
+  const isDraft = trial && trial.status === 'DRAFT';
+  const isPending = trial && trial.status === 'PENDING';
+  const isRejected = trial && trial.status === 'REJECTED';
+  const isApproved = trial && trial.status === 'APPROVED';
+  // Pending is frozen for editing. Approved is read-only. Draft and Rejected are editable.
+  const canEdit = Boolean(!isApproved && !isPending && (isMillMaster || isLabAssistant));
 
   useEffect(() => {
     if (id) {
@@ -197,6 +232,8 @@ function LabTrialDetailContent() {
       color_id: trial.color_id || '',
       target_color: trial.target_color || '',
       color_density_percent: trial.color_density_percent || '0.00',
+      gsm: trial.gsm || '',
+      glm: trial.glm || '',
     });
     setBasicError('');
     setShowEditBasicModal(true);
@@ -209,12 +246,14 @@ function LabTrialDetailContent() {
 
     try {
       await api.put(`/lab-trials/${id}`, {
-        customer_id: basicForm.customer_id,
-        weaver_id: basicForm.weaver_id,
+        customer_id: basicForm.customer_id || null,
+        weaver_id: basicForm.weaver_id || null,
         quality_id: basicForm.quality_id,
-        color_id: basicForm.color_id,
-        target_color: basicForm.target_color.trim(),
+        color_id: basicForm.color_id || null,
+        target_color: basicForm.target_color ? basicForm.target_color.trim() : null,
         color_density_percent: basicForm.color_density_percent || '0.00',
+        gsm: basicForm.gsm || null,
+        glm: basicForm.glm || null,
       });
       setShowEditBasicModal(false);
       setActionSuccess('Lab trial details updated successfully.');
@@ -232,8 +271,10 @@ function LabTrialDetailContent() {
     const initialProcId = processes[0]?.id || '';
     setSelectedProcessId(initialProcId);
     setStepParams({});
-    setColorComposition([{ color_id: colors[0]?.id || '', percentage: '100' }]);
     setStepChemicals([]);
+    setStepColors([]);
+    setStepGsm(null);
+    setStepGlm(null);
     setStepError('');
     setShowStepModal(true);
   };
@@ -249,27 +290,8 @@ function LabTrialDetailContent() {
     if (step.dwell_time) initialParams['DWELL_TIME'] = String(step.dwell_time);
 
     setStepParams(initialParams);
-
-    // Initialize Color Composition if present
-    if (initialParams['COLOR_COMPOSITION']) {
-      try {
-        const parsed = JSON.parse(initialParams['COLOR_COMPOSITION']);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          setColorComposition(
-            parsed.map((r: any) => ({
-              color_id: r.color_id,
-              percentage: String(r.percentage || ''),
-            }))
-          );
-        } else {
-          setColorComposition([{ color_id: colors[0]?.id || '', percentage: '100' }]);
-        }
-      } catch {
-        setColorComposition([{ color_id: colors[0]?.id || '', percentage: '100' }]);
-      }
-    } else {
-      setColorComposition([{ color_id: colors[0]?.id || '', percentage: '100' }]);
-    }
+    setStepGsm(step.gsm ? String(step.gsm) : null);
+    setStepGlm(step.glm ? String(step.glm) : null);
 
     setStepChemicals(
       step.chemicals && Array.isArray(step.chemicals)
@@ -282,40 +304,19 @@ function LabTrialDetailContent() {
         : []
     );
 
+    setStepColors(
+      step.colors && Array.isArray(step.colors)
+        ? step.colors.map((col: any) => ({
+            id: col.id,
+            color_id: col.color_id,
+            dosage: String(col.dosage || ''),
+            unit: col.unit || 'g/L',
+          }))
+        : []
+    );
+
     setStepError('');
     setShowStepModal(true);
-  };
-
-  // Save new Chemical in Chemical Master
-  const handleSaveNewChemical = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setAddChemError('');
-    if (!newChemName.trim()) {
-      setAddChemError('Chemical Name is required.');
-      return;
-    }
-    setSavingChem(true);
-    try {
-      const res = await api.post('/chemicals', {
-        chemical_name: newChemName.trim(),
-        unit: newChemUnit,
-        color_tag: newChemColorTag.trim() || undefined,
-      });
-      const created = res.data;
-      setChemicals((prev) => [...prev, created]);
-      if (targetChemRowIndex !== null && stepChemicals[targetChemRowIndex]) {
-        const updated = [...stepChemicals];
-        updated[targetChemRowIndex].chemical_id = created.id;
-        setStepChemicals(updated);
-      }
-      setShowAddChemModal(false);
-      setNewChemName('');
-      setNewChemColorTag('');
-    } catch (err: any) {
-      setAddChemError(err.response?.data?.message || 'Failed to create chemical record.');
-    } finally {
-      setSavingChem(false);
-    }
   };
 
   const handleSaveStep = async (e: React.FormEvent) => {
@@ -344,52 +345,28 @@ function LabTrialDetailContent() {
       }
     }
 
-    // Validate and process Color Composition if applicable
-    if (applicableParamIds.includes('COLOR_COMPOSITION')) {
-      if (colorComposition.length === 0) {
-        setStepError('Please configure at least one color/dye component for Color Composition.');
+    // Validate GSM if provided
+    let validatedGsm: string | null = null;
+    if (stepGsm !== null && stepGsm.trim() !== '') {
+      const gVal = parseFloat(stepGsm);
+      if (isNaN(gVal) || gVal < 0) {
+        setStepError('Step GSM must be a valid non-negative number.');
         setStepSubmitting(false);
         return;
       }
+      validatedGsm = stepGsm.trim();
+    }
 
-      for (let i = 0; i < colorComposition.length; i++) {
-        const item = colorComposition[i];
-        if (!item.color_id) {
-          setStepError(`Please select a color for component row #${i + 1}.`);
-          setStepSubmitting(false);
-          return;
-        }
-        const pct = parseFloat(item.percentage);
-        if (isNaN(pct) || pct < 0) {
-          setStepError(`Component percentage in row #${i + 1} must be a valid number >= 0.`);
-          setStepSubmitting(false);
-          return;
-        }
-      }
-
-      // Check duplicates
-      const chosenColorIds = colorComposition.map((r) => r.color_id);
-      if (new Set(chosenColorIds).size !== chosenColorIds.length) {
-        setStepError('Duplicate color selections are not allowed in the same Color Composition.');
+    // Validate GLM if provided
+    let validatedGlm: string | null = null;
+    if (stepGlm !== null && stepGlm.trim() !== '') {
+      const gVal = parseFloat(stepGlm);
+      if (isNaN(gVal) || gVal < 0) {
+        setStepError('Step GLM must be a valid non-negative number.');
         setStepSubmitting(false);
         return;
       }
-
-      // Total must equal exactly 100.00%
-      const totalPct = colorComposition.reduce((sum, r) => sum + (parseFloat(r.percentage) || 0), 0);
-      if (Math.abs(totalPct - 100) > 0.001) {
-        setStepError(`Total Color Composition percentage must equal exactly 100.00% (currently ${totalPct.toFixed(2)}%).`);
-        setStepSubmitting(false);
-        return;
-      }
-
-      filteredParams['COLOR_COMPOSITION'] = JSON.stringify(
-        colorComposition.map((r) => ({
-          color_id: r.color_id,
-          color_name: colors.find((c) => c.id === r.color_id)?.color_name || '',
-          percentage: parseFloat(r.percentage) || 0,
-        }))
-      );
+      validatedGlm = stepGlm.trim();
     }
 
     // Validate Chemicals if any rows added
@@ -421,6 +398,35 @@ function LabTrialDetailContent() {
       }
     }
 
+    // Validate Colors if any rows added
+    const validatedColors: { color_id: string; dosage: string; unit: string }[] = [];
+    if (stepColors.length > 0) {
+      for (let i = 0; i < stepColors.length; i++) {
+        const col = stepColors[i];
+        if (!col.color_id) {
+          setStepError(`Please select a color for color row #${i + 1}.`);
+          setStepSubmitting(false);
+          return;
+        }
+        const dosageVal = parseFloat(col.dosage);
+        if (isNaN(dosageVal) || dosageVal <= 0) {
+          setStepError(`Color dosage in row #${i + 1} must be a valid number greater than zero.`);
+          setStepSubmitting(false);
+          return;
+        }
+        if (!col.unit || !col.unit.trim()) {
+          setStepError(`Please select a valid unit for color row #${i + 1}.`);
+          setStepSubmitting(false);
+          return;
+        }
+        validatedColors.push({
+          color_id: col.color_id,
+          dosage: String(dosageVal),
+          unit: col.unit.trim(),
+        });
+      }
+    }
+
     const tempTarget = applicableParamIds.includes('TEMP_TARGET')
       ? filteredParams['TEMP_TARGET'] || undefined
       : undefined;
@@ -439,7 +445,10 @@ function LabTrialDetailContent() {
           temperature_target: tempTarget,
           ramp_rate: rampRate,
           dwell_time: dwellTime,
+          gsm: validatedGsm,
+          glm: validatedGlm,
           chemicals: validatedChemicals,
+          colors: validatedColors,
         });
         setActionSuccess('Process step updated successfully.');
       } else {
@@ -450,7 +459,10 @@ function LabTrialDetailContent() {
           temperature_target: tempTarget,
           ramp_rate: rampRate,
           dwell_time: dwellTime,
+          gsm: validatedGsm,
+          glm: validatedGlm,
           chemicals: validatedChemicals,
+          colors: validatedColors,
         });
         setActionSuccess('Process step added to route.');
       }
@@ -482,11 +494,17 @@ function LabTrialDetailContent() {
       const createdUnitName = res.data?.unit_name || newUnitName.trim();
       setChemicalUnits((prev) => Array.from(new Set([...prev, createdUnitName])));
 
-      if (targetUnitRowIndex !== null && targetUnitRowIndex >= 0) {
+      if (targetUnitRowType === 'CHEMICAL' && targetUnitRowIndex !== null && targetUnitRowIndex >= 0) {
         const updated = [...stepChemicals];
         if (updated[targetUnitRowIndex]) {
           updated[targetUnitRowIndex].unit = createdUnitName;
           setStepChemicals(updated);
+        }
+      } else if (targetUnitRowType === 'COLOR' && targetUnitRowIndex !== null && targetUnitRowIndex >= 0) {
+        const updated = [...stepColors];
+        if (updated[targetUnitRowIndex]) {
+          updated[targetUnitRowIndex].unit = createdUnitName;
+          setStepColors(updated);
         }
       } else {
         setUnit(createdUnitName);
@@ -648,18 +666,30 @@ function LabTrialDetailContent() {
     }
   };
 
-  const handleResubmit = async () => {
-    if (!confirm('Resubmit this corrected Lab Trial for Mill Master review?')) return;
+  const handleSendForApproval = async () => {
+    if (!trial) return;
+    if (!trial.quality_id) {
+      setError('Please select a Fabric Quality before sending for approval.');
+      return;
+    }
+
+    if (!trial.steps || trial.steps.length === 0) {
+      setError('Please add at least one Process Step before sending for approval.');
+      return;
+    }
+
+    if (!confirm('Submit this Lab Trial for Mill Master review?')) return;
 
     setResubmitting(true);
     setError('');
+    setActionSuccess('');
 
     try {
-      await api.post(`/lab-trials/${id}/resubmit`, {});
-      setActionSuccess('Lab trial successfully resubmitted for Mill Master review.');
+      await api.post(`/lab-trials/${id}/submit-for-approval`, {});
+      setActionSuccess('Lab trial successfully submitted for Mill Master review.');
       fetchTrialData();
     } catch (err: any) {
-      setError(err.response?.data?.message || 'Failed to resubmit lab trial');
+      setError(err.response?.data?.message || 'Failed to submit lab trial for approval');
     } finally {
       setResubmitting(false);
     }
@@ -671,16 +701,20 @@ function LabTrialDetailContent() {
     : [];
 
   const scalarParamIds = applicableParamIds.filter((pId: string) => pId !== 'COLOR_COMPOSITION');
-  const hasColorComposition = applicableParamIds.includes('COLOR_COMPOSITION');
 
   if (loading) {
-    return <div className="p-8 text-center text-slate-500">Loading lab trial details...</div>;
+    return (
+      <div className="p-12 text-center text-slate-500">
+        <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-purple-600 mx-auto mb-3"></div>
+        Loading lab trial details...
+      </div>
+    );
   }
 
-  if (error || !trial) {
+  if (!trial) {
     return (
-      <div className="p-6">
-        <div className="p-4 bg-red-50 text-red-700 rounded border border-red-200 mb-4">{error || 'Trial not found'}</div>
+      <div className="p-6 text-center text-red-600">
+        <p>Lab trial not found or could not be loaded.</p>
         <Link href="/lab" className="text-blue-600 hover:underline">← Back to Lab Trials</Link>
       </div>
     );
@@ -690,9 +724,20 @@ function LabTrialDetailContent() {
     switch (status) {
       case 'APPROVED': return 'bg-emerald-100 text-emerald-800 border-emerald-300';
       case 'REJECTED': return 'bg-red-100 text-red-800 border-red-300';
+      case 'DRAFT': return 'bg-slate-100 text-slate-800 border-slate-300';
+      case 'PENDING':
       default: return 'bg-amber-100 text-amber-800 border-amber-300';
     }
   };
+
+  const customerObj = customers.find((c) => c.id === trial.customer_id);
+  const customerDisplay = customerObj ? `${customerObj.company_name} (${customerObj.customer_code})` : (trial.customer_id ? 'Assigned' : 'Not Assigned');
+
+  const weaverObj = weavers.find((w) => w.id === trial.weaver_id);
+  const weaverDisplay = weaverObj ? `${weaverObj.weaver_name} (${weaverObj.weaver_code})` : (trial.weaver_id ? 'Assigned' : 'Not Assigned');
+
+  const qualityObj = qualities.find((q) => q.id === trial.quality_id);
+  const qualityDisplay = qualityObj ? `${qualityObj.quality_name} (${qualityObj.quality_code})` : '—';
 
   return (
     <div className="p-6 max-w-7xl mx-auto space-y-6">
@@ -705,9 +750,55 @@ function LabTrialDetailContent() {
               {trial.status}
             </span>
           </div>
-          <p className="text-sm text-slate-500 mt-1">Target Shade: <span className="font-bold text-slate-800">{trial.target_color}</span></p>
+          <p className="text-sm text-slate-500 mt-1">
+            Customer: <strong className="text-slate-800">{customerDisplay}</strong> | Weaver: <strong className="text-slate-800">{weaverDisplay}</strong> | Fabric Quality: <strong className="text-slate-800">{qualityDisplay}</strong>
+          </p>
+          <p className="text-sm text-slate-500 mt-1">Target Shade: <span className="font-bold text-slate-800">{trial.target_color || '—'}</span></p>
         </div>
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
+          {/* Quick actions in header */}
+          {isDraft && isLabAssistant && (
+            <button
+              type="button"
+              onClick={handleSendForApproval}
+              disabled={resubmitting || !trial.steps || trial.steps.length === 0}
+              className="px-4 py-1.5 bg-blue-600 text-white rounded text-xs font-bold hover:bg-blue-700 transition flex items-center gap-1.5 shadow-sm disabled:opacity-50"
+            >
+              {resubmitting ? 'Submitting...' : 'Send for Approval'}
+            </button>
+          )}
+          {isDraft && isMillMaster && (
+            <button
+              type="button"
+              onClick={handleApprove}
+              disabled={approvalSubmitting || !trial.steps || trial.steps.length === 0}
+              className="px-4 py-1.5 bg-emerald-600 text-white rounded text-xs font-bold hover:bg-emerald-700 transition flex items-center gap-1.5 shadow-sm disabled:opacity-50"
+            >
+              {approvalSubmitting ? 'Finalizing...' : '✔ Approve & Generate Recipe'}
+            </button>
+          )}
+          {isRejected && isLabAssistant && (
+            <button
+              type="button"
+              onClick={handleSendForApproval}
+              disabled={resubmitting || !trial.steps || trial.steps.length === 0}
+              className="px-4 py-1.5 bg-purple-600 text-white rounded text-xs font-bold hover:bg-purple-700 transition flex items-center gap-1.5 shadow-sm disabled:opacity-50"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              {resubmitting ? 'Submitting...' : 'Send for Approval'}
+            </button>
+          )}
+          {isRejected && isMillMaster && (
+            <button
+              type="button"
+              onClick={handleApprove}
+              disabled={approvalSubmitting || !trial.steps || trial.steps.length === 0}
+              className="px-4 py-1.5 bg-emerald-600 text-white rounded text-xs font-bold hover:bg-emerald-700 transition flex items-center gap-1.5 shadow-sm disabled:opacity-50"
+            >
+              {approvalSubmitting ? 'Finalizing...' : '✔ Approve & Generate Recipe'}
+            </button>
+          )}
+
           {user && ['MILL_MASTER', 'LAB_ASSISTANT'].includes(user.role) && (
             <Link
               href={`/lab/new?duplicateTrialId=${trial.id}`}
@@ -726,6 +817,62 @@ function LabTrialDetailContent() {
       {actionSuccess && <div className="p-4 bg-emerald-50 text-emerald-800 rounded border border-emerald-200 font-semibold">{actionSuccess}</div>}
       {error && <div className="p-4 bg-red-50 text-red-700 rounded border border-red-200">{error}</div>}
 
+      {/* PENDING Trial Read-Only Notice */}
+      {isPending && !isMillMaster && (
+        <div className="bg-amber-50 border-2 border-amber-300 rounded-lg p-5 flex items-start gap-3 shadow-sm">
+          <div className="p-2 bg-amber-100 text-amber-700 rounded-full shrink-0 mt-0.5">
+            <AlertTriangle className="w-5 h-5" />
+          </div>
+          <div>
+            <h3 className="text-base font-bold text-amber-900">Submitted for Mill Master Approval — Awaiting Review</h3>
+            <p className="text-xs text-amber-800 mt-1">
+              This lab trial has been submitted and is currently locked for editing while pending Mill Master sign-off.
+            </p>
+          </div>
+        </div>
+      )}
+
+      {/* DRAFT Trial Banner */}
+      {isDraft && (
+        <div className="bg-slate-50 border-2 border-slate-300 rounded-lg p-5 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 shadow-sm">
+          <div className="flex items-start gap-3">
+            <div className="p-2 bg-slate-200 text-slate-700 rounded-full shrink-0 mt-0.5">
+              <FlaskConical className="w-5 h-5" />
+            </div>
+            <div>
+              <div className="flex items-center gap-2">
+                <h3 className="text-base font-bold text-slate-900">Draft Lab Process Trial</h3>
+                <span className="text-xs bg-slate-200 text-slate-800 font-semibold px-2 py-0.5 rounded">Unsubmitted</span>
+              </div>
+              <p className="text-xs text-slate-600 mt-1">
+                Unfinished work saved as draft. You can configure process steps and chemicals, then click &quot;Send for Approval&quot; when ready.
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-3 shrink-0">
+            {isMillMaster ? (
+              <button
+                type="button"
+                onClick={handleApprove}
+                disabled={approvalSubmitting || !trial.steps || trial.steps.length === 0}
+                className="px-5 py-2.5 bg-emerald-600 text-white rounded-lg text-sm font-bold hover:bg-emerald-700 transition shadow flex items-center gap-2 disabled:opacity-50"
+              >
+                {approvalSubmitting ? 'Finalizing...' : '✔ Approve & Generate Recipe'}
+              </button>
+            ) : isLabAssistant ? (
+              <button
+                type="button"
+                onClick={handleSendForApproval}
+                disabled={resubmitting || !trial.steps || trial.steps.length === 0}
+                className="px-5 py-2.5 bg-blue-600 text-white rounded-lg text-sm font-bold hover:bg-blue-700 transition shadow flex items-center gap-2 disabled:opacity-50"
+              >
+                {resubmitting ? 'Submitting...' : 'Send for Approval'}
+              </button>
+            ) : null}
+          </div>
+        </div>
+      )}
+
       {/* REJECTED Trial Banner & Resubmission Workflow */}
       {isRejected && (
         <div className="bg-red-50 border-2 border-red-300 rounded-lg p-5 space-y-3 shadow-sm">
@@ -737,31 +884,38 @@ function LabTrialDetailContent() {
               <div className="space-y-1">
                 <div className="flex items-center gap-2">
                   <h3 className="text-base font-bold text-red-900">Lab Process Trial Rejected</h3>
-                  <span className="text-xs bg-red-200 text-red-800 font-semibold px-2 py-0.5 rounded">Action Required</span>
+                  <span className="text-xs bg-red-200 text-red-800 font-semibold px-2 py-0.5 rounded">Editable Draft</span>
                 </div>
                 {trial.latest_rejection_reason ? (
                   <p className="text-sm text-red-800 bg-white/70 p-2.5 rounded border border-red-200">
-                    <strong className="font-semibold text-red-900">Mill Master Rationale:</strong> {trial.latest_rejection_reason}
+                    <strong>Rejection Reason:</strong> {trial.latest_rejection_reason}
                   </p>
-                ) : (
-                  <p className="text-xs text-red-700">
-                    This trial was rejected by the Mill Master. Review the process route, adjust technical parameters or formulations, and resubmit for review.
-                  </p>
-                )}
+                ) : null}
               </div>
             </div>
 
-            {canEdit && (
-              <button
-                type="button"
-                onClick={handleResubmit}
-                disabled={resubmitting}
-                className="px-5 py-2.5 bg-purple-600 text-white rounded-lg text-sm font-bold hover:bg-purple-700 transition shadow flex items-center gap-2 shrink-0 disabled:opacity-50"
-              >
-                <RotateCcw className="w-4 h-4" />
-                {resubmitting ? 'Resubmitting...' : 'Resubmit for Approval'}
-              </button>
-            )}
+            <div className="flex items-center gap-3 shrink-0">
+              {isMillMaster ? (
+                <button
+                  type="button"
+                  onClick={handleApprove}
+                  disabled={approvalSubmitting || !trial.steps || trial.steps.length === 0}
+                  className="px-5 py-2.5 bg-emerald-600 text-white rounded-lg text-sm font-bold hover:bg-emerald-700 transition shadow flex items-center gap-2 disabled:opacity-50"
+                >
+                  {approvalSubmitting ? 'Finalizing...' : '✔ Approve & Generate Recipe'}
+                </button>
+              ) : isLabAssistant ? (
+                <button
+                  type="button"
+                  onClick={handleSendForApproval}
+                  disabled={resubmitting || !trial.steps || trial.steps.length === 0}
+                  className="px-5 py-2.5 bg-purple-600 text-white rounded-lg text-sm font-bold hover:bg-purple-700 transition shadow flex items-center gap-2 disabled:opacity-50"
+                >
+                  <RotateCcw className="w-4 h-4" />
+                  {resubmitting ? 'Submitting...' : 'Send for Approval'}
+                </button>
+              ) : null}
+            </div>
           </div>
         </div>
       )}
@@ -783,12 +937,32 @@ function LabTrialDetailContent() {
 
         <div className="grid grid-cols-2 md:grid-cols-4 gap-6">
           <div>
+            <span className="text-xs uppercase font-semibold text-slate-400">Customer</span>
+            <p className="text-sm font-semibold text-slate-900 mt-1">{customerDisplay}</p>
+          </div>
+          <div>
+            <span className="text-xs uppercase font-semibold text-slate-400">Weaver</span>
+            <p className="text-sm font-semibold text-slate-900 mt-1">{weaverDisplay}</p>
+          </div>
+          <div>
+            <span className="text-xs uppercase font-semibold text-slate-400">Fabric Quality</span>
+            <p className="text-sm font-bold text-slate-900 mt-1">{qualityDisplay}</p>
+          </div>
+          <div>
             <span className="text-xs uppercase font-semibold text-slate-400">Target Shade</span>
-            <p className="text-base font-bold text-slate-900 mt-1">{trial.target_color}</p>
+            <p className="text-base font-bold text-slate-900 mt-1">{trial.target_color || '—'}</p>
           </div>
           <div>
             <span className="text-xs uppercase font-semibold text-slate-400">Color Density</span>
             <p className="text-base font-bold text-purple-700 mt-1">{trial.color_density_percent}%</p>
+          </div>
+          <div>
+            <span className="text-xs uppercase font-semibold text-slate-400">GSM (g/m²)</span>
+            <p className="text-base font-bold text-slate-900 mt-1 font-mono">{trial.gsm ? `${trial.gsm} g/m²` : '—'}</p>
+          </div>
+          <div>
+            <span className="text-xs uppercase font-semibold text-slate-400">GLM (g/m)</span>
+            <p className="text-base font-bold text-slate-900 mt-1 font-mono">{trial.glm ? `${trial.glm} g/m` : '—'}</p>
           </div>
           <div>
             <span className="text-xs uppercase font-semibold text-slate-400">Lab Assistant</span>
@@ -892,17 +1066,6 @@ function LabTrialDetailContent() {
                     : step.parameters?.[pId];
                 return v !== undefined && v !== null && v !== '';
               });
-
-              // Parse Color Composition if present
-              let compItems: any[] = [];
-              if (applicableIds.includes('COLOR_COMPOSITION') && step.parameters?.['COLOR_COMPOSITION']) {
-                try {
-                  const parsed = JSON.parse(step.parameters['COLOR_COMPOSITION']);
-                  if (Array.isArray(parsed)) compItems = parsed;
-                } catch {
-                  compItems = [];
-                }
-              }
 
               return (
                 <div
@@ -1013,35 +1176,42 @@ function LabTrialDetailContent() {
                           );
                         })}
                       </div>
-                    ) : compItems.length === 0 ? (
+                    ) : (
                       <span className="text-slate-400 italic">No parameters configured for this operation</span>
-                    ) : null}
-
-                    {/* Color Composition Summary */}
-                    {compItems.length > 0 && (
-                      <div className="p-2 bg-purple-50/70 border border-purple-200 rounded-md text-xs space-y-1">
-                        <span className="font-bold text-purple-900 uppercase text-[10px] tracking-wider">
-                          Color Composition (100%):
-                        </span>
-                        <div className="flex flex-wrap gap-1.5">
-                          {compItems.map((item: any, cI: number) => (
-                            <span
-                              key={cI}
-                              className="px-2 py-0.5 rounded bg-white text-purple-900 border border-purple-200 font-semibold text-[11px]"
-                            >
-                              {item.color_name || colors.find((c) => c.id === item.color_id)?.color_name || 'Color'}:{' '}
-                              <strong className="font-mono text-purple-700">{item.percentage}%</strong>
-                            </span>
-                          ))}
-                        </div>
-                      </div>
                     )}
                   </div>
 
+                  {/* Step Color Dosings Sub-list */}
+                  {step.colors && step.colors.length > 0 && (
+                    <div className="pl-4 border-l-2 border-purple-300 space-y-1 text-xs">
+                      <span className="font-semibold text-purple-900 uppercase">Color Dosing:</span>
+                      <div className="flex flex-wrap gap-2 mt-1">
+                        {step.colors.map((c: any) => {
+                          const colorObj = colors.find((col) => col.id === c.color_id);
+                          const colorName = c.color_name || colorObj?.color_name || c.color_id;
+                          const swatch = getSwatchColor(colorObj?.color_code, colorObj?.color_name);
+                          return (
+                            <span
+                              key={c.id || c.color_id}
+                              className="inline-flex items-center gap-1.5 bg-purple-50 text-purple-900 px-2.5 py-1 rounded font-semibold border border-purple-200"
+                            >
+                              <span
+                                className="w-3 h-3 rounded-full border border-slate-300 shadow-2xs shrink-0"
+                                style={{ backgroundColor: swatch }}
+                              />
+                              <span>{colorName} — </span>
+                              <strong className="font-mono text-purple-700">{c.dosage} {c.unit}</strong>
+                            </span>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
                   {/* Chemical Dosings Sub-list */}
                   {step.chemicals && step.chemicals.length > 0 && (
-                    <div className="pl-4 border-l-2 border-purple-300 space-y-1 text-xs">
-                      <span className="font-semibold text-purple-900 uppercase">Chemical Dosing:</span>
+                    <div className="pl-4 border-l-2 border-emerald-300 space-y-1 text-xs">
+                      <span className="font-semibold text-emerald-900 uppercase">Chemical Dosing:</span>
                       <div className="flex flex-wrap gap-2 mt-1">
                         {step.chemicals.map((c: any) => {
                           const chemName =
@@ -1051,12 +1221,33 @@ function LabTrialDetailContent() {
                           return (
                             <span
                               key={c.id}
-                              className="bg-purple-100 text-purple-900 px-2.5 py-1 rounded font-semibold border border-purple-200"
+                              className="bg-emerald-50 text-emerald-900 px-2.5 py-1 rounded font-semibold border border-emerald-200"
                             >
-                              {chemName} — <span className="font-mono text-purple-700">{c.dosage} {c.unit}</span>
+                              {chemName} — <span className="font-mono text-emerald-700">{c.dosage} {c.unit}</span>
                             </span>
                           );
                         })}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Step GSM & GLM Summary */}
+                  {(step.gsm || step.glm) && (
+                    <div className="pl-4 border-l-2 border-blue-300 space-y-1 text-xs">
+                      <span className="font-semibold text-blue-900 uppercase">Target Fabric Weight:</span>
+                      <div className="flex flex-wrap gap-2 mt-1">
+                        {step.gsm && (
+                          <span className="inline-flex items-center gap-1.5 bg-blue-50 text-blue-900 px-2.5 py-1 rounded font-semibold border border-blue-200">
+                            <span>GSM:</span>
+                            <strong className="font-mono text-blue-700">{step.gsm} g/m²</strong>
+                          </span>
+                        )}
+                        {step.glm && (
+                          <span className="inline-flex items-center gap-1.5 bg-indigo-50 text-indigo-900 px-2.5 py-1 rounded font-semibold border border-indigo-200">
+                            <span>GLM:</span>
+                            <strong className="font-mono text-indigo-700">{step.glm} g/m</strong>
+                          </span>
+                        )}
                       </div>
                     </div>
                   )}
@@ -1091,7 +1282,7 @@ function LabTrialDetailContent() {
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <div className="flex justify-between items-center mb-1">
-                    <label className="block text-xs font-semibold text-slate-700">Customer *</label>
+                    <label className="block text-xs font-semibold text-slate-700">Customer (Optional)</label>
                     <AddNewButton
                       onAddNew={() =>
                         navigateToCreate('/customers/new', 'basicForm.customer_id', {
@@ -1105,10 +1296,9 @@ function LabTrialDetailContent() {
                   <select
                     value={basicForm.customer_id}
                     onChange={(e) => setBasicForm({ ...basicForm, customer_id: e.target.value })}
-                    required
                     className="w-full border border-slate-300 rounded px-2.5 py-1.5 text-xs bg-white text-slate-900"
                   >
-                    <option value="">Select Customer</option>
+                    <option value="">-- Select Customer (Optional) --</option>
                     {customers.map((c) => (
                       <option key={c.id} value={c.id}>
                         {c.company_name} ({c.customer_code})
@@ -1119,7 +1309,7 @@ function LabTrialDetailContent() {
 
                 <div>
                   <div className="flex justify-between items-center mb-1">
-                    <label className="block text-xs font-semibold text-slate-700">Weaver *</label>
+                    <label className="block text-xs font-semibold text-slate-700">Weaver (Optional)</label>
                     <AddNewButton
                       onAddNew={() =>
                         navigateToCreate('/weavers/new', 'basicForm.weaver_id', {
@@ -1133,10 +1323,9 @@ function LabTrialDetailContent() {
                   <select
                     value={basicForm.weaver_id}
                     onChange={(e) => setBasicForm({ ...basicForm, weaver_id: e.target.value })}
-                    required
                     className="w-full border border-slate-300 rounded px-2.5 py-1.5 text-xs bg-white text-slate-900"
                   >
-                    <option value="">Select Weaver</option>
+                    <option value="">-- Select Weaver (Optional) --</option>
                     {weavers.map((w) => (
                       <option key={w.id} value={w.id}>
                         {w.weaver_name} ({w.weaver_code})
@@ -1175,7 +1364,7 @@ function LabTrialDetailContent() {
 
                 <div>
                   <div className="flex justify-between items-center mb-1">
-                    <label className="block text-xs font-semibold text-slate-700">Target Color Master *</label>
+                    <label className="block text-xs font-semibold text-slate-700">Target Color Master (Optional)</label>
                     <AddNewButton
                       onAddNew={() =>
                         navigateToCreate('/colors/new', 'basicForm.color_id', {
@@ -1189,10 +1378,9 @@ function LabTrialDetailContent() {
                   <select
                     value={basicForm.color_id}
                     onChange={(e) => setBasicForm({ ...basicForm, color_id: e.target.value })}
-                    required
                     className="w-full border border-slate-300 rounded px-2.5 py-1.5 text-xs bg-white text-slate-900"
                   >
-                    <option value="">Select Color</option>
+                    <option value="">-- Select Color (Optional) --</option>
                     {colors.map((col) => (
                       <option key={col.id} value={col.id}>
                         {col.color_name} ({col.color_code})
@@ -1203,15 +1391,42 @@ function LabTrialDetailContent() {
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Target Color / Shade Name *</label>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Target Color / Shade Name (Optional)</label>
                 <input
                   type="text"
-                  required
                   value={basicForm.target_color}
                   onChange={(e) => setBasicForm({ ...basicForm, target_color: e.target.value })}
-                  placeholder="e.g. Royal Blue 403"
+                  placeholder="e.g. Royal Blue 403 (Optional)"
                   className="w-full border border-slate-300 rounded px-2.5 py-1.5 text-xs text-slate-900 bg-white"
                 />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">GSM (g/m²) (Optional)</label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    value={basicForm.gsm}
+                    onChange={(e) => setBasicForm({ ...basicForm, gsm: e.target.value })}
+                    placeholder="e.g. 220.00 (Optional)"
+                    className="w-full border border-slate-300 rounded px-2.5 py-1.5 text-xs text-slate-900 bg-white font-mono"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">GLM (g/m) (Optional)</label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    value={basicForm.glm}
+                    onChange={(e) => setBasicForm({ ...basicForm, glm: e.target.value })}
+                    placeholder="e.g. 350.00 (Optional)"
+                    className="w-full border border-slate-300 rounded px-2.5 py-1.5 text-xs text-slate-900 bg-white font-mono"
+                  />
+                </div>
               </div>
 
               <div className="flex justify-end gap-2 pt-3 border-t">
@@ -1282,7 +1497,8 @@ function LabTrialDetailContent() {
                         sequenceNo,
                         selectedProcessId,
                         stepParams,
-                        colorComposition,
+                        stepChemicals,
+                        stepColors,
                       })
                     }
                     allowedRoles={['MILL_MASTER', 'PRODUCTION_PLANNER']}
@@ -1367,44 +1583,80 @@ function LabTrialDetailContent() {
                       </div>
                     </div>
                   )}
+                </div>
+              )}
 
-                  {/* Dedicated Color Composition Section */}
-                  {hasColorComposition && (
-                    <div className="p-3.5 rounded-lg border border-purple-200 bg-purple-50/40 space-y-3">
-                      <div className="flex justify-between items-center">
-                        <div>
-                          <span className="text-xs font-bold uppercase tracking-wider text-purple-900">
-                            Color Composition
-                          </span>
-                          <p className="text-[11px] text-purple-700">
-                            Formulate individual color/dye components. Total must equal exactly 100.00%.
-                          </p>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => setColorComposition([...colorComposition, { color_id: '', percentage: '' }])}
-                          className="px-2.5 py-1 bg-purple-600 text-white rounded text-xs font-semibold hover:bg-purple-700 transition flex items-center gap-1 shadow-xs"
-                        >
-                          <Plus className="w-3.5 h-3.5" />
-                          Add Color
-                        </button>
-                      </div>
+              {/* Optional Step Colors Section */}
+              <div className="p-3.5 rounded-lg border border-purple-200 bg-purple-50/30 space-y-3">
+                <div className="flex justify-between items-center">
+                  <div>
+                    <span className="text-xs font-bold uppercase tracking-wider text-purple-900">
+                      Colors (Optional)
+                    </span>
+                    <p className="text-[11px] text-purple-700">
+                      Add individual color components, dye formulations, and dynamic dosing for this step.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setStepColors([
+                        ...stepColors,
+                        { color_id: colors[0]?.id || '', dosage: '', unit: 'g/L' },
+                      ])
+                    }
+                    className="px-2.5 py-1 bg-purple-600 text-white rounded text-xs font-semibold hover:bg-purple-700 transition flex items-center gap-1 shadow-xs cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    + Add Color
+                  </button>
+                </div>
 
-                      <div className="space-y-2">
-                        {colorComposition.map((comp, cIdx) => (
-                          <div key={cIdx} className="flex items-center gap-2">
+                {stepColors.length > 0 && (
+                  <div className="space-y-2">
+                    {stepColors.map((col, cIdx) => (
+                      <div key={cIdx} className="flex items-center gap-2 bg-white p-2 rounded border border-purple-200">
+                        <div className="flex-1">
+                          <div className="flex justify-between items-center mb-0.5">
+                            <label className="block text-[10px] font-semibold text-slate-500">Color *</label>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const preserved = {
+                                  showStepModal: true,
+                                  editingStep,
+                                  sequenceNo,
+                                  selectedProcessId,
+                                  stepParams,
+                                  stepChemicals,
+                                  stepColors,
+                                };
+                                setShowStepModal(false);
+                                navigateToCreate(
+                                  '/colors/new',
+                                  `stepColors[${cIdx}].color_id`,
+                                  preserved
+                                );
+                              }}
+                              className="inline-flex items-center gap-0.5 text-xs font-semibold text-purple-600 hover:text-purple-800 hover:underline cursor-pointer transition"
+                              title="Create and add new color"
+                            >
+                              + Add New Color
+                            </button>
+                          </div>
+                          <div className="flex items-center gap-2">
                             <div className="flex-1">
                               <select
-                                value={comp.color_id}
+                                value={col.color_id}
                                 onChange={(e) => {
-                                  const updated = [...colorComposition];
+                                  const updated = [...stepColors];
                                   updated[cIdx].color_id = e.target.value;
-                                  setColorComposition(updated);
+                                  setStepColors(updated);
                                 }}
                                 required
-                                className="w-full border border-slate-300 rounded px-2.5 py-1.5 text-xs bg-white text-slate-900"
+                                className="w-full border border-slate-300 rounded px-2.5 py-1.5 text-xs bg-white text-slate-900 font-medium"
                               >
-                                <option value="">-- Select Color / Dye Component --</option>
+                                <option value="">-- Select Color --</option>
                                 {colors.map((c) => (
                                   <option key={c.id} value={c.id}>
                                     {c.color_name} ({c.color_code})
@@ -1412,71 +1664,87 @@ function LabTrialDetailContent() {
                                 ))}
                               </select>
                             </div>
-
-                            <div className="w-32 flex items-center gap-1">
-                              <input
-                                type="number"
-                                step="0.01"
-                                min="0"
-                                max="100"
-                                placeholder="0.00"
-                                value={comp.percentage}
-                                onChange={(e) => {
-                                  const updated = [...colorComposition];
-                                  updated[cIdx].percentage = e.target.value;
-                                  setColorComposition(updated);
+                            {col.color_id && (
+                              <span
+                                className="w-5 h-5 rounded-full border border-slate-300 shadow-2xs shrink-0 inline-block"
+                                style={{
+                                  backgroundColor: getSwatchColor(
+                                    colors.find((c) => c.id === col.color_id)?.color_code,
+                                    colors.find((c) => c.id === col.color_id)?.color_name
+                                  ),
                                 }}
-                                required
-                                className="w-full border border-slate-300 rounded px-2.5 py-1.5 text-xs text-slate-900 bg-white font-mono text-right font-bold"
+                                title="Color Preview"
                               />
-                              <span className="text-xs font-semibold text-slate-500">%</span>
-                            </div>
-
-                            <button
-                              type="button"
-                              disabled={colorComposition.length <= 1}
-                              onClick={() => setColorComposition(colorComposition.filter((_, i) => i !== cIdx))}
-                              className="p-1.5 text-red-500 hover:text-red-700 disabled:opacity-30 rounded hover:bg-red-50"
-                              title="Remove color component"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
+                            )}
                           </div>
-                        ))}
-                      </div>
+                        </div>
 
-                      {/* Running Total & Status Indicator */}
-                      {(() => {
-                        const total = colorComposition.reduce((sum, r) => sum + (parseFloat(r.percentage) || 0), 0);
-                        const isExact = Math.abs(total - 100) < 0.001;
-                        const isOver = total > 100 && !isExact;
+                        <div className="w-28">
+                          <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">Amount / Dosage *</label>
+                          <input
+                            type="number"
+                            step="0.001"
+                            min="0.001"
+                            placeholder="e.g. 2.50"
+                            value={col.dosage}
+                            onChange={(e) => {
+                              const updated = [...stepColors];
+                              updated[cIdx].dosage = e.target.value;
+                              setStepColors(updated);
+                            }}
+                            required
+                            className="w-full border border-slate-300 rounded px-2.5 py-1.5 text-xs text-slate-900 bg-white font-mono text-right font-bold"
+                          />
+                        </div>
 
-                        return (
-                          <div
-                            className={`flex items-center justify-between px-3 py-2 rounded-md border text-xs font-bold transition ${
-                              isExact
-                                ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
-                                : isOver
-                                ? 'bg-red-50 text-red-800 border-red-300'
-                                : 'bg-amber-50 text-amber-800 border-amber-300'
-                            }`}
+                        <div className="w-28">
+                          <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">Basis / Unit *</label>
+                          <select
+                            value={col.unit}
+                            onChange={(e) => {
+                              if (e.target.value === '__ADD_NEW_UNIT__') {
+                                setTargetUnitRowType('COLOR');
+                                setTargetUnitRowIndex(cIdx);
+                                setAddUnitError('');
+                                setNewUnitName('');
+                                setNewUnitDesc('');
+                                setShowAddUnitModal(true);
+                                return;
+                              }
+                              const updated = [...stepColors];
+                              updated[cIdx].unit = e.target.value;
+                              setStepColors(updated);
+                            }}
+                            required
+                            className="w-full border border-slate-300 rounded px-2 py-1.5 text-xs bg-white text-slate-900 font-medium"
                           >
-                            <span>Total Formulation:</span>
-                            <span className="font-mono text-sm">
-                              {total.toFixed(2)}%{' '}
-                              {isExact
-                                ? '✓ (100.00% Balanced)'
-                                : isOver
-                                ? `(Exceeds 100% by +${(total - 100).toFixed(2)}%)`
-                                : `(Need +${(100 - total).toFixed(2)}% more)`}
-                            </span>
-                          </div>
-                        );
-                      })()}
-                    </div>
-                  )}
-                </div>
-              )}
+                            <option value="">-- Select Unit --</option>
+                            {chemicalUnits.map((u) => (
+                              <option key={u} value={u}>
+                                {u}
+                              </option>
+                            ))}
+                            <option value="__ADD_NEW_UNIT__" className="text-purple-600 font-semibold bg-purple-50">
+                              + Add Unit
+                            </option>
+                          </select>
+                        </div>
+
+                        <div className="pt-4">
+                          <button
+                            type="button"
+                            onClick={() => setStepColors(stepColors.filter((_, i) => i !== cIdx))}
+                            className="p-1.5 text-red-500 hover:text-red-700 rounded hover:bg-red-50 cursor-pointer"
+                            title="Remove color"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
 
               {/* Optional Step Chemicals Section */}
               <div className="p-3.5 rounded-lg border border-emerald-200 bg-emerald-50/30 space-y-3">
@@ -1509,18 +1777,36 @@ function LabTrialDetailContent() {
                     {stepChemicals.map((chem, cIdx) => (
                       <div key={cIdx} className="flex items-center gap-2 bg-white p-2 rounded border border-emerald-200">
                         <div className="flex-1">
-                          <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">Chemical *</label>
+                          <div className="flex justify-between items-center mb-0.5">
+                            <label className="block text-[10px] font-semibold text-slate-500">Chemical *</label>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const preserved = {
+                                  showStepModal: true,
+                                  editingStep,
+                                  sequenceNo,
+                                  selectedProcessId,
+                                  stepParams,
+                                  stepChemicals,
+                                  stepColors,
+                                };
+                                setShowStepModal(false);
+                                navigateToCreate(
+                                  '/chemicals/new',
+                                  `stepChemicals[${cIdx}].chemical_id`,
+                                  preserved
+                                );
+                              }}
+                              className="inline-flex items-center gap-0.5 text-xs font-semibold text-blue-600 hover:text-blue-800 hover:underline cursor-pointer transition"
+                              title="Create and add new chemical"
+                            >
+                              + Add New
+                            </button>
+                          </div>
                           <select
                             value={chem.chemical_id}
                             onChange={(e) => {
-                              if (e.target.value === '__ADD_NEW_CHEM__') {
-                                setTargetChemRowIndex(cIdx);
-                                setAddChemError('');
-                                setNewChemName('');
-                                setNewChemColorTag('');
-                                setShowAddChemModal(true);
-                                return;
-                              }
                               const updated = [...stepChemicals];
                               updated[cIdx].chemical_id = e.target.value;
                               setStepChemicals(updated);
@@ -1534,9 +1820,6 @@ function LabTrialDetailContent() {
                                 {c.chemical_name} {c.chemical_code ? `(${c.chemical_code})` : ''}
                               </option>
                             ))}
-                            <option value="__ADD_NEW_CHEM__" className="text-blue-600 font-semibold bg-blue-50">
-                              + Add New Chemical
-                            </option>
                           </select>
                         </div>
 
@@ -1564,6 +1847,7 @@ function LabTrialDetailContent() {
                             value={chem.unit}
                             onChange={(e) => {
                               if (e.target.value === '__ADD_NEW_UNIT__') {
+                                setTargetUnitRowType('CHEMICAL');
                                 setTargetUnitRowIndex(cIdx);
                                 setAddUnitError('');
                                 setNewUnitName('');
@@ -1606,6 +1890,100 @@ function LabTrialDetailContent() {
                 )}
               </div>
 
+              {/* Optional Step GSM & GLM Section */}
+              <div className="p-3.5 rounded-lg border border-blue-200 bg-blue-50/30 space-y-3">
+                <div className="flex flex-wrap justify-between items-center gap-2">
+                  <div>
+                    <span className="text-xs font-bold uppercase tracking-wider text-blue-900">
+                      Target Fabric Weight (Optional)
+                    </span>
+                    <p className="text-[11px] text-blue-700">
+                      Specify step-specific target GSM (g/m²) or GLM (g/m) for this unit operation.
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    {stepGsm === null && (
+                      <button
+                        type="button"
+                        onClick={() => setStepGsm('')}
+                        className="px-2.5 py-1 bg-blue-600 hover:bg-blue-700 text-white rounded text-xs font-semibold shadow-xs transition flex items-center gap-1 cursor-pointer"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>+ Add GSM</span>
+                      </button>
+                    )}
+                    {stepGlm === null && (
+                      <button
+                        type="button"
+                        onClick={() => setStepGlm('')}
+                        className="px-2.5 py-1 bg-indigo-600 hover:bg-indigo-700 text-white rounded text-xs font-semibold shadow-xs transition flex items-center gap-1 cursor-pointer"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>+ Add GLM</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {(stepGsm !== null || stepGlm !== null) && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                    {stepGsm !== null && (
+                      <div className="flex items-center gap-2 bg-white p-2.5 rounded border border-blue-200">
+                        <div className="flex-1">
+                          <label className="block text-[10px] font-semibold text-slate-600 mb-0.5">
+                            Step GSM (g/m²)
+                          </label>
+                          <input
+                            type="number"
+                            step="0.01"
+                            min="0"
+                            placeholder="e.g. 220.00"
+                            value={stepGsm}
+                            onChange={(e) => setStepGsm(e.target.value)}
+                            className="w-full border border-slate-300 rounded px-2.5 py-1.5 text-xs text-slate-900 bg-white font-mono font-bold"
+                          />
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setStepGsm(null)}
+                          className="p-1.5 text-red-500 hover:text-red-700 rounded hover:bg-red-50 transition cursor-pointer mt-4"
+                          title="Remove step GSM"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    )}
+
+                    {stepGlm !== null && (
+                      <div className="flex items-center gap-2 bg-white p-2.5 rounded border border-indigo-200">
+                        <div className="flex-1">
+                          <label className="block text-[10px] font-semibold text-slate-600 mb-0.5">
+                            Step GLM (g/m)
+                          </label>
+                          <input
+                            type="number"
+                            step="0.01"
+                            min="0"
+                            placeholder="e.g. 350.00"
+                            value={stepGlm}
+                            onChange={(e) => setStepGlm(e.target.value)}
+                            className="w-full border border-slate-300 rounded px-2.5 py-1.5 text-xs text-slate-900 bg-white font-mono font-bold"
+                          />
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setStepGlm(null)}
+                          className="p-1.5 text-red-500 hover:text-red-700 rounded hover:bg-red-50 transition cursor-pointer mt-4"
+                          title="Remove step GLM"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+
               <div className="flex justify-end gap-2 pt-3 border-t">
                 <button
                   type="button"
@@ -1623,95 +2001,6 @@ function LabTrialDetailContent() {
                   className="px-4 py-1.5 bg-blue-600 text-white rounded text-sm font-semibold hover:bg-blue-700 disabled:opacity-50"
                 >
                   {stepSubmitting ? 'Saving...' : editingStep ? 'Update Step' : 'Add Step'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* Modal: Add New Chemical Master Record */}
-      {showAddChemModal && (
-        <div className="fixed inset-0 z-60 flex items-center justify-center bg-black/50 backdrop-blur-xs p-4 animate-in fade-in duration-150">
-          <div className="bg-white rounded-xl shadow-2xl border border-slate-200 max-w-md w-full p-6 animate-in zoom-in-95 duration-150">
-            <div className="flex justify-between items-center mb-4">
-              <h2 className="text-lg font-bold text-slate-900">New Chemical</h2>
-              <button
-                type="button"
-                onClick={() => setShowAddChemModal(false)}
-                className="text-slate-400 hover:text-slate-600 font-bold p-1 rounded transition"
-              >
-                ✕
-              </button>
-            </div>
-
-            {addChemError && (
-              <div className="mb-4 p-3 bg-red-50 border border-red-200 text-red-700 text-xs rounded-lg font-medium">
-                {addChemError}
-              </div>
-            )}
-
-            <form onSubmit={handleSaveNewChemical} className="space-y-4 text-xs">
-              <div>
-                <label className="block font-semibold text-slate-700 mb-1">
-                  Chemical Name *
-                </label>
-                <input
-                  type="text"
-                  value={newChemName}
-                  onChange={(e) => setNewChemName(e.target.value)}
-                  placeholder="e.g. Softener, Acetic Acid, Wetting Agent"
-                  autoFocus
-                  required
-                  className="w-full border border-slate-300 text-slate-900 bg-white rounded-lg p-2.5 text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 shadow-xs"
-                />
-              </div>
-
-              <div>
-                <label className="block font-semibold text-slate-700 mb-1">
-                  Default Unit of Measure *
-                </label>
-                <select
-                  value={newChemUnit}
-                  onChange={(e) => setNewChemUnit(e.target.value)}
-                  required
-                  className="w-full border border-slate-300 text-slate-900 bg-white rounded-lg p-2.5 text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 shadow-xs"
-                >
-                  <option value="kg">kg</option>
-                  <option value="g">g</option>
-                  <option value="L">L</option>
-                  <option value="mL">mL</option>
-                  <option value="%">%</option>
-                </select>
-              </div>
-
-              <div>
-                <label className="block font-semibold text-slate-700 mb-1">
-                  Color Tag / Category (Optional)
-                </label>
-                <input
-                  type="text"
-                  value={newChemColorTag}
-                  onChange={(e) => setNewChemColorTag(e.target.value)}
-                  placeholder="e.g. Auxiliary, Acid, Dye, Softener"
-                  className="w-full border border-slate-300 text-slate-900 bg-white rounded-lg p-2.5 text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 shadow-xs"
-                />
-              </div>
-
-              <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
-                <button
-                  type="button"
-                  onClick={() => setShowAddChemModal(false)}
-                  className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold rounded-lg border border-slate-300 transition"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={savingChem || !newChemName.trim()}
-                  className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white font-semibold rounded-lg shadow-xs transition disabled:opacity-50"
-                >
-                  {savingChem ? 'Saving...' : 'Save Chemical'}
                 </button>
               </div>
             </form>

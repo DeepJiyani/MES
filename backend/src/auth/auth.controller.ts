@@ -113,6 +113,12 @@ export class AuthController {
   @UseGuards(JwtAuthGuard)
   @Get('me')
   getProfile(@CurrentUser() user: any) {
-    return user;
+    return {
+      id: user.userId,
+      userId: user.userId,
+      username: user.username,
+      role: user.role,
+      permissions: user.permissions || [],
+    };
   }
 }

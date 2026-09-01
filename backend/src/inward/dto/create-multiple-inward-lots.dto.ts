@@ -1,4 +1,4 @@
-import { IsString, IsNotEmpty, IsOptional, IsUUID, IsIn, IsArray, ValidateNested, ArrayMinSize } from 'class-validator';
+import { IsString, IsNotEmpty, IsOptional, IsUUID, IsIn, IsArray, ValidateNested, ArrayMinSize, IsNumberString, IsInt, Min } from 'class-validator';
 import { Type } from 'class-transformer';
 
 export class InwardLotItemDto {
@@ -8,11 +8,29 @@ export class InwardLotItemDto {
 
   @IsOptional()
   @IsString()
+  challan_number?: string;
+
+  @IsOptional()
+  @IsString()
+  lot_number?: string;
+
+  @IsOptional()
+  @IsString()
   voucher_number?: string;
 
+  @IsOptional()
+  @IsNumberString()
+  total_received_meters?: string;
+
+  @IsOptional()
+  @IsNumberString()
+  received_kg?: string;
+
   @IsNotEmpty()
-  @IsString()
-  total_received_meters: string;
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  received_takas: number;
 
   @IsOptional()
   @IsString()
@@ -29,13 +47,23 @@ export class CreateMultipleInwardLotsDto {
   @IsUUID()
   customer_id: string;
 
-  @IsNotEmpty()
+  @IsOptional()
   @IsUUID()
-  weaver_id: string;
+  weaver_id?: string;
 
   @IsOptional()
-  @IsString()
+  @IsNumberString()
   total_received_meters?: string;
+
+  @IsOptional()
+  @IsNumberString()
+  received_kg?: string;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  received_takas?: number;
 
   @IsArray()
   @ArrayMinSize(1)

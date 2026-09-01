@@ -107,9 +107,11 @@ describe('PlanningService', () => {
             if (selectCount === 5) {
               // all processes
               return {
-                where: jest.fn().mockResolvedValue([
-                  { id: 'proc-1', process_name: 'Stentering', required_machine_class: 'STENTER' },
-                ]),
+                where: jest.fn().mockReturnValue({
+                  orderBy: jest.fn().mockResolvedValue([
+                    { id: 'proc-1', process_name: 'Stentering', required_machine_class: 'STENTER' },
+                  ]),
+                }),
               };
             }
             return { orderBy: jest.fn().mockResolvedValue([]), where: jest.fn().mockResolvedValue([]) };

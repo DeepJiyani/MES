@@ -1,6 +1,7 @@
 import { Controller, Get, Post, Body, Param, Query, Delete, UseGuards, ParseUUIDPipe } from '@nestjs/common';
 import { ProgramsService } from './programs.service';
 import { CreateProgramDto } from './dto/create-program.dto';
+import { CreateProgramDirectDto } from './dto/create-program-direct.dto';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
 import { Roles } from '../common/decorators/roles.decorator';
@@ -10,6 +11,12 @@ import { CurrentUser } from '../auth/current-user.decorator';
 @Controller('programs')
 export class ProgramsController {
   constructor(private readonly programsService: ProgramsService) {}
+
+  @Post('direct')
+  @Roles('MILL_MASTER', 'PRODUCTION_PLANNER')
+  createDirect(@Body() createProgramDirectDto: CreateProgramDirectDto, @CurrentUser() user: any) {
+    return this.programsService.createProgramDirect(createProgramDirectDto, user.userId);
+  }
 
   @Post()
   @Roles('MILL_MASTER', 'PRODUCTION_PLANNER')
@@ -27,6 +34,12 @@ export class ProgramsController {
   @Roles('MILL_MASTER', 'PRODUCTION_PLANNER', 'LAB_ASSISTANT', 'GATE_CLERK', 'MACHINE_OPERATOR', 'DISPATCH_BILLING')
   findOne(@Param('id', new ParseUUIDPipe({ version: '4' })) id: string) {
     return this.programsService.findOne(id);
+  }
+
+  @Get(':id/history')
+  @Roles('MILL_MASTER', 'PRODUCTION_PLANNER', 'LAB_ASSISTANT', 'GATE_CLERK', 'MACHINE_OPERATOR', 'DISPATCH_BILLING')
+  getHistory(@Param('id', new ParseUUIDPipe({ version: '4' })) id: string) {
+    return this.programsService.getProgramHistory(id);
   }
 
   @Delete(':id')

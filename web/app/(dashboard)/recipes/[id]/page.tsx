@@ -173,6 +173,31 @@ export default function MasterRecipeDetailPage() {
                     <div>Dwell Time: <span className="font-semibold text-slate-900">{step.dwell_time ? `${step.dwell_time} min` : 'N/A'}</span></div>
                   </div>
 
+                  {/* Color Dosings */}
+                  {step.colors && step.colors.length > 0 && (
+                    <div className="pl-4 border-l-2 border-purple-400 space-y-1 text-xs">
+                      <span className="font-semibold text-purple-900 uppercase flex items-center gap-1">
+                        <span className="w-3.5 h-3.5 rounded-full bg-purple-600 inline-block shrink-0" />
+                        Color Dosing:
+                      </span>
+                      <div className="flex flex-wrap gap-2 mt-1">
+                        {step.colors.map((c: any) => {
+                          const swatch = c.hex_code || c.color_code || '#9333ea';
+                          return (
+                            <span key={c.id || c.color_id} className="bg-purple-100 text-purple-900 px-2.5 py-1 rounded font-semibold border border-purple-200 inline-flex items-center gap-1.5">
+                              <span
+                                className="w-3 h-3 rounded-full border border-slate-300 shadow-2xs shrink-0"
+                                style={{ backgroundColor: swatch }}
+                              />
+                              <span>{c.color_name || c.color_code || c.color_id} — </span>
+                              <span className="font-mono text-purple-800 font-bold">{c.dosage} {c.unit}</span>
+                            </span>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
                   {/* Chemical Dosings */}
                   {step.chemicals && step.chemicals.length > 0 && (
                     <div className="pl-4 border-l-2 border-emerald-400 space-y-1 text-xs">
@@ -183,7 +208,7 @@ export default function MasterRecipeDetailPage() {
                       <div className="flex flex-wrap gap-2 mt-1">
                         {step.chemicals.map((c: any) => (
                           <span key={c.id} className="bg-emerald-100 text-emerald-900 px-2.5 py-1 rounded font-semibold border border-emerald-200">
-                            {c.chemical_name || c.chemical_code || c.chemical_id} — <span className="font-mono text-emerald-800">{c.dosage} {c.unit}</span>
+                            {c.chemical_name || c.chemical_code || c.chemical_id} — <span className="font-mono text-emerald-800 font-bold">{c.dosage} {c.unit}</span>
                           </span>
                         ))}
                       </div>

@@ -6,14 +6,12 @@ import { api } from '@/lib/api';
 import Link from 'next/link';
 
 const DEFAULT_MACHINE_CLASSES = [
-  'JET_DYEING',
-  'JIGGER',
+  'JETS',
+  'DRUMS',
+  'WR',
   'STENTER',
-  'PADDING_MANGLE',
-  'DRYER',
+  'ZERO',
   'CALENDER',
-  'COMPACTOR',
-  'SINGEING',
 ];
 
 function NewMachineContent() {

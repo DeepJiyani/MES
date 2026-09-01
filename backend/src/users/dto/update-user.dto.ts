@@ -25,4 +25,7 @@ export class UpdateUserDto {
   @IsBoolean()
   @IsOptional()
   is_active?: boolean;
+
+  @IsOptional()
+  permission_ids?: string[];
 }

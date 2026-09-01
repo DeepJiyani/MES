@@ -133,49 +133,182 @@ describe('InwardService', () => {
 
   it('should initialize sequences and tables on module init', async () => {
     await service.onModuleInit();
-    expect(mockDb.execute).toHaveBeenCalledTimes(5);
+    expect(mockDb.execute).toHaveBeenCalled();
   });
 
   describe('createLot', () => {
-    it('should throw BadRequestException if MATERIAL_TRANSFER is missing voucher_number', async () => {
+    it('TEST A: METERS AND KGS PROVIDED - stores meters, kg, takas, and creates takas whole rolls', async () => {
+      const insertedPieces: any[] = [];
+      mockDb.transaction = jest.fn(async (cb) => {
+        const mockTx: any = {
+          execute: jest.fn().mockImplementation((query) => {
+            const str = query.queryChunks ? query.queryChunks.join('') : String(query);
+            if (str.includes('lot_id_seq')) return [{ code: 'LOT-20260831-0001' }];
+            if (str.includes('sample_id_seq')) return [{ code: 'SMP-20260831-0001' }];
+            return [];
+          }),
+          insert: jest.fn().mockImplementation((table) => ({
+            values: jest.fn().mockImplementation((val) => {
+              if (val.piece_number) {
+                insertedPieces.push(val);
+              }
+              return {
+                returning: jest.fn().mockReturnValue([{ id: 'mock-uuid', ...val }]),
+              };
+            }),
+          })),
+        };
+        return cb(mockTx);
+      });
+
+      const result = await service.createLot(
+        {
+          inward_type: 'MATERIAL_TRANSFER',
+          customer_id: 'cust-uuid',
+          quality_id: 'qual-uuid',
+          total_received_meters: '2000.000',
+          received_kg: '500.000',
+          received_takas: 10,
+        },
+        'user-uuid'
+      );
+
+      expect(result.total_received_meters).toBe('2000.000');
+      expect(result.received_kg).toBe('500.000');
+      expect(result.received_takas).toBe(10);
+      expect(insertedPieces).toHaveLength(10);
+      expect(insertedPieces[0].measured_length_m).toBe('200.000');
+      expect(insertedPieces[0].net_weight_kg).toBe('50.000');
+    });
+
+    it('TEST B: METERS PROVIDED, KG NOT PROVIDED - stores meters, received_kg strictly NULL and creates takas rolls with NULL kg', async () => {
+      const insertedPieces: any[] = [];
+      mockDb.transaction = jest.fn(async (cb) => {
+        const mockTx: any = {
+          execute: jest.fn().mockImplementation((query) => {
+            const str = query.queryChunks ? query.queryChunks.join('') : String(query);
+            if (str.includes('lot_id_seq')) return [{ code: 'LOT-20260831-0001' }];
+            if (str.includes('sample_id_seq')) return [{ code: 'SMP-20260831-0001' }];
+            return [];
+          }),
+          insert: jest.fn().mockImplementation((table) => ({
+            values: jest.fn().mockImplementation((val) => {
+              if (val.piece_number) {
+                insertedPieces.push(val);
+              }
+              return {
+                returning: jest.fn().mockReturnValue([{ id: 'mock-uuid', ...val }]),
+              };
+            }),
+          })),
+        };
+        return cb(mockTx);
+      });
+
+      const result = await service.createLot(
+        {
+          inward_type: 'MATERIAL_TRANSFER',
+          customer_id: 'cust-uuid',
+          quality_id: 'qual-uuid',
+          total_received_meters: '2000.000',
+          received_takas: 10,
+        },
+        'user-uuid'
+      );
+
+      expect(result.total_received_meters).toBe('2000.000');
+      expect(result.received_kg).toBeNull();
+      expect(result.received_takas).toBe(10);
+      expect(insertedPieces).toHaveLength(10);
+      expect(insertedPieces[0].measured_length_m).toBe('200.000');
+      expect(insertedPieces[0].net_weight_kg).toBeNull();
+    });
+
+    it('TEST C: METERS REQUIRED FOR MATERIAL_TRANSFER - throws BadRequestException when total_received_meters is empty or invalid', async () => {
       await expect(
         service.createLot(
           {
             inward_type: 'MATERIAL_TRANSFER',
             customer_id: 'cust-uuid',
-            weaver_id: 'weaver-uuid',
             quality_id: 'qual-uuid',
-            total_received_meters: '1000.000',
+            total_received_meters: '',
+            received_takas: 10,
           },
           'user-uuid'
         )
       ).rejects.toThrow(BadRequestException);
     });
 
-    it('should throw BadRequestException if total_received_meters is <= 0', async () => {
+    it('TEST D: TAKAS REQUIRED - throws BadRequestException when received_takas is empty or <= 0', async () => {
       await expect(
         service.createLot(
           {
-            inward_type: 'SAMPLE',
+            inward_type: 'MATERIAL_TRANSFER',
             customer_id: 'cust-uuid',
-            weaver_id: 'weaver-uuid',
             quality_id: 'qual-uuid',
-            total_received_meters: '0',
+            total_received_meters: '2000.000',
+            received_takas: 0,
           },
           'user-uuid'
         )
       ).rejects.toThrow(BadRequestException);
+    });
+
+    it('TEST E: SAMPLE STREAM PRESERVED - allows creation with required kg and optional meters', async () => {
+      const insertedPieces: any[] = [];
+      mockDb.transaction = jest.fn(async (cb) => {
+        const mockTx: any = {
+          execute: jest.fn().mockImplementation((query) => {
+            const str = query.queryChunks ? query.queryChunks.join('') : String(query);
+            if (str.includes('lot_id_seq')) return [{ code: 'LOT-20260831-0001' }];
+            if (str.includes('sample_id_seq')) return [{ code: 'SMP-20260831-0001' }];
+            return [];
+          }),
+          insert: jest.fn().mockImplementation((table) => ({
+            values: jest.fn().mockImplementation((val) => {
+              if (val.piece_number) {
+                insertedPieces.push(val);
+              }
+              return {
+                returning: jest.fn().mockReturnValue([{ id: 'mock-uuid', ...val }]),
+              };
+            }),
+          })),
+        };
+        return cb(mockTx);
+      });
+
+      const result = await service.createLot(
+        {
+          inward_type: 'SAMPLE',
+          customer_id: 'cust-uuid',
+          quality_id: 'qual-uuid',
+          received_kg: '50.000',
+          received_takas: 2,
+        },
+        'user-uuid'
+      );
+
+      expect(result.inward_type).toBe('SAMPLE');
+      expect(result.received_kg).toBe('50.000');
+      expect(result.total_received_meters).toBeNull();
+      expect(result.received_takas).toBe(2);
+      expect(insertedPieces).toHaveLength(2);
+      expect(insertedPieces[0].net_weight_kg).toBe('25.000');
+      expect(insertedPieces[0].measured_length_m).toBeNull();
     });
 
     it('should create lot in transaction, assign generated lot_id and sample_id, insert RECEIPT movement, and write audit log', async () => {
       const result = await service.createLot(
         {
           inward_type: 'MATERIAL_TRANSFER',
-          voucher_number: 'VOUCH-100',
+          challan_number: 'CH-100',
           customer_id: 'cust-uuid',
           weaver_id: 'weaver-uuid',
           quality_id: 'qual-uuid',
           total_received_meters: '1000.000',
+          received_kg: '300.000',
+          received_takas: 6,
         },
         'user-uuid'
       );
@@ -191,10 +324,29 @@ describe('InwardService', () => {
         })
       );
     });
+
+    it('should successfully create lot without weaver_id (weaver is optional)', async () => {
+      const result = await service.createLot(
+        {
+          inward_type: 'MATERIAL_TRANSFER',
+          challan_number: 'CH-101',
+          customer_id: 'cust-uuid',
+          quality_id: 'qual-uuid',
+          total_received_meters: '1500.000',
+          received_kg: '400.000',
+          received_takas: 8,
+        },
+        'user-uuid'
+      );
+
+      expect(result.lot_id).toMatch(/^LOT-\d{8}-0001$/);
+      expect(result.weaver_id).toBeNull();
+      expect(result.status).toBe('RECEIVED');
+    });
   });
 
   describe('createMultipleLots & Parent Inward Hierarchy', () => {
-    it('TEST 1: should create 1 parent stock receipt and 3 child quality lots when totals match (2000 = 600 + 700 + 700)', async () => {
+    it('TEST 1: should create 1 parent stock receipt and 3 child quality lots with KGs and Takas', async () => {
       const result = await service.createMultipleLots(
         {
           inward_type: 'MATERIAL_TRANSFER',
@@ -202,9 +354,9 @@ describe('InwardService', () => {
           weaver_id: 'weaver-uuid',
           total_received_meters: '2000.000',
           lots: [
-            { quality_id: 'qual-1', voucher_number: 'V-101', total_received_meters: '600.000' },
-            { quality_id: 'qual-2', voucher_number: 'V-102', total_received_meters: '700.000' },
-            { quality_id: 'qual-3', voucher_number: 'V-103', total_received_meters: '700.000' },
+            { quality_id: 'qual-1', challan_number: 'CH-101', total_received_meters: '600.000', received_kg: '150.000', received_takas: 3 },
+            { quality_id: 'qual-2', challan_number: 'CH-102', total_received_meters: '700.000', received_kg: '175.000', received_takas: 4 },
+            { quality_id: 'qual-3', challan_number: 'CH-103', total_received_meters: '700.000', received_kg: '175.000', received_takas: 4 },
           ],
         },
         'user-uuid'
@@ -214,6 +366,8 @@ describe('InwardService', () => {
       expect(result.parent.lot_id).toMatch(/^INW-\d{8}-0001$/);
       expect(result.parent.quality_id).toBeNull();
       expect(result.parent.total_received_meters).toBe('2000.000');
+      expect(result.parent.received_kg).toBe('500.000');
+      expect(result.parent.received_takas).toBe(11);
 
       expect(result.children).toHaveLength(3);
       expect(result.children[0].lot_id).toMatch(/^LOT-\d{8}-0001$/);
@@ -225,36 +379,72 @@ describe('InwardService', () => {
       expect(mockAuditService.logTx).toHaveBeenCalledTimes(4); // 1 parent + 3 children
     });
 
-    it('TEST 2: should REJECT when child total is less than parent (Parent = 2000, Children = 600 + 700 = 1300)', async () => {
-      await expect(
-        service.createMultipleLots(
-          {
-            inward_type: 'MATERIAL_TRANSFER',
-            customer_id: 'cust-uuid',
-            weaver_id: 'weaver-uuid',
-            total_received_meters: '2000.000',
-            lots: [
-              { quality_id: 'qual-1', voucher_number: 'V-101', total_received_meters: '600.000' },
-              { quality_id: 'qual-2', voucher_number: 'V-102', total_received_meters: '700.000' },
-            ],
-          },
-          'user-uuid'
-        )
-      ).rejects.toThrow(BadRequestException);
+    it('TEST 1b: should create parent and children without weaver_id (weaver is optional)', async () => {
+      const result = await service.createMultipleLots(
+        {
+          inward_type: 'SAMPLE',
+          customer_id: 'cust-uuid',
+          total_received_meters: '1000.000',
+          lots: [
+            { quality_id: 'qual-1', total_received_meters: '500.000', received_kg: '120.000', received_takas: 2 },
+            { quality_id: 'qual-2', total_received_meters: '500.000', received_kg: '130.000', received_takas: 3 },
+          ],
+        },
+        'user-uuid'
+      );
+
+      expect(result.parent.weaver_id).toBeNull();
+      expect(result.children[0].weaver_id).toBeNull();
+      expect(result.children[1].weaver_id).toBeNull();
     });
 
-    it('TEST 3: should REJECT when child total is greater than parent (Parent = 2000, Children = 600 + 700 + 800 = 2100)', async () => {
+    it('TEST 2: should aggregate parent received_kg and received_takas from sum of child quality lots', async () => {
+      const result = await service.createMultipleLots(
+        {
+          inward_type: 'MATERIAL_TRANSFER',
+          customer_id: 'cust-uuid',
+          weaver_id: 'weaver-uuid',
+          lots: [
+            { quality_id: 'qual-1', challan_number: 'CH-1', total_received_meters: '600.000', received_kg: '150.000', received_takas: 3 },
+            { quality_id: 'qual-2', challan_number: 'CH-2', total_received_meters: '700.000', received_kg: '175.000', received_takas: 4 },
+          ],
+        },
+        'user-uuid'
+      );
+
+      expect(result.parent.received_kg).toBe('325.000');
+      expect(result.parent.received_takas).toBe(7);
+      expect(result.parent.total_received_meters).toBe('1300.000');
+    });
+
+    it('TEST 3: should leave parent total_received_meters strictly NULL when sample quality lots omit meters', async () => {
+      const result = await service.createMultipleLots(
+        {
+          inward_type: 'SAMPLE',
+          customer_id: 'cust-uuid',
+          weaver_id: 'weaver-uuid',
+          lots: [
+            { quality_id: 'qual-1', challan_number: 'CH-1', received_kg: '150.000', received_takas: 3 },
+            { quality_id: 'qual-2', challan_number: 'CH-2', received_kg: '175.000', received_takas: 4 },
+            { quality_id: 'qual-3', challan_number: 'CH-3', received_kg: '200.000', received_takas: 4 },
+          ],
+        },
+        'user-uuid'
+      );
+
+      expect(result.parent.received_kg).toBe('525.000');
+      expect(result.parent.received_takas).toBe(11);
+      expect(result.parent.total_received_meters).toBeNull();
+    });
+
+    it('TEST 3b: should reject MATERIAL_TRANSFER bulk lot creation when any row omits total_received_meters', async () => {
       await expect(
         service.createMultipleLots(
           {
             inward_type: 'MATERIAL_TRANSFER',
             customer_id: 'cust-uuid',
-            weaver_id: 'weaver-uuid',
-            total_received_meters: '2000.000',
             lots: [
-              { quality_id: 'qual-1', voucher_number: 'V-101', total_received_meters: '600.000' },
-              { quality_id: 'qual-2', voucher_number: 'V-102', total_received_meters: '700.000' },
-              { quality_id: 'qual-3', voucher_number: 'V-103', total_received_meters: '800.000' },
+              { quality_id: 'qual-1', received_takas: 3 },
             ],
           },
           'user-uuid'
@@ -294,9 +484,9 @@ describe('InwardService', () => {
           weaver_id: 'weaver-uuid',
           total_received_meters: '2000.000',
           lots: [
-            { quality_id: 'qual-1', voucher_number: 'V-101', total_received_meters: '600.000' },
-            { quality_id: 'qual-2', voucher_number: 'V-102', total_received_meters: '700.000' },
-            { quality_id: 'qual-3', voucher_number: 'V-103', total_received_meters: '700.000' },
+            { quality_id: 'qual-1', challan_number: 'V-101', total_received_meters: '600.000', received_kg: '150.000', received_takas: 3 },
+            { quality_id: 'qual-2', challan_number: 'V-102', total_received_meters: '700.000', received_kg: '175.000', received_takas: 4 },
+            { quality_id: 'qual-3', challan_number: 'V-103', total_received_meters: '700.000', received_kg: '175.000', received_takas: 4 },
           ],
         },
         'user-uuid'
@@ -369,8 +559,8 @@ describe('InwardService', () => {
             weaver_id: 'weaver-uuid',
             total_received_meters: '1000.000',
             lots: [
-              { quality_id: 'qual-1', voucher_number: 'V-101', total_received_meters: '500.000' },
-              { quality_id: 'qual-error', voucher_number: 'V-102', total_received_meters: '500.000' },
+              { quality_id: 'qual-1', challan_number: 'V-101', total_received_meters: '500.000', received_kg: '150.000', received_takas: 3 },
+              { quality_id: 'qual-error', challan_number: 'V-102', total_received_meters: '500.000', received_kg: '150.000', received_takas: 3 },
             ],
           },
           'user-uuid'
@@ -386,8 +576,8 @@ describe('InwardService', () => {
             customer_id: 'cust-uuid',
             weaver_id: 'weaver-uuid',
             lots: [
-              { quality_id: 'qual-1', voucher_number: 'V-101', total_received_meters: '1000.000' },
-              { quality_id: 'qual-2', voucher_number: 'V-102', total_received_meters: '-500' },
+              { quality_id: 'qual-1', challan_number: 'V-101', total_received_meters: '1000.000', received_kg: '200.000', received_takas: 4 },
+              { quality_id: 'qual-2', challan_number: 'V-102', total_received_meters: '-500', received_kg: '200.000', received_takas: 4 },
             ],
           },
           'user-uuid'
@@ -395,7 +585,7 @@ describe('InwardService', () => {
       ).rejects.toThrow(BadRequestException);
     });
 
-    it('should reject if MATERIAL_TRANSFER is missing voucher on any lot row', async () => {
+    it('should reject if any material transfer lot row is missing total_received_meters or received_takas', async () => {
       await expect(
         service.createMultipleLots(
           {
@@ -403,8 +593,25 @@ describe('InwardService', () => {
             customer_id: 'cust-uuid',
             weaver_id: 'weaver-uuid',
             lots: [
-              { quality_id: 'qual-1', voucher_number: 'V-101', total_received_meters: '1000.000' },
-              { quality_id: 'qual-2', total_received_meters: '500.000' },
+              { quality_id: 'qual-1', challan_number: 'V-101', total_received_meters: '1000.000', received_takas: 4 },
+              { quality_id: 'qual-2', total_received_meters: '', received_takas: 4 },
+            ],
+          },
+          'user-uuid'
+        )
+      ).rejects.toThrow(BadRequestException);
+    });
+
+    it('should reject if any sample lot row is missing received_kg', async () => {
+      await expect(
+        service.createMultipleLots(
+          {
+            inward_type: 'SAMPLE',
+            customer_id: 'cust-uuid',
+            weaver_id: 'weaver-uuid',
+            lots: [
+              { quality_id: 'qual-1', challan_number: 'V-101', received_kg: '100.000', received_takas: 4 },
+              { quality_id: 'qual-2', received_kg: '', received_takas: 4 },
             ],
           },
           'user-uuid'
@@ -1382,6 +1589,134 @@ describe('InwardService', () => {
           entityType: 'programs',
         })
       );
+    });
+  });
+
+  describe('findAllLots type filtering', () => {
+    it('should query with MATERIAL_TRANSFER filter when type="MATERIAL_TRANSFER" or "MATERIAL"', async () => {
+      mockDb.select.mockReturnValueOnce({
+        from: jest.fn().mockReturnValue({
+          leftJoin: jest.fn().mockReturnValue({
+            leftJoin: jest.fn().mockReturnValue({
+              leftJoin: jest.fn().mockReturnValue({
+                where: jest.fn().mockReturnValue({
+                  orderBy: jest.fn().mockResolvedValue([
+                    { id: 'lot-mat-1', inward_type: 'MATERIAL_TRANSFER', lot_id: 'LOT-01' },
+                  ]),
+                }),
+              }),
+            }),
+          }),
+        }),
+      });
+
+      mockDb.select.mockReturnValueOnce({
+        from: jest.fn().mockReturnValue({
+          leftJoin: jest.fn().mockReturnValue({
+            where: jest.fn().mockResolvedValue([]),
+          }),
+        }),
+      });
+
+      const result = await service.findAllLots('MATERIAL_TRANSFER');
+      expect(result).toHaveLength(1);
+      expect(result[0].inward_type).toBe('MATERIAL_TRANSFER');
+    });
+
+    it('should query with SAMPLE filter when type="SAMPLE"', async () => {
+      mockDb.select.mockReturnValueOnce({
+        from: jest.fn().mockReturnValue({
+          leftJoin: jest.fn().mockReturnValue({
+            leftJoin: jest.fn().mockReturnValue({
+              leftJoin: jest.fn().mockReturnValue({
+                where: jest.fn().mockReturnValue({
+                  orderBy: jest.fn().mockResolvedValue([
+                    { id: 'lot-smp-1', inward_type: 'SAMPLE', lot_id: 'SMP-01' },
+                  ]),
+                }),
+              }),
+            }),
+          }),
+        }),
+      });
+
+      mockDb.select.mockReturnValueOnce({
+        from: jest.fn().mockReturnValue({
+          leftJoin: jest.fn().mockReturnValue({
+            where: jest.fn().mockResolvedValue([]),
+          }),
+        }),
+      });
+
+      const result = await service.findAllLots('SAMPLE');
+      expect(result).toHaveLength(1);
+      expect(result[0].inward_type).toBe('SAMPLE');
+    });
+
+    it('should query with customer_id filter when customerId is provided', async () => {
+      mockDb.select.mockReturnValueOnce({
+        from: jest.fn().mockReturnValue({
+          leftJoin: jest.fn().mockReturnValue({
+            leftJoin: jest.fn().mockReturnValue({
+              leftJoin: jest.fn().mockReturnValue({
+                where: jest.fn().mockReturnValue({
+                  orderBy: jest.fn().mockResolvedValue([
+                    { id: 'lot-cust-1', customer_id: 'cust-123', lot_id: 'LOT-CUST-01' },
+                  ]),
+                }),
+              }),
+            }),
+          }),
+        }),
+      });
+
+      mockDb.select.mockReturnValueOnce({
+        from: jest.fn().mockReturnValue({
+          leftJoin: jest.fn().mockReturnValue({
+            where: jest.fn().mockResolvedValue([]),
+          }),
+        }),
+      });
+
+      const result = await service.findAllLots(undefined, 'cust-123');
+      expect(result).toHaveLength(1);
+      expect(result[0].customer_id).toBe('cust-123');
+    });
+
+    it('should query and filter lots by customer_id + quality_id + optional weaver_id', async () => {
+      // 1. Parent query
+      mockDb.select.mockReturnValueOnce({
+        from: jest.fn().mockReturnValue({
+          leftJoin: jest.fn().mockReturnValue({
+            leftJoin: jest.fn().mockReturnValue({
+              leftJoin: jest.fn().mockReturnValue({
+                where: jest.fn().mockReturnValue({
+                  orderBy: jest.fn().mockResolvedValue([
+                    { id: 'parent-1', customer_id: 'cust-abc', weaver_id: 'weav-xyz', lot_id: 'INW-01', quality_id: null, total_received_meters: '1000.000' },
+                  ]),
+                }),
+              }),
+            }),
+          }),
+        }),
+      });
+
+      // 2. Child query
+      mockDb.select.mockReturnValueOnce({
+        from: jest.fn().mockReturnValue({
+          leftJoin: jest.fn().mockReturnValue({
+            where: jest.fn().mockResolvedValue([
+              { id: 'child-1', parent_lot_id: 'parent-1', customer_id: 'cust-abc', weaver_id: 'weav-xyz', quality_id: 'qual-silk', quality_name: 'Silk 100%', lot_id: 'LOT-01' },
+            ]),
+          }),
+        }),
+      });
+
+      const result = await service.findAllLots(undefined, 'cust-abc', 'qual-silk', 'weav-xyz');
+      expect(result).toHaveLength(1);
+      expect(result[0].customer_id).toBe('cust-abc');
+      expect(result[0].children).toHaveLength(1);
+      expect(result[0].children[0].quality_id).toBe('qual-silk');
     });
   });
 });

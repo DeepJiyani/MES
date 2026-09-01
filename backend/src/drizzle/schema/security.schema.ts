@@ -32,8 +32,15 @@ export const permissions = pgTable('permissions', {
 });
 
 export const role_permissions = pgTable('role_permissions', {
-  role_id: uuid('role_id').references(() => roles.id).notNull(),
-  permission_id: uuid('permission_id').references(() => permissions.id).notNull(),
+  role_id: uuid('role_id').references(() => roles.id, { onDelete: 'cascade' }).notNull(),
+  permission_id: uuid('permission_id').references(() => permissions.id, { onDelete: 'cascade' }).notNull(),
 }, (t) => ({
   pk: unique().on(t.role_id, t.permission_id),
+}));
+
+export const user_permissions = pgTable('user_permissions', {
+  user_id: uuid('user_id').references(() => users.id, { onDelete: 'cascade' }).notNull(),
+  permission_id: uuid('permission_id').references(() => permissions.id, { onDelete: 'cascade' }).notNull(),
+}, (t) => ({
+  pk: unique().on(t.user_id, t.permission_id),
 }));

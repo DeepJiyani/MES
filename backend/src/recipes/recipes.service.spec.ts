@@ -68,6 +68,7 @@ describe('RecipesService', () => {
                   weaver_id: 'weaver-uuid',
                   quality_id: 'qual-uuid',
                   color_id: 'color-uuid',
+                  target_color: 'Navy Blue',
                   status: 'PENDING',
                 },
               ]),
@@ -110,6 +111,7 @@ describe('RecipesService', () => {
                   weaver_id: 'weaver-uuid',
                   quality_id: 'qual-uuid',
                   color_id: 'color-uuid',
+                  target_color: 'Navy Blue',
                   status: 'PENDING',
                 },
               ];
@@ -166,7 +168,7 @@ describe('RecipesService', () => {
 
   it('should initialize recipe and lab sequence on module init', async () => {
     await service.onModuleInit();
-    expect(mockDb.execute).toHaveBeenCalledTimes(2);
+    expect(mockDb.execute).toHaveBeenCalledTimes(3);
   });
 
   describe('duplicateRecipe', () => {
@@ -257,7 +259,7 @@ describe('RecipesService', () => {
     });
   });
 
-  describe('approveTrial', () => {
+  describe('approveTrial (Matrix 6, 12, 15)', () => {
     it('should throw NotFoundException if lab trial does not exist', async () => {
       const mockNotFoundTx = {
         select: jest.fn().mockReturnValue({
@@ -271,7 +273,7 @@ describe('RecipesService', () => {
       await expect(service.approveTrial('non-existent', {}, 'user-uuid')).rejects.toThrow(NotFoundException);
     });
 
-    it('should throw ConflictException if lab trial is not in PENDING status', async () => {
+    it('should throw ConflictException if lab trial is already approved', async () => {
       const mockApprovedTx = {
         select: jest.fn().mockReturnValue({
           from: jest.fn().mockReturnValue({
@@ -286,7 +288,7 @@ describe('RecipesService', () => {
       await expect(service.approveTrial('trial-uuid', {}, 'user-uuid')).rejects.toThrow(ConflictException);
     });
 
-    it('should approve trial in a transaction: create recipe, clone steps (with lab_trial_id null), clone chemicals, update trial status, and write 2 audit logs', async () => {
+    it('6. MILL_MASTER approves PENDING -> APPROVED + ACTIVE REC-... generated atomically (Matrix 6)', async () => {
       const result = await service.approveTrial('mock-trial-uuid', {}, 'mill-master-uuid');
 
       expect(result.recipe_id).toMatch(/^REC-\d{8}-0001$/);
@@ -312,10 +314,105 @@ describe('RecipesService', () => {
         })
       );
     });
+
+    it('12. MILL_MASTER directly finalizes REJECTED trial -> APPROVED + ACTIVE REC-... generated (Matrix 12)', async () => {
+      const mockRejectedTx = {
+        execute: jest.fn().mockImplementation((query) => {
+          const str = query.queryChunks ? query.queryChunks.join('') : String(query);
+          if (str.includes('recipe_id_seq')) {
+            return [{ code: 'REC-20260812-0002' }];
+          }
+          return [];
+        }),
+        select: jest.fn().mockReturnValue({
+          from: jest.fn().mockReturnValue({
+            where: jest.fn().mockImplementation((cond) => {
+              // 1st: fetch trial
+              return [
+                {
+                  id: 'mock-rejected-trial-uuid',
+                  customer_id: 'cust-uuid',
+                  weaver_id: 'weaver-uuid',
+                  quality_id: 'qual-uuid',
+                  color_id: 'color-uuid',
+                  target_color: 'Corrected Shade',
+                  status: 'REJECTED',
+                },
+              ];
+            }),
+          }),
+        }),
+        insert: jest.fn().mockReturnValue({
+          values: jest.fn().mockImplementation((val) => ({
+            returning: jest.fn().mockReturnValue([
+              {
+                id: val.recipe_id ? 'mock-recipe-uuid-2' : 'cloned-step-uuid',
+                ...val,
+              },
+            ]),
+          })),
+        }),
+        update: jest.fn().mockReturnValue({
+          set: jest.fn().mockReturnValue({
+            where: jest.fn().mockReturnValue({
+              returning: jest.fn().mockReturnValue([
+                { id: 'mock-rejected-trial-uuid', status: 'APPROVED' },
+              ]),
+            }),
+          }),
+        }),
+      };
+
+      let qCount = 0;
+      (mockRejectedTx.select().from as jest.Mock).mockImplementation(() => ({
+        where: jest.fn().mockImplementation(() => {
+          qCount++;
+          if (qCount === 1) {
+            return [
+              {
+                id: 'mock-rejected-trial-uuid',
+                customer_id: 'cust-uuid',
+                weaver_id: 'weaver-uuid',
+                quality_id: 'qual-uuid',
+                color_id: 'color-uuid',
+                target_color: 'Corrected Shade',
+                status: 'REJECTED',
+              },
+            ];
+          }
+          if (qCount === 2) return []; // no active duplicate
+          if (qCount === 3) return [{ id: 'step-1', sequence_no: 1, process_id: 'p-1' }];
+          if (qCount === 4) return []; // chemicals
+          return [];
+        }),
+      }));
+
+      mockDb.transaction.mockImplementationOnce(async (cb: any) => cb(mockRejectedTx));
+
+      const result = await service.approveTrial('mock-rejected-trial-uuid', {}, 'mill-master-uuid');
+      expect(result.status).toBe('ACTIVE');
+      expect(mockAuditService.logTx).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({
+          action: 'LAB_TRIAL_APPROVED',
+          entityId: 'mock-rejected-trial-uuid',
+        })
+      );
+    });
+
+    it('15. Failed recipe-generation transaction rolls back (Matrix 15)', async () => {
+      mockDb.transaction.mockImplementationOnce(async () => {
+        throw new Error('Database disk error during step cloning');
+      });
+
+      await expect(
+        service.approveTrial('mock-trial-uuid', {}, 'mill-master-uuid')
+      ).rejects.toThrow('Database disk error during step cloning');
+    });
   });
 
-  describe('rejectTrial', () => {
-    it('should update trial status to REJECTED and write audit log', async () => {
+  describe('rejectTrial (Matrix 7)', () => {
+    it('7. MILL_MASTER rejects PENDING -> REJECTED (Matrix 7)', async () => {
       const mockRejectTx = {
         select: jest.fn().mockReturnValue({
           from: jest.fn().mockReturnValue({
@@ -359,6 +456,7 @@ describe('RecipesService', () => {
         const chain: any = {};
         chain.from = jest.fn().mockReturnValue(chain);
         chain.leftJoin = jest.fn().mockReturnValue(chain);
+        chain.where = jest.fn().mockReturnValue(chain);
         if (callIndex === 1) {
           // First select is all recipes
           chain.orderBy = jest.fn().mockResolvedValue([

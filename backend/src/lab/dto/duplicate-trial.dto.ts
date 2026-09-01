@@ -24,4 +24,12 @@ export class DuplicateTrialDto {
   @IsOptional()
   @IsString()
   color_density_percent?: string;
+
+  @IsOptional()
+  @IsString()
+  gsm?: string;
+
+  @IsOptional()
+  @IsString()
+  glm?: string;
 }

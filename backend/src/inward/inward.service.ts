@@ -8,7 +8,7 @@ import * as recipesSchema from '../drizzle/schema/recipes.schema';
 import * as labSchema from '../drizzle/schema/lab.schema';
 import * as programsSchema from '../drizzle/schema/programs.schema';
 import * as outwardSchema from '../drizzle/schema/outward.schema';
-import { eq, sql, inArray, and, or } from 'drizzle-orm';
+import { eq, sql, inArray, and, or, asc, desc } from 'drizzle-orm';
 import { CreateInwardLotDto } from './dto/create-inward-lot.dto';
 import { CreateMultipleInwardLotsDto } from './dto/create-multiple-inward-lots.dto';
 import { CreateInwardPieceDto } from './dto/create-inward-piece.dto';
@@ -33,6 +33,16 @@ export class InwardService implements OnModuleInit {
       await this.db.execute(sql`CREATE SEQUENCE IF NOT EXISTS sample_id_seq START WITH 1 INCREMENT BY 1;`);
       await this.db.execute(sql`CREATE SEQUENCE IF NOT EXISTS inward_receipt_seq START WITH 1 INCREMENT BY 1;`);
       await this.db.execute(sql`ALTER TABLE inward_lots ADD COLUMN IF NOT EXISTS parent_lot_id uuid REFERENCES inward_lots(id);`);
+      await this.db.execute(sql`ALTER TABLE inward_lots ADD COLUMN IF NOT EXISTS challan_number varchar(64);`);
+      await this.db.execute(sql`ALTER TABLE inward_lots ADD COLUMN IF NOT EXISTS lot_number varchar(64);`);
+      await this.db.execute(sql`ALTER TABLE inward_lots ADD COLUMN IF NOT EXISTS received_kg numeric(14,3);`);
+      await this.db.execute(sql`ALTER TABLE inward_lots ADD COLUMN IF NOT EXISTS received_takas integer;`);
+      await this.db.execute(sql`ALTER TABLE inward_lots ALTER COLUMN total_received_meters DROP NOT NULL;`);
+      await this.db.execute(sql`ALTER TABLE inward_lots ALTER COLUMN remaining_unassigned_meters DROP NOT NULL;`);
+      await this.db.execute(sql`ALTER TABLE inward_pieces ALTER COLUMN measured_length_m DROP NOT NULL;`);
+      await this.db.execute(sql`ALTER TABLE inward_pieces ALTER COLUMN gross_weight_kg DROP NOT NULL;`);
+      await this.db.execute(sql`ALTER TABLE inward_pieces ALTER COLUMN tare_weight_kg DROP NOT NULL;`);
+      await this.db.execute(sql`ALTER TABLE inward_pieces ALTER COLUMN net_weight_kg DROP NOT NULL;`);
       await this.db.execute(sql`
         CREATE TABLE IF NOT EXISTS shade_split_pieces (
           id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -40,6 +50,17 @@ export class InwardService implements OnModuleInit {
           piece_id uuid NOT NULL REFERENCES inward_pieces(id),
           allocated_meters numeric(14, 3) NOT NULL,
           created_at timestamp with time zone NOT NULL DEFAULT now()
+        );
+      `);
+      await this.db.execute(sql`ALTER TABLE programs ALTER COLUMN assigned_shade_meters DROP NOT NULL;`);
+      await this.db.execute(sql`ALTER TABLE programs ADD COLUMN IF NOT EXISTS number_of_rolls integer;`);
+      await this.db.execute(sql`
+        CREATE TABLE IF NOT EXISTS program_rolls (
+          id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+          program_id uuid NOT NULL REFERENCES programs(id) ON DELETE CASCADE,
+          piece_id uuid NOT NULL REFERENCES inward_pieces(id),
+          created_at timestamp with time zone NOT NULL DEFAULT now(),
+          UNIQUE(program_id, piece_id)
         );
       `);
     } catch (err) {
@@ -56,13 +77,52 @@ export class InwardService implements OnModuleInit {
   }
 
   async createLot(createDto: CreateInwardLotDto, userId: string) {
-    if (createDto.inward_type === 'MATERIAL_TRANSFER' && !createDto.voucher_number) {
-      throw new BadRequestException('Voucher number is required for Material Transfer');
+    if (!createDto.customer_id) {
+      throw new BadRequestException('Customer is required');
+    }
+    if (!createDto.quality_id) {
+      throw new BadRequestException('Fabric quality is required');
     }
 
-    const totalMeters = parseFloat(createDto.total_received_meters);
-    if (isNaN(totalMeters) || totalMeters <= 0) {
-      throw new BadRequestException('Total received meters must be positive');
+    const isSample = createDto.inward_type === 'SAMPLE';
+
+    let totalMeters: string | null = null;
+    let receivedKgFormatted: string | null = null;
+
+    if (!isSample) {
+      // MATERIAL_TRANSFER: Received Meters is MANDATORY and positive
+      if (!createDto.total_received_meters || isNaN(parseFloat(createDto.total_received_meters)) || parseFloat(createDto.total_received_meters) <= 0) {
+        throw new BadRequestException('Received meters is required and must be positive');
+      }
+      totalMeters = parseFloat(createDto.total_received_meters).toFixed(3);
+
+      // Received KGs is OPTIONAL
+      if (createDto.received_kg !== undefined && createDto.received_kg !== null && String(createDto.received_kg).trim() !== '') {
+        const kg = parseFloat(createDto.received_kg);
+        if (isNaN(kg) || kg <= 0) {
+          throw new BadRequestException('Received KGs must be positive when provided');
+        }
+        receivedKgFormatted = kg.toFixed(3);
+      }
+    } else {
+      // SAMPLE: Received KGs is required, Meters is optional (Preserve existing Sample workflow)
+      if (!createDto.received_kg || isNaN(parseFloat(createDto.received_kg)) || parseFloat(createDto.received_kg) <= 0) {
+        throw new BadRequestException('Received KGs is required and must be positive');
+      }
+      receivedKgFormatted = parseFloat(createDto.received_kg).toFixed(3);
+
+      if (createDto.total_received_meters !== undefined && createDto.total_received_meters !== null && String(createDto.total_received_meters).trim() !== '') {
+        const m = parseFloat(createDto.total_received_meters);
+        if (isNaN(m) || m <= 0) {
+          throw new BadRequestException('Total received meters must be positive when provided');
+        }
+        totalMeters = m.toFixed(3);
+      }
+    }
+
+    const takas = Number(createDto.received_takas);
+    if (!takas || isNaN(takas) || takas <= 0 || !Number.isInteger(takas)) {
+      throw new BadRequestException('Received Takas is required and must be a positive integer');
     }
 
     return await this.db.transaction(async (tx) => {
@@ -83,11 +143,15 @@ export class InwardService implements OnModuleInit {
           sample_id: generatedSampleId,
           inward_type: createDto.inward_type,
           voucher_number: createDto.voucher_number || null,
+          challan_number: createDto.challan_number?.trim() || null,
+          lot_number: createDto.lot_number?.trim() || null,
           customer_id: createDto.customer_id,
-          weaver_id: createDto.weaver_id,
+          weaver_id: createDto.weaver_id || null,
           quality_id: createDto.quality_id,
-          total_received_meters: parseFloat(createDto.total_received_meters).toFixed(3),
-          remaining_unassigned_meters: parseFloat(createDto.total_received_meters).toFixed(3),
+          received_kg: receivedKgFormatted,
+          received_takas: takas,
+          total_received_meters: totalMeters,
+          remaining_unassigned_meters: totalMeters,
           status: 'RECEIVED',
           created_by: userId,
         };
@@ -95,13 +159,34 @@ export class InwardService implements OnModuleInit {
         const lotResult = await tx.insert(inwardSchema.inward_lots).values(lotPayload as any).returning();
         const newLot = lotResult[0];
 
+        // Automatically create whole physical roll records (takas count)
+        const kgPerRoll = receivedKgFormatted ? (parseFloat(receivedKgFormatted) / takas).toFixed(3) : null;
+        const metersPerRoll = totalMeters ? (parseFloat(totalMeters) / takas).toFixed(3) : null;
+
+        for (let i = 1; i <= takas; i++) {
+          const pieceNumber = i.toString();
+          const barcode = `ROLL-${generatedLotId}-${pieceNumber}`;
+          await tx.insert(inwardSchema.inward_pieces).values({
+            lot_id: newLot.id,
+            piece_number: pieceNumber,
+            gross_weight_kg: kgPerRoll,
+            tare_weight_kg: '0.000',
+            net_weight_kg: kgPerRoll,
+            measured_length_m: metersPerRoll,
+            barcode,
+            status: 'ACTIVE',
+            lineage_status: 'ACTIVE',
+          } as any);
+        }
+
         // Transactional inventory RECEIPT creation
         await tx.insert(inventorySchema.inventory_movements).values({
           lot_id: newLot.id,
           piece_id: null,
           program_id: null,
           movement_type: 'RECEIPT',
-          quantity_meters: newLot.total_received_meters,
+          quantity_meters: totalMeters,
+          quantity_kg: receivedKgFormatted,
           reference_type: 'INWARD_LOT',
           reference_id: newLot.id,
           created_by: userId,
@@ -130,37 +215,66 @@ export class InwardService implements OnModuleInit {
     if (!createDto.lots || createDto.lots.length === 0) {
       throw new BadRequestException('At least one inward lot row must be provided');
     }
+    if (!createDto.customer_id) {
+      throw new BadRequestException('Customer is required');
+    }
+
+    const isSample = createDto.inward_type === 'SAMPLE';
 
     // Pre-validate all rows
-    let sumChildMeters = 0;
+    let sumKg = 0;
+    let hasAnyKg = false;
+    let sumTakas = 0;
+    let sumMeters = 0;
+    let hasAnyMeters = false;
+
     for (let i = 0; i < createDto.lots.length; i++) {
       const row = createDto.lots[i];
-      if (createDto.inward_type === 'MATERIAL_TRANSFER' && !row.voucher_number?.trim()) {
-        throw new BadRequestException(`Row #${i + 1}: Voucher number is required for Material Transfer`);
-      }
-      const totalMeters = parseFloat(row.total_received_meters);
-      if (isNaN(totalMeters) || totalMeters <= 0) {
-        throw new BadRequestException(`Row #${i + 1}: Total received meters must be positive`);
-      }
       if (!row.quality_id) {
         throw new BadRequestException(`Row #${i + 1}: Fabric quality is required`);
       }
-      sumChildMeters += totalMeters;
-    }
 
-    // Strict Quantity Integrity
-    let parentTotal = sumChildMeters;
-    if (createDto.total_received_meters) {
-      const inputParentTotal = parseFloat(createDto.total_received_meters);
-      if (isNaN(inputParentTotal) || inputParentTotal <= 0) {
-        throw new BadRequestException('Total received meters must be positive');
+      const takas = Number(row.received_takas);
+      if (!takas || isNaN(takas) || takas <= 0 || !Number.isInteger(takas)) {
+        throw new BadRequestException(`Row #${i + 1}: Received Takas is required and must be a positive integer`);
       }
-      if (Math.abs(sumChildMeters - inputParentTotal) > 0.0001) {
-        throw new BadRequestException(
-          `Sum of child quality received meters (${sumChildMeters.toFixed(3)}m) must exactly equal total received meters (${inputParentTotal.toFixed(3)}m)`
-        );
+      sumTakas += takas;
+
+      if (!isSample) {
+        // MATERIAL_TRANSFER: Received Meters is mandatory
+        if (!row.total_received_meters || isNaN(parseFloat(row.total_received_meters)) || parseFloat(row.total_received_meters) <= 0) {
+          throw new BadRequestException(`Row #${i + 1}: Received meters is required and must be positive`);
+        }
+        const m = parseFloat(row.total_received_meters);
+        hasAnyMeters = true;
+        sumMeters += m;
+
+        // Received KGs is optional
+        if (row.received_kg !== undefined && row.received_kg !== null && String(row.received_kg).trim() !== '') {
+          const kg = parseFloat(row.received_kg);
+          if (isNaN(kg) || kg <= 0) {
+            throw new BadRequestException(`Row #${i + 1}: Received KGs must be positive when provided`);
+          }
+          hasAnyKg = true;
+          sumKg += kg;
+        }
+      } else {
+        // SAMPLE: Received KGs is required, meters optional
+        if (!row.received_kg || isNaN(parseFloat(row.received_kg)) || parseFloat(row.received_kg) <= 0) {
+          throw new BadRequestException(`Row #${i + 1}: Received KGs is required and must be positive`);
+        }
+        hasAnyKg = true;
+        sumKg += parseFloat(row.received_kg);
+
+        if (row.total_received_meters !== undefined && row.total_received_meters !== null && String(row.total_received_meters).trim() !== '') {
+          const m = parseFloat(row.total_received_meters);
+          if (isNaN(m) || m <= 0) {
+            throw new BadRequestException(`Row #${i + 1}: Total received meters must be positive when provided`);
+          }
+          hasAnyMeters = true;
+          sumMeters += m;
+        }
       }
-      parentTotal = inputParentTotal;
     }
 
     return await this.db.transaction(async (tx) => {
@@ -175,6 +289,9 @@ export class InwardService implements OnModuleInit {
       const firstSampleRow = (sampleSeqResult && sampleSeqResult[0]) ? (sampleSeqResult[0] as any) : null;
       const generatedSampleId = firstSampleRow?.code || `SMP-${dateStr}-0001`;
 
+      const parentTotalMeters = hasAnyMeters ? sumMeters.toFixed(3) : (createDto.total_received_meters ? parseFloat(createDto.total_received_meters).toFixed(3) : null);
+      const parentTotalKg = hasAnyKg ? sumKg.toFixed(3) : (createDto.received_kg ? parseFloat(createDto.received_kg).toFixed(3) : null);
+
       // 2. Insert Parent Record (quality_id = null, parent_lot_id = null)
       const parentPayload = {
         parent_lot_id: null,
@@ -182,19 +299,20 @@ export class InwardService implements OnModuleInit {
         sample_id: generatedSampleId,
         inward_type: createDto.inward_type,
         voucher_number: createDto.lots[0]?.voucher_number?.trim() || null,
+        challan_number: createDto.lots[0]?.challan_number?.trim() || null,
+        lot_number: createDto.lots[0]?.lot_number?.trim() || null,
         customer_id: createDto.customer_id,
-        weaver_id: createDto.weaver_id,
+        weaver_id: createDto.weaver_id || null,
         quality_id: null,
-        total_received_meters: parentTotal.toFixed(3),
-        remaining_unassigned_meters: parentTotal.toFixed(3),
+        received_kg: parentTotalKg,
+        received_takas: sumTakas,
+        total_received_meters: parentTotalMeters,
+        remaining_unassigned_meters: parentTotalMeters,
         status: 'RECEIVED',
         created_by: userId,
       };
 
       const [parentLot] = await tx.insert(inwardSchema.inward_lots).values(parentPayload as any).returning();
-
-      // NOTE: PARENT LOT DOES NOT CREATE AN INVENTORY MOVEMENT.
-      // ONLY CHILD QUALITY LOTS CREATE RECEIVE INVENTORY MOVEMENTS.
 
       const createdChildren: any[] = [];
 
@@ -203,22 +321,57 @@ export class InwardService implements OnModuleInit {
         const firstLotRow = (lotSeqResult && lotSeqResult[0]) ? (lotSeqResult[0] as any) : null;
         const generatedLotId = firstLotRow?.code || `LOT-${dateStr}-0001`;
 
+        const childTakas = Number(row.received_takas);
+        let childMeters: string | null = null;
+        if (row.total_received_meters !== undefined && row.total_received_meters !== null && String(row.total_received_meters).trim() !== '') {
+          childMeters = parseFloat(row.total_received_meters).toFixed(3);
+        }
+
+        let childKg: string | null = null;
+        if (row.received_kg !== undefined && row.received_kg !== null && String(row.received_kg).trim() !== '') {
+          childKg = parseFloat(row.received_kg).toFixed(3);
+        }
+
         const childPayload = {
           parent_lot_id: parentLot.id,
           lot_id: generatedLotId,
           sample_id: generatedSampleId,
           inward_type: createDto.inward_type,
           voucher_number: row.voucher_number?.trim() || row.reference_number?.trim() || null,
+          challan_number: row.challan_number?.trim() || null,
+          lot_number: row.lot_number?.trim() || null,
           customer_id: createDto.customer_id,
-          weaver_id: createDto.weaver_id,
+          weaver_id: createDto.weaver_id || null,
           quality_id: row.quality_id,
-          total_received_meters: parseFloat(row.total_received_meters).toFixed(3),
-          remaining_unassigned_meters: parseFloat(row.total_received_meters).toFixed(3),
+          received_kg: childKg,
+          received_takas: childTakas,
+          total_received_meters: childMeters,
+          remaining_unassigned_meters: childMeters,
           status: 'RECEIVED',
           created_by: userId,
         };
 
         const [childLot] = await tx.insert(inwardSchema.inward_lots).values(childPayload as any).returning();
+
+        // Auto-create whole physical rolls for child lot
+        const kgPerRoll = childKg ? (parseFloat(childKg) / childTakas).toFixed(3) : null;
+        const metersPerRoll = childMeters ? (parseFloat(childMeters) / childTakas).toFixed(3) : null;
+
+        for (let i = 1; i <= childTakas; i++) {
+          const pieceNumber = i.toString();
+          const barcode = `ROLL-${generatedLotId}-${pieceNumber}`;
+          await tx.insert(inwardSchema.inward_pieces).values({
+            lot_id: childLot.id,
+            piece_number: pieceNumber,
+            gross_weight_kg: kgPerRoll,
+            tare_weight_kg: '0.000',
+            net_weight_kg: kgPerRoll,
+            measured_length_m: metersPerRoll,
+            barcode,
+            status: 'ACTIVE',
+            lineage_status: 'ACTIVE',
+          } as any);
+        }
 
         // Transactional inventory RECEIPT creation for CHILD LOT ONLY
         await tx.insert(inventorySchema.inventory_movements).values({
@@ -226,7 +379,8 @@ export class InwardService implements OnModuleInit {
           piece_id: null,
           program_id: null,
           movement_type: 'RECEIPT',
-          quantity_meters: childLot.total_received_meters,
+          quantity_meters: childMeters,
+          quantity_kg: childKg,
           reference_type: 'INWARD_LOT',
           reference_id: childLot.id,
           created_by: userId,
@@ -262,7 +416,21 @@ export class InwardService implements OnModuleInit {
     });
   }
 
-  async findAllLots() {
+  async findAllLots(type?: string, customerId?: string, qualityId?: string, weaverId?: string) {
+    const conditions: any[] = [sql`${inwardSchema.inward_lots.parent_lot_id} IS NULL`];
+    if (type) {
+      const normalized = type.toUpperCase() === 'MATERIAL' ? 'MATERIAL_TRANSFER' : type.toUpperCase();
+      conditions.push(eq(inwardSchema.inward_lots.inward_type, normalized));
+    }
+    if (customerId) {
+      conditions.push(eq(inwardSchema.inward_lots.customer_id, customerId));
+    }
+    if (weaverId) {
+      conditions.push(eq(inwardSchema.inward_lots.weaver_id, weaverId));
+    }
+
+    const whereClause = conditions.length === 1 ? conditions[0] : and(...conditions);
+
     // 1. Fetch all lots where parent_lot_id IS NULL (parents and legacy standalone lots)
     const parents = await this.db
       .select({
@@ -271,10 +439,14 @@ export class InwardService implements OnModuleInit {
         lot_id: inwardSchema.inward_lots.lot_id,
         inward_type: inwardSchema.inward_lots.inward_type,
         voucher_number: inwardSchema.inward_lots.voucher_number,
+        challan_number: inwardSchema.inward_lots.challan_number,
+        lot_number: inwardSchema.inward_lots.lot_number,
         sample_id: inwardSchema.inward_lots.sample_id,
         customer_id: inwardSchema.inward_lots.customer_id,
         weaver_id: inwardSchema.inward_lots.weaver_id,
         quality_id: inwardSchema.inward_lots.quality_id,
+        received_kg: inwardSchema.inward_lots.received_kg,
+        received_takas: inwardSchema.inward_lots.received_takas,
         total_received_meters: inwardSchema.inward_lots.total_received_meters,
         remaining_unassigned_meters: inwardSchema.inward_lots.remaining_unassigned_meters,
         status: inwardSchema.inward_lots.status,
@@ -292,26 +464,45 @@ export class InwardService implements OnModuleInit {
       .leftJoin(mastersSchema.customers, eq(inwardSchema.inward_lots.customer_id, mastersSchema.customers.id))
       .leftJoin(mastersSchema.weavers, eq(inwardSchema.inward_lots.weaver_id, mastersSchema.weavers.id))
       .leftJoin(mastersSchema.qualities, eq(inwardSchema.inward_lots.quality_id, mastersSchema.qualities.id))
-      .where(sql`${inwardSchema.inward_lots.parent_lot_id} IS NULL`)
+      .where(whereClause)
       .orderBy(sql`${inwardSchema.inward_lots.created_at} DESC`);
 
-    // 2. Fetch all child lots
+    // 2. Fetch child lots matching qualityId, customerId, weaverId
+    const childConditions: any[] = [sql`${inwardSchema.inward_lots.parent_lot_id} IS NOT NULL`];
+    if (qualityId) {
+      childConditions.push(eq(inwardSchema.inward_lots.quality_id, qualityId));
+    }
+    if (customerId) {
+      childConditions.push(eq(inwardSchema.inward_lots.customer_id, customerId));
+    }
+    if (weaverId) {
+      childConditions.push(eq(inwardSchema.inward_lots.weaver_id, weaverId));
+    }
+
+    const childWhereClause = childConditions.length === 1 ? childConditions[0] : and(...childConditions);
+
     const allChildren = await this.db
       .select({
         id: inwardSchema.inward_lots.id,
         parent_lot_id: inwardSchema.inward_lots.parent_lot_id,
         lot_id: inwardSchema.inward_lots.lot_id,
+        customer_id: inwardSchema.inward_lots.customer_id,
+        weaver_id: inwardSchema.inward_lots.weaver_id,
         quality_id: inwardSchema.inward_lots.quality_id,
+        voucher_number: inwardSchema.inward_lots.voucher_number,
+        challan_number: inwardSchema.inward_lots.challan_number,
+        lot_number: inwardSchema.inward_lots.lot_number,
+        received_kg: inwardSchema.inward_lots.received_kg,
+        received_takas: inwardSchema.inward_lots.received_takas,
         total_received_meters: inwardSchema.inward_lots.total_received_meters,
         remaining_unassigned_meters: inwardSchema.inward_lots.remaining_unassigned_meters,
         status: inwardSchema.inward_lots.status,
-        voucher_number: inwardSchema.inward_lots.voucher_number,
         quality_name: mastersSchema.qualities.quality_name,
         quality_code: mastersSchema.qualities.quality_code,
       })
       .from(inwardSchema.inward_lots)
       .leftJoin(mastersSchema.qualities, eq(inwardSchema.inward_lots.quality_id, mastersSchema.qualities.id))
-      .where(sql`${inwardSchema.inward_lots.parent_lot_id} IS NOT NULL`);
+      .where(childWhereClause);
 
     // Map children to parents
     const childrenByParent = new Map<string, any[]>();
@@ -323,29 +514,49 @@ export class InwardService implements OnModuleInit {
       }
     }
 
-    return parents.map((p) => {
+    const results: any[] = [];
+    for (const p of parents) {
       const children = childrenByParent.get(p.id) || [];
       if (children.length > 0) {
         const qualityNames = Array.from(new Set(children.map((c) => c.quality_name).filter(Boolean)));
-        const remainingSum = children.reduce((sum, c) => sum + parseFloat(c.remaining_unassigned_meters || '0'), 0);
-        return {
+        const challanList = Array.from(new Set(children.map((c) => c.challan_number).filter(Boolean)));
+        const lotNumList = Array.from(new Set(children.map((c) => c.lot_number).filter(Boolean)));
+        const childLotIds = Array.from(new Set(children.map((c) => c.lot_id).filter(Boolean)));
+        const resolvedChallan = p.challan_number || (challanList.length > 0 ? challanList.join(', ') : null);
+        const resolvedLotNum = p.lot_number || (lotNumList.length > 0 ? lotNumList.join(', ') : null);
+        const primaryLotId = childLotIds.length === 1 ? childLotIds[0] : (childLotIds.length > 1 ? childLotIds.join(', ') : p.lot_id);
+        const remainingSum = children.reduce((sum, c) => sum + (c.remaining_unassigned_meters ? parseFloat(c.remaining_unassigned_meters) : 0), 0);
+        results.push({
           ...p,
           is_parent: true,
+          display_lot_id: primaryLotId,
+          child_lot_ids: childLotIds,
+          receipt_id: p.lot_id,
+          challan_number: resolvedChallan,
+          lot_number: resolvedLotNum,
           quality_lots_count: children.length,
           qualities_summary: qualityNames.join(', '),
-          remaining_unassigned_meters: remainingSum.toFixed(3),
+          remaining_unassigned_meters: p.total_received_meters ? remainingSum.toFixed(3) : null,
           children,
-        };
-      } else {
-        return {
+        });
+      } else if (p.quality_id !== null) {
+        if (qualityId && p.quality_id !== qualityId) {
+          continue;
+        }
+        results.push({
           ...p,
           is_parent: false,
+          display_lot_id: p.lot_id,
+          child_lot_ids: [p.lot_id],
+          receipt_id: p.lot_id,
           quality_lots_count: 1,
           qualities_summary: p.quality_name || 'N/A',
           children: [],
-        };
+        });
       }
-    });
+    }
+
+    return results;
   }
 
   async findOneLot(id: string) {
@@ -356,10 +567,14 @@ export class InwardService implements OnModuleInit {
         lot_id: inwardSchema.inward_lots.lot_id,
         inward_type: inwardSchema.inward_lots.inward_type,
         voucher_number: inwardSchema.inward_lots.voucher_number,
+        challan_number: inwardSchema.inward_lots.challan_number,
+        lot_number: inwardSchema.inward_lots.lot_number,
         sample_id: inwardSchema.inward_lots.sample_id,
         customer_id: inwardSchema.inward_lots.customer_id,
         weaver_id: inwardSchema.inward_lots.weaver_id,
         quality_id: inwardSchema.inward_lots.quality_id,
+        received_kg: inwardSchema.inward_lots.received_kg,
+        received_takas: inwardSchema.inward_lots.received_takas,
         total_received_meters: inwardSchema.inward_lots.total_received_meters,
         remaining_unassigned_meters: inwardSchema.inward_lots.remaining_unassigned_meters,
         status: inwardSchema.inward_lots.status,
@@ -393,10 +608,14 @@ export class InwardService implements OnModuleInit {
         lot_id: inwardSchema.inward_lots.lot_id,
         inward_type: inwardSchema.inward_lots.inward_type,
         voucher_number: inwardSchema.inward_lots.voucher_number,
+        challan_number: inwardSchema.inward_lots.challan_number,
+        lot_number: inwardSchema.inward_lots.lot_number,
         sample_id: inwardSchema.inward_lots.sample_id,
         customer_id: inwardSchema.inward_lots.customer_id,
         weaver_id: inwardSchema.inward_lots.weaver_id,
         quality_id: inwardSchema.inward_lots.quality_id,
+        received_kg: inwardSchema.inward_lots.received_kg,
+        received_takas: inwardSchema.inward_lots.received_takas,
         total_received_meters: inwardSchema.inward_lots.total_received_meters,
         remaining_unassigned_meters: inwardSchema.inward_lots.remaining_unassigned_meters,
         status: inwardSchema.inward_lots.status,
@@ -421,6 +640,38 @@ export class InwardService implements OnModuleInit {
           .select()
           .from(inwardSchema.inward_pieces)
           .where(inArray(inwardSchema.inward_pieces.lot_id, childIds));
+
+        // Find pieces already allocated to active programs
+        const allocatedRows = await this.db
+          .select({ piece_id: programsSchema.program_rolls.piece_id })
+          .from(programsSchema.program_rolls)
+          .innerJoin(programsSchema.programs, eq(programsSchema.program_rolls.program_id, programsSchema.programs.id))
+          .where(and(
+            inArray(programsSchema.programs.lot_id, childIds),
+            sql`${programsSchema.programs.status} NOT IN ('CANCELLED', 'DELETED')`
+          ));
+        const allocatedPieceIds = new Set(allocatedRows.map((r: any) => r.piece_id));
+
+        // Find active programs to compute consumed meters per child lot
+        const activeProgramsForLots = await this.db
+          .select({
+            lot_id: programsSchema.programs.lot_id,
+            meters_used: programsSchema.programs.meters_used,
+            assigned_shade_meters: programsSchema.programs.assigned_shade_meters,
+          })
+          .from(programsSchema.programs)
+          .where(and(
+            inArray(programsSchema.programs.lot_id, childIds),
+            sql`${programsSchema.programs.status} NOT IN ('CANCELLED', 'DELETED')`
+          ));
+
+        const lotConsumedMap = new Map<string, number>();
+        for (const p of activeProgramsForLots) {
+          if (p.lot_id) {
+            const m = p.meters_used ? parseFloat(p.meters_used) : (p.assigned_shade_meters ? parseFloat(p.assigned_shade_meters) : 0);
+            lotConsumedMap.set(p.lot_id, (lotConsumedMap.get(p.lot_id) || 0) + m);
+          }
+        }
 
         allShadeSplits = await this.db
           .select({
@@ -456,83 +707,155 @@ export class InwardService implements OnModuleInit {
             .leftJoin(inwardSchema.inward_pieces, eq(inwardSchema.shade_split_pieces.piece_id, inwardSchema.inward_pieces.id))
             .where(inArray(inwardSchema.shade_split_pieces.shade_split_id, splitIds));
         }
-      }
 
-      // Enrich each child with its pieces and shade splits
-      const enrichedChildren = childLots.map((child) => {
-        const cPieces = allPieces.filter((p) => p.lot_id === child.id);
-        const cSplits = allShadeSplits.filter((s) => s.lot_id === child.id);
+        // Enrich each child with its whole-roll statistics, pieces, and shade splits
+        const enrichedChildren = childLots.map((child) => {
+          const cPieces = allPieces.filter((p) => p.lot_id === child.id);
+          const cSplits = allShadeSplits.filter((s) => s.lot_id === child.id);
 
-        const enrichedPieces = cPieces.map((p) => {
-          const totalAllocated = allAllocations
-            .filter((a) => a.piece_id === p.id)
-            .reduce((sum, a) => sum + parseFloat(a.allocated_meters), 0);
-          const measured = parseFloat(p.measured_length_m);
-          const avail = Math.max(0, measured - totalAllocated);
+          const enrichedPieces = cPieces.map((p) => {
+            const totalAllocated = allAllocations
+              .filter((a) => a.piece_id === p.id)
+              .reduce((sum, a) => sum + parseFloat(a.allocated_meters), 0);
+            const measured = p.measured_length_m ? parseFloat(p.measured_length_m) : 0;
+            const avail = Math.max(0, measured - totalAllocated);
+            return {
+              ...p,
+              allocated_meters: totalAllocated.toFixed(3),
+              available_meters: avail.toFixed(3),
+              is_allocated: allocatedPieceIds.has(p.id),
+            };
+          });
+
+          const pieceAvailMap = new Map(enrichedPieces.map((p) => [p.id, p.available_meters]));
+
+          const enrichedSplits = cSplits.map((s) => {
+            const sAllocations = allAllocations
+              .filter((a) => a.shade_split_id === s.id)
+              .map((a) => ({
+                id: a.id,
+                piece_id: a.piece_id,
+                piece_number: a.piece_number || 'Unknown Roll',
+                barcode: a.barcode || '',
+                original_length_m: a.original_length_m || '0.000',
+                allocated_meters: a.allocated_meters,
+                roll_remaining_meters: pieceAvailMap.get(a.piece_id) || '0.000',
+              }));
+            return {
+              ...s,
+              roll_allocations: sAllocations,
+            };
+          });
+
+          const regMeters = cPieces.reduce((sum, p) => sum + (p.measured_length_m ? parseFloat(p.measured_length_m) : 0), 0);
+          const childTotal = child.total_received_meters ? parseFloat(child.total_received_meters) : null;
+          const isRollsExact = childTotal !== null ? (Math.abs(regMeters - childTotal) < 0.0001 && cPieces.length > 0) : (cPieces.length > 0);
+
+          const cAllocatedPieces = cPieces.filter((p) => allocatedPieceIds.has(p.id));
+          const totalRolls = child.received_takas ?? cPieces.length;
+          const allocatedRolls = cAllocatedPieces.length;
+          const availableRolls = Math.max(0, totalRolls - allocatedRolls);
+
+          const childConsumed = lotConsumedMap.get(child.id) || 0;
+          const childRemaining = childTotal !== null ? Math.max(0, childTotal - childConsumed) : null;
+
           return {
-            ...p,
-            allocated_meters: totalAllocated.toFixed(3),
-            available_meters: avail.toFixed(3),
+            ...child,
+            customer_name: currentLot.customer_name,
+            customer_code: currentLot.customer_code,
+            weaver_name: currentLot.weaver_name,
+            weaver_code: currentLot.weaver_code,
+            total_rolls_received: totalRolls,
+            total_rolls: totalRolls,
+            allocated_rolls: allocatedRolls,
+            available_for_allocation: availableRolls,
+            available_rolls: availableRolls,
+            total_received_meters: child.total_received_meters,
+            remaining_meters: childRemaining !== null ? childRemaining.toFixed(3) : null,
+            remaining_unassigned_meters: childRemaining !== null ? childRemaining.toFixed(3) : null,
+            pieces: enrichedPieces,
+            shade_splits: enrichedSplits,
+            registered_rolls_count: cPieces.length,
+            registered_roll_meters: regMeters.toFixed(3),
+            is_rolls_registered: isRollsExact,
           };
         });
 
-        const pieceAvailMap = new Map(enrichedPieces.map((p) => [p.id, p.available_meters]));
+        const parentReceived = currentLot.total_received_meters ? parseFloat(currentLot.total_received_meters) : enrichedChildren.reduce((sum, c) => sum + (c.total_received_meters ? parseFloat(c.total_received_meters) : 0), 0);
+        const parentRemaining = enrichedChildren.reduce((sum, c) => sum + (c.remaining_meters ? parseFloat(c.remaining_meters) : 0), 0);
+        const childTotal = enrichedChildren.reduce((sum, c) => sum + (c.total_received_meters ? parseFloat(c.total_received_meters) : 0), 0);
+        const diff = parentReceived - childTotal;
 
-        const enrichedSplits = cSplits.map((s) => {
-          const sAllocations = allAllocations
-            .filter((a) => a.shade_split_id === s.id)
-            .map((a) => ({
-              id: a.id,
-              piece_id: a.piece_id,
-              piece_number: a.piece_number || 'Unknown Roll',
-              barcode: a.barcode || '',
-              original_length_m: a.original_length_m || '0.000',
-              allocated_meters: a.allocated_meters,
-              roll_remaining_meters: pieceAvailMap.get(a.piece_id) || '0.000',
-            }));
-          return {
-            ...s,
-            roll_allocations: sAllocations,
-          };
-        });
-
-        const regMeters = cPieces.reduce((sum, p) => sum + parseFloat(p.measured_length_m || '0'), 0);
-        const childTotal = parseFloat(child.total_received_meters);
-        const isRollsExact = Math.abs(regMeters - childTotal) < 0.0001 && cPieces.length > 0;
+        const totalParentRolls = currentLot.received_takas ?? allPieces.length;
+        const totalParentAllocated = allPieces.filter((p) => allocatedPieceIds.has(p.id)).length;
+        const totalParentAvailable = Math.max(0, totalParentRolls - totalParentAllocated);
 
         return {
-          ...child,
-          customer_name: currentLot.customer_name,
-          customer_code: currentLot.customer_code,
-          weaver_name: currentLot.weaver_name,
-          weaver_code: currentLot.weaver_code,
-          pieces: enrichedPieces,
-          shade_splits: enrichedSplits,
-          registered_rolls_count: cPieces.length,
-          registered_roll_meters: regMeters.toFixed(3),
-          is_rolls_registered: isRollsExact,
+          ...currentLot,
+          is_parent: true,
+          total_rolls_received: totalParentRolls,
+          total_rolls: totalParentRolls,
+          allocated_rolls: totalParentAllocated,
+          available_for_allocation: totalParentAvailable,
+          available_rolls: totalParentAvailable,
+          total_received_meters: parentReceived > 0 ? parentReceived.toFixed(3) : currentLot.total_received_meters,
+          remaining_meters: parentRemaining.toFixed(3),
+          remaining_unassigned_meters: parentRemaining.toFixed(3),
+          children: enrichedChildren,
+          summary: {
+            parent_received_meters: parentReceived.toFixed(3),
+            child_allocated_meters: childTotal.toFixed(3),
+            difference_meters: diff.toFixed(3),
+          },
+          pieces: allPieces,
+          shade_splits: allShadeSplits,
         };
-      });
-
-      const parentReceived = parseFloat(currentLot.total_received_meters);
-      const childTotal = enrichedChildren.reduce((sum, c) => sum + parseFloat(c.total_received_meters), 0);
-      const diff = parentReceived - childTotal;
+      }
 
       return {
         ...currentLot,
         is_parent: true,
-        children: enrichedChildren,
-        summary: {
-          parent_received_meters: parentReceived.toFixed(3),
-          child_allocated_meters: childTotal.toFixed(3),
-          difference_meters: diff.toFixed(3),
-        },
-        pieces: allPieces,
-        shade_splits: allShadeSplits,
+        children: [],
+        pieces: [],
+        shade_splits: [],
       };
     } else {
       // It's a Child Lot or Standalone Legacy Lot
       const pieces = await this.db.select().from(inwardSchema.inward_pieces).where(eq(inwardSchema.inward_pieces.lot_id, id));
+
+      const allocatedRows = await this.db
+        .select({ piece_id: programsSchema.program_rolls.piece_id })
+        .from(programsSchema.program_rolls)
+        .innerJoin(programsSchema.programs, eq(programsSchema.program_rolls.program_id, programsSchema.programs.id))
+        .where(and(
+          eq(programsSchema.programs.lot_id, id),
+          sql`${programsSchema.programs.status} NOT IN ('CANCELLED', 'DELETED')`
+        ));
+      const allocatedPieceIds = new Set(allocatedRows.map((r: any) => r.piece_id));
+      const totalRolls = currentLot.received_takas ?? pieces.length;
+      const allocatedRolls = pieces.filter((p) => allocatedPieceIds.has(p.id)).length;
+      const availableRolls = Math.max(0, totalRolls - allocatedRolls);
+
+      // Find active programs to compute remaining meters
+      const activePrograms = await this.db
+        .select({
+          meters_used: programsSchema.programs.meters_used,
+          assigned_shade_meters: programsSchema.programs.assigned_shade_meters,
+        })
+        .from(programsSchema.programs)
+        .where(and(
+          eq(programsSchema.programs.lot_id, id),
+          sql`${programsSchema.programs.status} NOT IN ('CANCELLED', 'DELETED')`
+        ));
+
+      const totalConsumed = activePrograms.reduce((sum, p) => {
+        const m = p.meters_used ? parseFloat(p.meters_used) : (p.assigned_shade_meters ? parseFloat(p.assigned_shade_meters) : 0);
+        return sum + m;
+      }, 0);
+
+      const totalReceived = currentLot.total_received_meters ? parseFloat(currentLot.total_received_meters) : 0;
+      const remainingM = Math.max(0, totalReceived - totalConsumed);
+
       const shadeSplits = await this.db
         .select({
           id: inwardSchema.shade_splits.id,
@@ -573,12 +896,13 @@ export class InwardService implements OnModuleInit {
         const totalAllocated = allAllocations
           .filter((a) => a.piece_id === p.id)
           .reduce((sum, a) => sum + parseFloat(a.allocated_meters), 0);
-        const measured = parseFloat(p.measured_length_m);
+        const measured = p.measured_length_m ? parseFloat(p.measured_length_m) : 0;
         const avail = Math.max(0, measured - totalAllocated);
         return {
           ...p,
           allocated_meters: totalAllocated.toFixed(3),
           available_meters: avail.toFixed(3),
+          is_allocated: allocatedPieceIds.has(p.id),
         };
       });
 
@@ -612,10 +936,71 @@ export class InwardService implements OnModuleInit {
         ...currentLot,
         is_parent: false,
         parent: parentInfo,
+        total_rolls_received: totalRolls,
+        total_rolls: totalRolls,
+        allocated_rolls: allocatedRolls,
+        available_for_allocation: availableRolls,
+        available_rolls: availableRolls,
+        total_received_meters: currentLot.total_received_meters,
+        remaining_meters: remainingM.toFixed(3),
+        remaining_unassigned_meters: remainingM.toFixed(3),
         pieces: enrichedPieces,
         shade_splits: enrichedShadeSplits,
       };
     }
+  }
+
+  async getAvailableRolls(lotId: string) {
+    const lot = await this.findOneLot(lotId);
+    // Find all active pieces for this lot
+    const allPieces = await this.db
+      .select()
+      .from(inwardSchema.inward_pieces)
+      .where(and(eq(inwardSchema.inward_pieces.lot_id, lotId), eq(inwardSchema.inward_pieces.status, 'ACTIVE')))
+      .orderBy(asc(inwardSchema.inward_pieces.created_at), asc(inwardSchema.inward_pieces.piece_number));
+
+    // Find pieces already assigned to active programs via program_rolls
+    const allocatedRolls = await this.db
+      .select({ piece_id: programsSchema.program_rolls.piece_id })
+      .from(programsSchema.program_rolls)
+      .innerJoin(programsSchema.programs, eq(programsSchema.program_rolls.program_id, programsSchema.programs.id))
+      .where(and(
+        eq(programsSchema.programs.lot_id, lotId),
+        sql`${programsSchema.programs.status} NOT IN ('CANCELLED', 'DELETED')`
+      ));
+
+    const allocatedPieceIds = new Set(allocatedRolls.map((r: any) => r.piece_id));
+    const availablePieces = allPieces.filter((p) => !allocatedPieceIds.has(p.id));
+
+    // Calculate active programs meters consumed
+    const activePrograms = await this.db
+      .select({
+        meters_used: programsSchema.programs.meters_used,
+        assigned_shade_meters: programsSchema.programs.assigned_shade_meters,
+      })
+      .from(programsSchema.programs)
+      .where(and(
+        eq(programsSchema.programs.lot_id, lotId),
+        sql`${programsSchema.programs.status} NOT IN ('CANCELLED', 'DELETED')`
+      ));
+
+    const totalConsumedMeters = activePrograms.reduce((sum, p) => {
+      const m = p.meters_used ? parseFloat(p.meters_used) : (p.assigned_shade_meters ? parseFloat(p.assigned_shade_meters) : 0);
+      return sum + m;
+    }, 0);
+
+    const totalReceivedMeters = lot.total_received_meters ? parseFloat(lot.total_received_meters) : 0;
+    const remainingMeters = Math.max(0, totalReceivedMeters - totalConsumedMeters);
+
+    return {
+      total_rolls: allPieces.length,
+      available_rolls: availablePieces.length,
+      allocated_rolls: allocatedPieceIds.size,
+      total_received_meters: totalReceivedMeters.toFixed(3),
+      remaining_meters: remainingMeters.toFixed(3),
+      remaining_unassigned_meters: remainingMeters.toFixed(3),
+      rolls: availablePieces,
+    };
   }
 
   async addPiece(lotId: string, createDto: CreateInwardPieceDto, userId: string) {
@@ -641,9 +1026,9 @@ export class InwardService implements OnModuleInit {
     }
     const existingPieces: any[] = lot.pieces || [];
     const currentSum = existingPieces.reduce((acc: number, p: any) => acc + parseFloat(p.measured_length_m || '0'), 0);
-    const totalReceived = parseFloat(lot.total_received_meters);
+    const totalReceived = lot.total_received_meters ? parseFloat(lot.total_received_meters) : 0;
 
-    if (currentSum + length > totalReceived + 0.0001) {
+    if (totalReceived > 0 && currentSum + length > totalReceived + 0.0001) {
       throw new BadRequestException(
         `Total piece meters (${(currentSum + length).toFixed(3)}m) would exceed lot received meters (${totalReceived.toFixed(3)}m)`
       );
@@ -712,9 +1097,9 @@ export class InwardService implements OnModuleInit {
     const otherPiecesSum = (lot.pieces || [])
       .filter((p: any) => p.id !== pieceId)
       .reduce((sum: number, p: any) => sum + parseFloat(p.measured_length_m || '0'), 0);
-    const totalReceived = parseFloat(lot.total_received_meters);
+    const totalReceived = lot.total_received_meters ? parseFloat(lot.total_received_meters) : 0;
 
-    if (otherPiecesSum + length > totalReceived + 0.0001) {
+    if (totalReceived > 0 && otherPiecesSum + length > totalReceived + 0.0001) {
       throw new BadRequestException(
         `Total piece meters (${(otherPiecesSum + length).toFixed(3)}m) would exceed lot received meters (${totalReceived.toFixed(3)}m)`
       );
@@ -791,7 +1176,7 @@ export class InwardService implements OnModuleInit {
     if (lot.is_parent || !lot.quality_id) {
       throw new BadRequestException('Cannot register rolls directly on a parent stock receipt. Please select a child quality lot.');
     }
-    const totalReceived = parseFloat(lot.total_received_meters);
+    const totalReceived = lot.total_received_meters ? parseFloat(lot.total_received_meters) : 0;
 
     let totalBatchMeters = 0;
     for (const p of batchDto.pieces) {
@@ -886,7 +1271,7 @@ export class InwardService implements OnModuleInit {
       if (!lot.quality_id) {
         throw new BadRequestException('Cannot create shade split on a parent stock receipt. Please select a child quality lot.');
       }
-      const remainingUnassigned = parseFloat(lot.remaining_unassigned_meters);
+      const remainingUnassigned = lot.remaining_unassigned_meters ? parseFloat(lot.remaining_unassigned_meters) : 0;
 
       let targetColorId = createDto.color_id;
       let recipe: any = null;
@@ -920,9 +1305,9 @@ export class InwardService implements OnModuleInit {
         recipe.recipe_id &&
         recipe.recipe_id.startsWith('REC-') &&
         (
-          recipe.customer_id !== lot.customer_id ||
-          recipe.weaver_id !== lot.weaver_id ||
-          recipe.quality_id !== lot.quality_id
+          (recipe.customer_id && lot.customer_id && recipe.customer_id !== lot.customer_id) ||
+          (recipe.weaver_id && lot.weaver_id && recipe.weaver_id !== lot.weaver_id) ||
+          (recipe.quality_id && lot.quality_id && recipe.quality_id !== lot.quality_id)
         )
       ) {
         throw new ConflictException('INCOMPATIBLE_RECIPE: Recipe customer, weaver, or fabric quality does not match inward lot');
@@ -1214,7 +1599,7 @@ export class InwardService implements OnModuleInit {
       const oldAllocated = parseFloat(oldSplit.allocated_meters);
 
       // Effective lot balance available before this split was created
-      const effectiveLotRemaining = parseFloat(lot.remaining_unassigned_meters) + oldAllocated;
+      const effectiveLotRemaining = (lot.remaining_unassigned_meters ? parseFloat(lot.remaining_unassigned_meters) : 0) + oldAllocated;
 
       // Color and shade code resolution
       const targetColorId = updateDto.color_id || oldSplit.color_id;
@@ -1461,7 +1846,7 @@ export class InwardService implements OnModuleInit {
       }
 
       // Calculate restored unassigned balance
-      const restoredUnassigned = (parseFloat(lot.remaining_unassigned_meters) + parseFloat(split.allocated_meters)).toFixed(3);
+      const restoredUnassigned = ((lot.remaining_unassigned_meters ? parseFloat(lot.remaining_unassigned_meters) : 0) + parseFloat(split.allocated_meters)).toFixed(3);
 
       // Update lot remaining_unassigned_meters
       await tx

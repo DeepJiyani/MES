@@ -1,4 +1,4 @@
-import { pgTable, uuid, varchar, numeric, timestamp } from 'drizzle-orm/pg-core';
+import { pgTable, uuid, varchar, numeric, timestamp, integer } from 'drizzle-orm/pg-core';
 import { customers, weavers, qualities, colors } from './masters.schema';
 import { users } from './security.schema';
 
@@ -8,12 +8,16 @@ export const inward_lots = pgTable('inward_lots', {
   lot_id: varchar('lot_id', { length: 32 }).notNull().unique(),
   inward_type: varchar('inward_type', { length: 32 }).notNull(),
   voucher_number: varchar('voucher_number', { length: 64 }),
+  challan_number: varchar('challan_number', { length: 64 }),
+  lot_number: varchar('lot_number', { length: 64 }),
   sample_id: varchar('sample_id', { length: 64 }),
   customer_id: uuid('customer_id').references(() => customers.id),
   weaver_id: uuid('weaver_id').references(() => weavers.id),
   quality_id: uuid('quality_id').references(() => qualities.id),
-  total_received_meters: numeric('total_received_meters', { precision: 14, scale: 3 }).notNull(),
-  remaining_unassigned_meters: numeric('remaining_unassigned_meters', { precision: 14, scale: 3 }).notNull(),
+  received_kg: numeric('received_kg', { precision: 14, scale: 3 }),
+  received_takas: integer('received_takas'),
+  total_received_meters: numeric('total_received_meters', { precision: 14, scale: 3 }),
+  remaining_unassigned_meters: numeric('remaining_unassigned_meters', { precision: 14, scale: 3 }),
   status: varchar('status', { length: 32 }).notNull(),
   created_by: uuid('created_by').references(() => users.id),
   created_at: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
@@ -24,10 +28,10 @@ export const inward_pieces = pgTable('inward_pieces', {
   id: uuid('id').primaryKey().defaultRandom(),
   lot_id: uuid('lot_id').references(() => inward_lots.id),
   piece_number: varchar('piece_number', { length: 64 }).notNull(),
-  gross_weight_kg: numeric('gross_weight_kg', { precision: 12, scale: 3 }).notNull(),
-  tare_weight_kg: numeric('tare_weight_kg', { precision: 12, scale: 3 }).notNull(),
-  net_weight_kg: numeric('net_weight_kg', { precision: 12, scale: 3 }).notNull(),
-  measured_length_m: numeric('measured_length_m', { precision: 14, scale: 3 }).notNull(),
+  gross_weight_kg: numeric('gross_weight_kg', { precision: 12, scale: 3 }),
+  tare_weight_kg: numeric('tare_weight_kg', { precision: 12, scale: 3 }),
+  net_weight_kg: numeric('net_weight_kg', { precision: 12, scale: 3 }),
+  measured_length_m: numeric('measured_length_m', { precision: 14, scale: 3 }),
   barcode: varchar('barcode', { length: 128 }).unique(),
   status: varchar('status', { length: 32 }).notNull(),
   created_at: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
