@@ -6,6 +6,7 @@ import { CreateInwardPieceDto } from './dto/create-inward-piece.dto';
 import { UpdateInwardPieceDto } from './dto/update-inward-piece.dto';
 import { SavePiecesBatchDto } from './dto/save-pieces-batch.dto';
 import { CreateShadeSplitDto } from './dto/create-shade-split.dto';
+import { ImportExcelLotsDto } from './dto/import-excel-lots.dto';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
 import { Roles } from '../common/decorators/roles.decorator';
@@ -28,6 +29,12 @@ export class InwardController {
   @Roles('MILL_MASTER', 'GATE_CLERK')
   createMultipleLots(@Body() createDto: CreateMultipleInwardLotsDto, @CurrentUser() user: any) {
     return this.service.createMultipleLots(createDto, user.userId);
+  }
+
+  @Post('import')
+  @Roles('MILL_MASTER', 'GATE_CLERK')
+  importExcelLots(@Body() importDto: ImportExcelLotsDto, @CurrentUser() user: any) {
+    return this.service.importExcelLots(importDto, user.userId);
   }
 
   @Get()

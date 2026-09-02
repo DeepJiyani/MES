@@ -16,6 +16,7 @@ import { UpdateInwardPieceDto } from './dto/update-inward-piece.dto';
 import { SavePiecesBatchDto } from './dto/save-pieces-batch.dto';
 import { CreateShadeSplitDto } from './dto/create-shade-split.dto';
 import { UpdateShadeSplitDto } from './dto/update-shade-split.dto';
+import { ImportExcelLotsDto, ImportedLotRowDto } from './dto/import-excel-lots.dto';
 import { AuditService } from '../audit/audit.service';
 import { PlanningGateway } from '../notifications/planning.gateway';
 
@@ -35,6 +36,9 @@ export class InwardService implements OnModuleInit {
       await this.db.execute(sql`ALTER TABLE inward_lots ADD COLUMN IF NOT EXISTS parent_lot_id uuid REFERENCES inward_lots(id);`);
       await this.db.execute(sql`ALTER TABLE inward_lots ADD COLUMN IF NOT EXISTS challan_number varchar(64);`);
       await this.db.execute(sql`ALTER TABLE inward_lots ADD COLUMN IF NOT EXISTS lot_number varchar(64);`);
+      await this.db.execute(sql`ALTER TABLE inward_lots ADD COLUMN IF NOT EXISTS color_id uuid REFERENCES colors(id);`);
+      await this.db.execute(sql`ALTER TABLE inward_lots ADD COLUMN IF NOT EXISTS glm numeric(10, 2);`);
+      await this.db.execute(sql`ALTER TABLE inward_lots ADD COLUMN IF NOT EXISTS description text;`);
       await this.db.execute(sql`ALTER TABLE inward_lots ADD COLUMN IF NOT EXISTS received_kg numeric(14,3);`);
       await this.db.execute(sql`ALTER TABLE inward_lots ADD COLUMN IF NOT EXISTS received_takas integer;`);
       await this.db.execute(sql`ALTER TABLE inward_lots ALTER COLUMN total_received_meters DROP NOT NULL;`);
@@ -416,6 +420,336 @@ export class InwardService implements OnModuleInit {
     });
   }
 
+  async importExcelLots(dto: ImportExcelLotsDto, userId: string) {
+    if (!dto.lots || dto.lots.length === 0) {
+      throw new BadRequestException('At least one inward lot row must be provided for import');
+    }
+
+    // 1. Authoritative Backend Validation of every row
+    const customerIds = new Set<string>();
+    const weaverIds = new Set<string>();
+    const qualityIds = new Set<string>();
+    const colorIds = new Set<string>();
+    const intraFileKeys = new Set<string>();
+
+    for (let i = 0; i < dto.lots.length; i++) {
+      const row = dto.lots[i];
+      const rowNum = i + 1;
+
+      if (!row.customer_id) {
+        throw new BadRequestException(`Row #${rowNum}: Customer is required`);
+      }
+      customerIds.add(row.customer_id);
+
+      if (row.weaver_id) {
+        weaverIds.add(row.weaver_id);
+      }
+
+      if (!row.quality_id) {
+        throw new BadRequestException(`Row #${rowNum}: Fabric Quality is required`);
+      }
+      qualityIds.add(row.quality_id);
+
+      if (row.color_id) {
+        colorIds.add(row.color_id);
+      }
+
+      // Received Meters is mandatory and must be positive
+      if (!row.total_received_meters || isNaN(parseFloat(row.total_received_meters)) || parseFloat(row.total_received_meters) <= 0) {
+        throw new BadRequestException(`Row #${rowNum}: Received meters is required and must be positive`);
+      }
+
+      // Received Takas is mandatory and must be a positive integer
+      const takas = Number(row.received_takas);
+      if (!takas || isNaN(takas) || takas <= 0 || !Number.isInteger(takas)) {
+        throw new BadRequestException(`Row #${rowNum}: Received Takas is required and must be a positive integer`);
+      }
+
+      // Received KGs is optional but must be positive if provided
+      if (row.received_kg !== undefined && row.received_kg !== null && String(row.received_kg).trim() !== '') {
+        const kg = parseFloat(row.received_kg);
+        if (isNaN(kg) || kg <= 0) {
+          throw new BadRequestException(`Row #${rowNum}: Received KGs must be positive when provided`);
+        }
+      }
+
+      // GLM is optional but must be positive if provided
+      if (row.glm !== undefined && row.glm !== null && String(row.glm).trim() !== '') {
+        const glmVal = parseFloat(row.glm);
+        if (isNaN(glmVal) || glmVal <= 0) {
+          throw new BadRequestException(`Row #${rowNum}: GLM must be positive when provided`);
+        }
+      }
+
+      // Intra-file duplicate check: if customer, challan, and lot number are present
+      const challanNorm = (row.challan_number || '').trim().toLowerCase();
+      const lotNumNorm = (row.lot_number || '').trim().toLowerCase();
+      if (challanNorm && lotNumNorm) {
+        const dupKey = `${row.customer_id}|${challanNorm}|${lotNumNorm}`;
+        if (intraFileKeys.has(dupKey)) {
+          throw new ConflictException(`Duplicate lot detected within file: Customer, Challan (${row.challan_number}), and Lot (${row.lot_number}) combination is repeated at Row #${rowNum}`);
+        }
+        intraFileKeys.add(dupKey);
+      }
+    }
+
+    // 2. Validate Master Data Existence against DB
+    if (customerIds.size > 0) {
+      const dbCusts = await this.db.select({ id: mastersSchema.customers.id }).from(mastersSchema.customers).where(inArray(mastersSchema.customers.id, Array.from(customerIds)));
+      const validCustIds = new Set(dbCusts.map((c) => c.id));
+      for (const cid of customerIds) {
+        if (!validCustIds.has(cid)) {
+          throw new BadRequestException(`Customer with ID "${cid}" does not exist in master data`);
+        }
+      }
+    }
+
+    if (weaverIds.size > 0) {
+      const dbWeavers = await this.db.select({ id: mastersSchema.weavers.id }).from(mastersSchema.weavers).where(inArray(mastersSchema.weavers.id, Array.from(weaverIds)));
+      const validWeaverIds = new Set(dbWeavers.map((w) => w.id));
+      for (const wid of weaverIds) {
+        if (!validWeaverIds.has(wid)) {
+          throw new BadRequestException(`Weaver with ID "${wid}" does not exist in master data`);
+        }
+      }
+    }
+
+    if (qualityIds.size > 0) {
+      const dbQualities = await this.db.select({ id: mastersSchema.qualities.id }).from(mastersSchema.qualities).where(inArray(mastersSchema.qualities.id, Array.from(qualityIds)));
+      const validQualityIds = new Set(dbQualities.map((q) => q.id));
+      for (const qid of qualityIds) {
+        if (!validQualityIds.has(qid)) {
+          throw new BadRequestException(`Fabric Quality with ID "${qid}" does not exist in master data`);
+        }
+      }
+    }
+
+    if (colorIds.size > 0) {
+      const dbColors = await this.db.select({ id: mastersSchema.colors.id }).from(mastersSchema.colors).where(inArray(mastersSchema.colors.id, Array.from(colorIds)));
+      const validColorIds = new Set(dbColors.map((c) => c.id));
+      for (const colId of colorIds) {
+        if (!validColorIds.has(colId)) {
+          throw new BadRequestException(`Color with ID "${colId}" does not exist in master data`);
+        }
+      }
+    }
+
+    // 3. Check for duplicates against existing DB records
+    for (let i = 0; i < dto.lots.length; i++) {
+      const row = dto.lots[i];
+      const challanTrim = (row.challan_number || '').trim();
+      const lotNumTrim = (row.lot_number || '').trim();
+      if (challanTrim && lotNumTrim) {
+        const existingLot = await this.db
+          .select({ id: inwardSchema.inward_lots.id, lot_id: inwardSchema.inward_lots.lot_id })
+          .from(inwardSchema.inward_lots)
+          .where(
+            and(
+              eq(inwardSchema.inward_lots.customer_id, row.customer_id),
+              sql`LOWER(TRIM(${inwardSchema.inward_lots.challan_number})) = LOWER(${challanTrim})`,
+              sql`LOWER(TRIM(${inwardSchema.inward_lots.lot_number})) = LOWER(${lotNumTrim})`
+            )
+          )
+          .limit(1);
+
+        if (existingLot.length > 0) {
+          throw new ConflictException(
+            `Duplicate lot detected: Inward lot with Challan "${challanTrim}" and Lot "${lotNumTrim}" already exists in the system (${existingLot[0].lot_id})`
+          );
+        }
+      }
+    }
+
+    // 4. Group rows by (customer_id, weaver_id) to match existing Parent Receipt architecture
+    const groups = new Map<string, { customer_id: string; weaver_id: string | null; rows: ImportedLotRowDto[] }>();
+
+    for (const row of dto.lots) {
+      const groupKey = `${row.customer_id}::${row.weaver_id || 'NONE'}`;
+      if (!groups.has(groupKey)) {
+        groups.set(groupKey, {
+          customer_id: row.customer_id,
+          weaver_id: row.weaver_id || null,
+          rows: [],
+        });
+      }
+      groups.get(groupKey)!.rows.push(row);
+    }
+
+    // 5. Execute single all-or-nothing database transaction
+    return await this.db.transaction(async (tx) => {
+      const dateStr = this.formatDatePrefix();
+      const createdParentLots: any[] = [];
+      let totalCreatedLots = 0;
+      let totalCreatedPieces = 0;
+
+      for (const [, group] of groups.entries()) {
+        // Group totals
+        let sumTakas = 0;
+        let sumMeters = 0;
+        let sumKg = 0;
+        let hasAnyKg = false;
+
+        for (const row of group.rows) {
+          const takas = Number(row.received_takas);
+          sumTakas += takas;
+          sumMeters += parseFloat(row.total_received_meters);
+          if (row.received_kg !== undefined && row.received_kg !== null && String(row.received_kg).trim() !== '') {
+            hasAnyKg = true;
+            sumKg += parseFloat(row.received_kg);
+          }
+        }
+
+        // Generate Parent Receipt Code
+        const receiptSeqResult = await tx.execute(sql`SELECT 'INW-' || ${dateStr} || '-' || lpad(nextval('inward_receipt_seq')::text, 4, '0') as code`);
+        const firstReceiptRow = (receiptSeqResult && receiptSeqResult[0]) ? (receiptSeqResult[0] as any) : null;
+        const generatedReceiptId = firstReceiptRow?.code || `INW-${dateStr}-0001`;
+
+        const sampleSeqResult = await tx.execute(sql`SELECT 'SMP-' || ${dateStr} || '-' || lpad(nextval('sample_id_seq')::text, 4, '0') as code`);
+        const firstSampleRow = (sampleSeqResult && sampleSeqResult[0]) ? (sampleSeqResult[0] as any) : null;
+        const generatedSampleId = firstSampleRow?.code || `SMP-${dateStr}-0001`;
+
+        const parentTotalMeters = sumMeters.toFixed(3);
+        const parentTotalKg = hasAnyKg ? sumKg.toFixed(3) : null;
+
+        // Insert Parent Record
+        const parentPayload = {
+          parent_lot_id: null,
+          lot_id: generatedReceiptId,
+          sample_id: generatedSampleId,
+          inward_type: 'MATERIAL_TRANSFER',
+          voucher_number: null,
+          challan_number: group.rows[0]?.challan_number?.trim() || null,
+          lot_number: group.rows[0]?.lot_number?.trim() || null,
+          customer_id: group.customer_id,
+          weaver_id: group.weaver_id || null,
+          quality_id: null,
+          color_id: null,
+          glm: null,
+          description: group.rows[0]?.description?.trim() || null,
+          received_kg: parentTotalKg,
+          received_takas: sumTakas,
+          total_received_meters: parentTotalMeters,
+          remaining_unassigned_meters: parentTotalMeters,
+          status: 'RECEIVED',
+          created_by: userId,
+        };
+
+        const [parentLot] = await tx.insert(inwardSchema.inward_lots).values(parentPayload as any).returning();
+
+        const createdChildren: any[] = [];
+
+        for (const row of group.rows) {
+          const lotSeqResult = await tx.execute(sql`SELECT 'LOT-' || ${dateStr} || '-' || lpad(nextval('lot_id_seq')::text, 4, '0') as code`);
+          const firstLotRow = (lotSeqResult && lotSeqResult[0]) ? (lotSeqResult[0] as any) : null;
+          const generatedLotId = firstLotRow?.code || `LOT-${dateStr}-0001`;
+
+          const childTakas = Number(row.received_takas);
+          const childMeters = parseFloat(row.total_received_meters).toFixed(3);
+          const childKg = (row.received_kg !== undefined && row.received_kg !== null && String(row.received_kg).trim() !== '')
+            ? parseFloat(row.received_kg).toFixed(3)
+            : null;
+          const childGlm = (row.glm !== undefined && row.glm !== null && String(row.glm).trim() !== '')
+            ? parseFloat(row.glm).toFixed(2)
+            : null;
+          const childDesc = row.description?.trim() || null;
+
+          const childPayload = {
+            parent_lot_id: parentLot.id,
+            lot_id: generatedLotId,
+            sample_id: generatedSampleId,
+            inward_type: 'MATERIAL_TRANSFER',
+            voucher_number: null,
+            challan_number: row.challan_number?.trim() || null,
+            lot_number: row.lot_number?.trim() || null,
+            customer_id: group.customer_id,
+            weaver_id: group.weaver_id || null,
+            quality_id: row.quality_id,
+            color_id: row.color_id || null,
+            glm: childGlm,
+            description: childDesc,
+            received_kg: childKg,
+            received_takas: childTakas,
+            total_received_meters: childMeters,
+            remaining_unassigned_meters: childMeters,
+            status: 'RECEIVED',
+            created_by: userId,
+          };
+
+          const [childLot] = await tx.insert(inwardSchema.inward_lots).values(childPayload as any).returning();
+
+          // Auto-create whole physical rolls for child lot
+          const kgPerRoll = childKg ? (parseFloat(childKg) / childTakas).toFixed(3) : null;
+          const metersPerRoll = (parseFloat(childMeters) / childTakas).toFixed(3);
+
+          for (let i = 1; i <= childTakas; i++) {
+            const pieceNumber = i.toString();
+            const barcode = `ROLL-${generatedLotId}-${pieceNumber}`;
+            await tx.insert(inwardSchema.inward_pieces).values({
+              lot_id: childLot.id,
+              piece_number: pieceNumber,
+              gross_weight_kg: kgPerRoll,
+              tare_weight_kg: '0.000',
+              net_weight_kg: kgPerRoll,
+              measured_length_m: metersPerRoll,
+              barcode,
+              status: 'ACTIVE',
+              lineage_status: 'ACTIVE',
+            } as any);
+            totalCreatedPieces++;
+          }
+
+          // Transactional inventory RECEIPT creation for CHILD LOT ONLY
+          await tx.insert(inventorySchema.inventory_movements).values({
+            lot_id: childLot.id,
+            piece_id: null,
+            program_id: null,
+            movement_type: 'RECEIPT',
+            quantity_meters: childMeters,
+            quantity_kg: childKg,
+            reference_type: 'INWARD_LOT',
+            reference_id: childLot.id,
+            created_by: userId,
+          } as any);
+
+          // Audit log for child
+          await this.auditService.logTx(tx, {
+            userId,
+            action: 'CREATE_INWARD_LOT',
+            entityType: 'inward_lots',
+            entityId: childLot.id,
+            newData: childLot,
+          });
+
+          createdChildren.push(childLot);
+          totalCreatedLots++;
+        }
+
+        // Audit log for parent
+        await this.auditService.logTx(tx, {
+          userId,
+          action: 'CREATE_PARENT_INWARD',
+          entityType: 'inward_lots',
+          entityId: parentLot.id,
+          newData: { ...parentLot, childrenCount: createdChildren.length },
+        });
+
+        createdParentLots.push({
+          ...parentLot,
+          children: createdChildren,
+        });
+      }
+
+      return {
+        success: true,
+        message: `Successfully imported ${totalCreatedLots} inward lots across ${createdParentLots.length} receipt group(s) with ${totalCreatedPieces} physical rolls created.`,
+        importedLotsCount: totalCreatedLots,
+        receiptsCount: createdParentLots.length,
+        rollsCount: totalCreatedPieces,
+        parentReceipts: createdParentLots,
+      };
+    });
+  }
+
   async findAllLots(type?: string, customerId?: string, qualityId?: string, weaverId?: string) {
     const conditions: any[] = [sql`${inwardSchema.inward_lots.parent_lot_id} IS NULL`];
     if (type) {
@@ -445,6 +779,9 @@ export class InwardService implements OnModuleInit {
         customer_id: inwardSchema.inward_lots.customer_id,
         weaver_id: inwardSchema.inward_lots.weaver_id,
         quality_id: inwardSchema.inward_lots.quality_id,
+        color_id: inwardSchema.inward_lots.color_id,
+        glm: inwardSchema.inward_lots.glm,
+        description: inwardSchema.inward_lots.description,
         received_kg: inwardSchema.inward_lots.received_kg,
         received_takas: inwardSchema.inward_lots.received_takas,
         total_received_meters: inwardSchema.inward_lots.total_received_meters,
@@ -459,11 +796,14 @@ export class InwardService implements OnModuleInit {
         weaver_code: mastersSchema.weavers.weaver_code,
         quality_name: mastersSchema.qualities.quality_name,
         quality_code: mastersSchema.qualities.quality_code,
+        color_name: mastersSchema.colors.color_name,
+        color_code: mastersSchema.colors.color_code,
       })
       .from(inwardSchema.inward_lots)
       .leftJoin(mastersSchema.customers, eq(inwardSchema.inward_lots.customer_id, mastersSchema.customers.id))
       .leftJoin(mastersSchema.weavers, eq(inwardSchema.inward_lots.weaver_id, mastersSchema.weavers.id))
       .leftJoin(mastersSchema.qualities, eq(inwardSchema.inward_lots.quality_id, mastersSchema.qualities.id))
+      .leftJoin(mastersSchema.colors, eq(inwardSchema.inward_lots.color_id, mastersSchema.colors.id))
       .where(whereClause)
       .orderBy(sql`${inwardSchema.inward_lots.created_at} DESC`);
 
@@ -489,6 +829,9 @@ export class InwardService implements OnModuleInit {
         customer_id: inwardSchema.inward_lots.customer_id,
         weaver_id: inwardSchema.inward_lots.weaver_id,
         quality_id: inwardSchema.inward_lots.quality_id,
+        color_id: inwardSchema.inward_lots.color_id,
+        glm: inwardSchema.inward_lots.glm,
+        description: inwardSchema.inward_lots.description,
         voucher_number: inwardSchema.inward_lots.voucher_number,
         challan_number: inwardSchema.inward_lots.challan_number,
         lot_number: inwardSchema.inward_lots.lot_number,
@@ -499,9 +842,12 @@ export class InwardService implements OnModuleInit {
         status: inwardSchema.inward_lots.status,
         quality_name: mastersSchema.qualities.quality_name,
         quality_code: mastersSchema.qualities.quality_code,
+        color_name: mastersSchema.colors.color_name,
+        color_code: mastersSchema.colors.color_code,
       })
       .from(inwardSchema.inward_lots)
       .leftJoin(mastersSchema.qualities, eq(inwardSchema.inward_lots.quality_id, mastersSchema.qualities.id))
+      .leftJoin(mastersSchema.colors, eq(inwardSchema.inward_lots.color_id, mastersSchema.colors.id))
       .where(childWhereClause);
 
     // Map children to parents
@@ -573,6 +919,9 @@ export class InwardService implements OnModuleInit {
         customer_id: inwardSchema.inward_lots.customer_id,
         weaver_id: inwardSchema.inward_lots.weaver_id,
         quality_id: inwardSchema.inward_lots.quality_id,
+        color_id: inwardSchema.inward_lots.color_id,
+        glm: inwardSchema.inward_lots.glm,
+        description: inwardSchema.inward_lots.description,
         received_kg: inwardSchema.inward_lots.received_kg,
         received_takas: inwardSchema.inward_lots.received_takas,
         total_received_meters: inwardSchema.inward_lots.total_received_meters,
@@ -587,11 +936,14 @@ export class InwardService implements OnModuleInit {
         weaver_code: mastersSchema.weavers.weaver_code,
         quality_name: mastersSchema.qualities.quality_name,
         quality_code: mastersSchema.qualities.quality_code,
+        color_name: mastersSchema.colors.color_name,
+        color_code: mastersSchema.colors.color_code,
       })
       .from(inwardSchema.inward_lots)
       .leftJoin(mastersSchema.customers, eq(inwardSchema.inward_lots.customer_id, mastersSchema.customers.id))
       .leftJoin(mastersSchema.weavers, eq(inwardSchema.inward_lots.weaver_id, mastersSchema.weavers.id))
       .leftJoin(mastersSchema.qualities, eq(inwardSchema.inward_lots.quality_id, mastersSchema.qualities.id))
+      .leftJoin(mastersSchema.colors, eq(inwardSchema.inward_lots.color_id, mastersSchema.colors.id))
       .where(eq(inwardSchema.inward_lots.id, id));
 
     if (lotResult.length === 0) {
@@ -614,6 +966,9 @@ export class InwardService implements OnModuleInit {
         customer_id: inwardSchema.inward_lots.customer_id,
         weaver_id: inwardSchema.inward_lots.weaver_id,
         quality_id: inwardSchema.inward_lots.quality_id,
+        color_id: inwardSchema.inward_lots.color_id,
+        glm: inwardSchema.inward_lots.glm,
+        description: inwardSchema.inward_lots.description,
         received_kg: inwardSchema.inward_lots.received_kg,
         received_takas: inwardSchema.inward_lots.received_takas,
         total_received_meters: inwardSchema.inward_lots.total_received_meters,
@@ -622,9 +977,12 @@ export class InwardService implements OnModuleInit {
         created_at: inwardSchema.inward_lots.created_at,
         quality_name: mastersSchema.qualities.quality_name,
         quality_code: mastersSchema.qualities.quality_code,
+        color_name: mastersSchema.colors.color_name,
+        color_code: mastersSchema.colors.color_code,
       })
       .from(inwardSchema.inward_lots)
       .leftJoin(mastersSchema.qualities, eq(inwardSchema.inward_lots.quality_id, mastersSchema.qualities.id))
+      .leftJoin(mastersSchema.colors, eq(inwardSchema.inward_lots.color_id, mastersSchema.colors.id))
       .where(eq(inwardSchema.inward_lots.parent_lot_id, id))
       .orderBy(inwardSchema.inward_lots.created_at);
 

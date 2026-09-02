@@ -6,6 +6,7 @@ import { api } from '@/lib/api';
 import Link from 'next/link';
 import { useAuth } from '@/lib/auth/AuthContext';
 import { StatusFilter } from '@/components/ui/StatusFilter';
+import { FileSpreadsheet } from 'lucide-react';
 
 export default function InwardPage() {
   const { user } = useAuth();
@@ -164,9 +165,21 @@ export default function InwardPage() {
           <p className="text-sm text-slate-500 mt-1">Manage incoming raw grey fabric consignments, quality lots, and physical rolls</p>
         </div>
         {canCreate && (
-          <Link href="/inward/new" className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition font-semibold whitespace-nowrap shadow-sm">
-            + Add Inward Lot
-          </Link>
+          <div className="flex flex-wrap items-center gap-2">
+            <Link
+              href="/inward/import"
+              className="px-4 py-2 bg-emerald-600 text-white rounded-lg hover:bg-emerald-700 transition font-semibold whitespace-nowrap shadow-sm inline-flex items-center gap-2"
+            >
+              <FileSpreadsheet className="w-4 h-4" />
+              Import from Excel
+            </Link>
+            <Link
+              href="/inward/new"
+              className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition font-semibold whitespace-nowrap shadow-sm"
+            >
+              + Add Inward Lot
+            </Link>
+          </div>
         )}
       </div>
 

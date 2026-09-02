@@ -1599,10 +1599,12 @@ describe('InwardService', () => {
           leftJoin: jest.fn().mockReturnValue({
             leftJoin: jest.fn().mockReturnValue({
               leftJoin: jest.fn().mockReturnValue({
-                where: jest.fn().mockReturnValue({
-                  orderBy: jest.fn().mockResolvedValue([
-                    { id: 'lot-mat-1', inward_type: 'MATERIAL_TRANSFER', lot_id: 'LOT-01' },
-                  ]),
+                leftJoin: jest.fn().mockReturnValue({
+                  where: jest.fn().mockReturnValue({
+                    orderBy: jest.fn().mockResolvedValue([
+                      { id: 'lot-mat-1', inward_type: 'MATERIAL_TRANSFER', lot_id: 'LOT-01' },
+                    ]),
+                  }),
                 }),
               }),
             }),
@@ -1613,7 +1615,9 @@ describe('InwardService', () => {
       mockDb.select.mockReturnValueOnce({
         from: jest.fn().mockReturnValue({
           leftJoin: jest.fn().mockReturnValue({
-            where: jest.fn().mockResolvedValue([]),
+            leftJoin: jest.fn().mockReturnValue({
+              where: jest.fn().mockResolvedValue([]),
+            }),
           }),
         }),
       });
@@ -1629,10 +1633,12 @@ describe('InwardService', () => {
           leftJoin: jest.fn().mockReturnValue({
             leftJoin: jest.fn().mockReturnValue({
               leftJoin: jest.fn().mockReturnValue({
-                where: jest.fn().mockReturnValue({
-                  orderBy: jest.fn().mockResolvedValue([
-                    { id: 'lot-smp-1', inward_type: 'SAMPLE', lot_id: 'SMP-01' },
-                  ]),
+                leftJoin: jest.fn().mockReturnValue({
+                  where: jest.fn().mockReturnValue({
+                    orderBy: jest.fn().mockResolvedValue([
+                      { id: 'lot-smp-1', inward_type: 'SAMPLE', lot_id: 'SMP-01' },
+                    ]),
+                  }),
                 }),
               }),
             }),
@@ -1643,7 +1649,9 @@ describe('InwardService', () => {
       mockDb.select.mockReturnValueOnce({
         from: jest.fn().mockReturnValue({
           leftJoin: jest.fn().mockReturnValue({
-            where: jest.fn().mockResolvedValue([]),
+            leftJoin: jest.fn().mockReturnValue({
+              where: jest.fn().mockResolvedValue([]),
+            }),
           }),
         }),
       });
@@ -1659,10 +1667,12 @@ describe('InwardService', () => {
           leftJoin: jest.fn().mockReturnValue({
             leftJoin: jest.fn().mockReturnValue({
               leftJoin: jest.fn().mockReturnValue({
-                where: jest.fn().mockReturnValue({
-                  orderBy: jest.fn().mockResolvedValue([
-                    { id: 'lot-cust-1', customer_id: 'cust-123', lot_id: 'LOT-CUST-01' },
-                  ]),
+                leftJoin: jest.fn().mockReturnValue({
+                  where: jest.fn().mockReturnValue({
+                    orderBy: jest.fn().mockResolvedValue([
+                      { id: 'lot-cust-1', customer_id: 'cust-123', lot_id: 'LOT-CUST-01' },
+                    ]),
+                  }),
                 }),
               }),
             }),
@@ -1673,7 +1683,9 @@ describe('InwardService', () => {
       mockDb.select.mockReturnValueOnce({
         from: jest.fn().mockReturnValue({
           leftJoin: jest.fn().mockReturnValue({
-            where: jest.fn().mockResolvedValue([]),
+            leftJoin: jest.fn().mockReturnValue({
+              where: jest.fn().mockResolvedValue([]),
+            }),
           }),
         }),
       });
@@ -1690,10 +1702,12 @@ describe('InwardService', () => {
           leftJoin: jest.fn().mockReturnValue({
             leftJoin: jest.fn().mockReturnValue({
               leftJoin: jest.fn().mockReturnValue({
-                where: jest.fn().mockReturnValue({
-                  orderBy: jest.fn().mockResolvedValue([
-                    { id: 'parent-1', customer_id: 'cust-abc', weaver_id: 'weav-xyz', lot_id: 'INW-01', quality_id: null, total_received_meters: '1000.000' },
-                  ]),
+                leftJoin: jest.fn().mockReturnValue({
+                  where: jest.fn().mockReturnValue({
+                    orderBy: jest.fn().mockResolvedValue([
+                      { id: 'parent-1', customer_id: 'cust-abc', weaver_id: 'weav-xyz', lot_id: 'INW-01', quality_id: null, total_received_meters: '1000.000' },
+                    ]),
+                  }),
                 }),
               }),
             }),
@@ -1705,9 +1719,11 @@ describe('InwardService', () => {
       mockDb.select.mockReturnValueOnce({
         from: jest.fn().mockReturnValue({
           leftJoin: jest.fn().mockReturnValue({
-            where: jest.fn().mockResolvedValue([
-              { id: 'child-1', parent_lot_id: 'parent-1', customer_id: 'cust-abc', weaver_id: 'weav-xyz', quality_id: 'qual-silk', quality_name: 'Silk 100%', lot_id: 'LOT-01' },
-            ]),
+            leftJoin: jest.fn().mockReturnValue({
+              where: jest.fn().mockResolvedValue([
+                { id: 'child-1', parent_lot_id: 'parent-1', customer_id: 'cust-abc', weaver_id: 'weav-xyz', quality_id: 'qual-silk', quality_name: 'Silk 100%', lot_id: 'LOT-01' },
+              ]),
+            }),
           }),
         }),
       });
@@ -1717,6 +1733,203 @@ describe('InwardService', () => {
       expect(result[0].customer_id).toBe('cust-abc');
       expect(result[0].children).toHaveLength(1);
       expect(result[0].children[0].quality_id).toBe('qual-silk');
+    });
+  });
+
+  describe('importExcelLots', () => {
+    it('should successfully import valid rows grouped into parent receipts, creating child lots and physical rolls', async () => {
+      // Mock master data verification queries
+      mockDb.select
+        .mockReturnValueOnce({ from: jest.fn().mockReturnValue({ where: jest.fn().mockResolvedValue([{ id: 'cust-1' }]) }) }) // customers
+        .mockReturnValueOnce({ from: jest.fn().mockReturnValue({ where: jest.fn().mockResolvedValue([{ id: 'weav-1' }]) }) }) // weavers
+        .mockReturnValueOnce({ from: jest.fn().mockReturnValue({ where: jest.fn().mockResolvedValue([{ id: 'qual-1' }, { id: 'qual-2' }]) }) }) // qualities
+        .mockReturnValueOnce({ from: jest.fn().mockReturnValue({ where: jest.fn().mockResolvedValue([{ id: 'col-1' }]) }) }) // colors
+        // DB duplicate queries for each row
+        .mockReturnValueOnce({ from: jest.fn().mockReturnValue({ where: jest.fn().mockReturnValue({ limit: jest.fn().mockResolvedValue([]) }) }) })
+        .mockReturnValueOnce({ from: jest.fn().mockReturnValue({ where: jest.fn().mockReturnValue({ limit: jest.fn().mockResolvedValue([]) }) }) });
+
+      const dto = {
+        lots: [
+          {
+            customer_id: 'cust-1',
+            weaver_id: 'weav-1',
+            quality_id: 'qual-1',
+            color_id: 'col-1',
+            challan_number: 'CH-101',
+            lot_number: 'LOT-A1',
+            total_received_meters: '1000.000',
+            received_kg: '250.000',
+            received_takas: 5,
+            glm: '250.00',
+            description: 'Test consignment',
+          },
+          {
+            customer_id: 'cust-1',
+            weaver_id: 'weav-1',
+            quality_id: 'qual-2',
+            challan_number: 'CH-101',
+            lot_number: 'LOT-A2',
+            total_received_meters: '500.000',
+            received_takas: 2,
+          },
+        ],
+      };
+
+      const result = await service.importExcelLots(dto as any, 'user-uuid');
+
+      expect(result.success).toBe(true);
+      expect(result.importedLotsCount).toBe(2);
+      expect(result.receiptsCount).toBe(1);
+      expect(result.rollsCount).toBe(7); // 5 + 2 rolls
+      expect(mockAuditService.logTx).toHaveBeenCalled();
+    });
+
+    it('should throw BadRequestException if lots array is empty', async () => {
+      await expect(service.importExcelLots({ lots: [] }, 'user-uuid')).rejects.toThrow(BadRequestException);
+    });
+
+    it('should throw BadRequestException if customer_id is missing on any row', async () => {
+      const dto = {
+        lots: [
+          {
+            customer_id: '',
+            quality_id: 'qual-1',
+            total_received_meters: '100.000',
+            received_takas: 2,
+          },
+        ],
+      };
+      await expect(service.importExcelLots(dto as any, 'user-uuid')).rejects.toThrow(BadRequestException);
+    });
+
+    it('should throw BadRequestException if total_received_meters is zero or negative', async () => {
+      const dto = {
+        lots: [
+          {
+            customer_id: 'cust-1',
+            quality_id: 'qual-1',
+            total_received_meters: '0.000',
+            received_takas: 2,
+          },
+        ],
+      };
+      await expect(service.importExcelLots(dto as any, 'user-uuid')).rejects.toThrow(BadRequestException);
+    });
+
+    it('should throw BadRequestException if received_takas is invalid', async () => {
+      const dto = {
+        lots: [
+          {
+            customer_id: 'cust-1',
+            quality_id: 'qual-1',
+            total_received_meters: '100.000',
+            received_takas: 0,
+          },
+        ],
+      };
+      await expect(service.importExcelLots(dto as any, 'user-uuid')).rejects.toThrow(BadRequestException);
+    });
+
+    it('should throw BadRequestException if customer does not exist in master data', async () => {
+      mockDb.select.mockReturnValueOnce({
+        from: jest.fn().mockReturnValue({
+          where: jest.fn().mockResolvedValue([]), // customer not found
+        }),
+      });
+
+      const dto = {
+        lots: [
+          {
+            customer_id: 'non-existent-cust',
+            quality_id: 'qual-1',
+            total_received_meters: '100.000',
+            received_takas: 2,
+          },
+        ],
+      };
+
+      await expect(service.importExcelLots(dto as any, 'user-uuid')).rejects.toThrow(BadRequestException);
+    });
+
+    it('should throw ConflictException on intra-file duplicate (same customer, challan, lot number)', async () => {
+      const dto = {
+        lots: [
+          {
+            customer_id: 'cust-1',
+            quality_id: 'qual-1',
+            challan_number: 'CH-99',
+            lot_number: 'L-1',
+            total_received_meters: '100.000',
+            received_takas: 2,
+          },
+          {
+            customer_id: 'cust-1',
+            quality_id: 'qual-2',
+            challan_number: 'CH-99',
+            lot_number: 'L-1',
+            total_received_meters: '200.000',
+            received_takas: 4,
+          },
+        ],
+      };
+
+      await expect(service.importExcelLots(dto as any, 'user-uuid')).rejects.toThrow(ConflictException);
+    });
+
+    it('should throw ConflictException on database duplicate (same customer, challan, lot number already in DB)', async () => {
+      mockDb.select
+        .mockReturnValueOnce({ from: jest.fn().mockReturnValue({ where: jest.fn().mockResolvedValue([{ id: 'cust-1' }]) }) }) // customers
+        .mockReturnValueOnce({ from: jest.fn().mockReturnValue({ where: jest.fn().mockResolvedValue([{ id: 'qual-1' }]) }) }) // qualities
+        // DB duplicate query finds an existing lot
+        .mockReturnValueOnce({ from: jest.fn().mockReturnValue({ where: jest.fn().mockReturnValue({ limit: jest.fn().mockResolvedValue([{ id: 'existing-id', lot_id: 'LOT-EXISTING' }]) }) }) });
+
+      const dto = {
+        lots: [
+          {
+            customer_id: 'cust-1',
+            quality_id: 'qual-1',
+            challan_number: 'CH-EXISTING',
+            lot_number: 'LOT-EXISTING',
+            total_received_meters: '100.000',
+            received_takas: 2,
+          },
+        ],
+      };
+
+      await expect(service.importExcelLots(dto as any, 'user-uuid')).rejects.toThrow(ConflictException);
+    });
+
+    it('should group rows by customer_id + weaver_id into separate parent receipts within one transaction', async () => {
+      mockDb.select
+        .mockReturnValueOnce({ from: jest.fn().mockReturnValue({ where: jest.fn().mockResolvedValue([{ id: 'cust-A' }, { id: 'cust-B' }]) }) })
+        .mockReturnValueOnce({ from: jest.fn().mockReturnValue({ where: jest.fn().mockResolvedValue([{ id: 'weav-A' }, { id: 'weav-B' }]) }) })
+        .mockReturnValueOnce({ from: jest.fn().mockReturnValue({ where: jest.fn().mockResolvedValue([{ id: 'qual-1' }, { id: 'qual-2' }]) }) })
+        .mockReturnValueOnce({ from: jest.fn().mockReturnValue({ where: jest.fn().mockReturnValue({ limit: jest.fn().mockResolvedValue([]) }) }) })
+        .mockReturnValueOnce({ from: jest.fn().mockReturnValue({ where: jest.fn().mockReturnValue({ limit: jest.fn().mockResolvedValue([]) }) }) });
+
+      const dto = {
+        lots: [
+          {
+            customer_id: 'cust-A',
+            weaver_id: 'weav-A',
+            quality_id: 'qual-1',
+            total_received_meters: '500.000',
+            received_takas: 5,
+          },
+          {
+            customer_id: 'cust-B',
+            weaver_id: 'weav-B',
+            quality_id: 'qual-2',
+            total_received_meters: '800.000',
+            received_takas: 8,
+          },
+        ],
+      };
+
+      const result = await service.importExcelLots(dto as any, 'user-uuid');
+      expect(result.receiptsCount).toBe(2);
+      expect(result.importedLotsCount).toBe(2);
+      expect(result.rollsCount).toBe(13);
     });
   });
 });

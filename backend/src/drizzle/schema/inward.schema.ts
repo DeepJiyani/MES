@@ -1,4 +1,4 @@
-import { pgTable, uuid, varchar, numeric, timestamp, integer } from 'drizzle-orm/pg-core';
+import { pgTable, uuid, varchar, numeric, timestamp, integer, text } from 'drizzle-orm/pg-core';
 import { customers, weavers, qualities, colors } from './masters.schema';
 import { users } from './security.schema';
 
@@ -14,6 +14,9 @@ export const inward_lots = pgTable('inward_lots', {
   customer_id: uuid('customer_id').references(() => customers.id),
   weaver_id: uuid('weaver_id').references(() => weavers.id),
   quality_id: uuid('quality_id').references(() => qualities.id),
+  color_id: uuid('color_id').references(() => colors.id),
+  glm: numeric('glm', { precision: 10, scale: 2 }),
+  description: text('description'),
   received_kg: numeric('received_kg', { precision: 14, scale: 3 }),
   received_takas: integer('received_takas'),
   total_received_meters: numeric('total_received_meters', { precision: 14, scale: 3 }),

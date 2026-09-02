@@ -200,6 +200,16 @@ export function InwardDetailView({ id, expectedType }: InwardDetailViewProps) {
                         )}
                       </div>
                       <div className="text-xs text-slate-500 mt-0.5 flex flex-wrap items-center gap-2">
+                        {child.color_name && (
+                          <span className="px-2 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200 font-medium text-[11px]">
+                            Color: {child.color_name}
+                          </span>
+                        )}
+                        {child.glm && (
+                          <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200 font-mono text-[11px]">
+                            GLM: {parseFloat(child.glm).toFixed(2)}
+                          </span>
+                        )}
                         {child.received_kg && (
                           <span>Weight: <strong className="text-slate-900 font-mono">{parseFloat(child.received_kg).toFixed(3)} kg</strong></span>
                         )}
@@ -214,6 +224,7 @@ export function InwardDetailView({ id, expectedType }: InwardDetailViewProps) {
                         )}
                         {child.challan_number && <span className="font-mono text-slate-600">| Challan: {child.challan_number}</span>}
                         {child.lot_number && <span className="font-mono text-slate-600">| Lot: {child.lot_number}</span>}
+                        {child.description && <span className="text-slate-500 italic max-w-xs truncate" title={child.description}>| Note: {child.description}</span>}
                       </div>
                     </div>
                   </div>
