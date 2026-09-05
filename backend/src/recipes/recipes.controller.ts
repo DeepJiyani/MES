@@ -35,7 +35,7 @@ export class RecipesController {
   @Get('recipes/:id')
   @Roles('MILL_MASTER', 'LAB_ASSISTANT', 'PRODUCTION_PLANNER', 'MACHINE_OPERATOR', 'DISPATCH_BILLING')
   findOneRecipe(@Param('id') id: string) {
-    return this.service.findOneRecipe(id);
+    return this.service.findStepsForRecipe(id);
   }
 
   @Post('recipes/:id/duplicate')

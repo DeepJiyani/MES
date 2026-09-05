@@ -1,4 +1,4 @@
-import { IsString, IsBoolean, IsOptional, IsNotEmpty } from 'class-validator';
+import { IsString, IsBoolean, IsOptional, IsNotEmpty, Matches } from 'class-validator';
 
 export class CreateChemicalDto {
   @IsOptional()
@@ -26,6 +26,7 @@ export class CreateChemicalDto {
 
   @IsOptional()
   @IsString()
+  @Matches(/^#[0-9A-Fa-f]{6}$/, { message: 'color_code must be a 6-character hex color code (e.g. #FF0000)' })
   color_code?: string;
 
   @IsOptional()

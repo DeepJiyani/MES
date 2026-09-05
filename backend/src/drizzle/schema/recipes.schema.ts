@@ -1,8 +1,8 @@
-import { pgTable, uuid, varchar, integer, numeric, timestamp, jsonb } from 'drizzle-orm/pg-core';
+import { pgTable, uuid, varchar, integer, numeric, timestamp, jsonb, text } from 'drizzle-orm/pg-core';
 import { sql } from 'drizzle-orm';
 import { customers, weavers, qualities, colors, processes, sub_processes } from './masters.schema';
 import { users } from './security.schema';
-import { lab_trials } from './lab.schema';
+import { lab_trials, lab_trial_processes, lab_trial_operations, lab_trial_instructions } from './lab.schema';
 import { chemicals } from './chemicals.schema';
 
 export const recipes = pgTable('recipes', {
@@ -74,4 +74,42 @@ export const recipe_step_sub_process_chemicals = pgTable('recipe_step_sub_proces
 
 export const recipeStepSubProcesses = recipe_step_sub_processes;
 export const recipeStepSubProcessChemicals = recipe_step_sub_process_chemicals;
+
+export const recipe_processes = pgTable('recipe_processes', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  recipe_id: uuid('recipe_id').references(() => recipes.id, { onDelete: 'cascade' }).notNull(),
+  source_process_id: uuid('source_process_id').references(() => lab_trial_processes.id, { onDelete: 'set null' }),
+  process_id: uuid('process_id').references(() => processes.id).notNull(),
+  sequence_no: integer('sequence_no').notNull(),
+  notes: text('notes'),
+  created_at: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const recipe_operations = pgTable('recipe_operations', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  recipe_process_id: uuid('recipe_process_id').references(() => recipe_processes.id, { onDelete: 'cascade' }).notNull(),
+  source_operation_id: uuid('source_operation_id').references(() => lab_trial_operations.id, { onDelete: 'set null' }),
+  operation_name: varchar('operation_name', { length: 128 }).notNull(),
+  operation_type_id: uuid('operation_type_id').references(() => sub_processes.id),
+  sequence_no: integer('sequence_no').notNull(),
+  notes: text('notes'),
+  created_at: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const recipe_instructions = pgTable('recipe_instructions', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  operation_id: uuid('operation_id').references(() => recipe_operations.id, { onDelete: 'cascade' }).notNull(),
+  source_instruction_id: uuid('source_instruction_id').references(() => lab_trial_instructions.id, { onDelete: 'set null' }),
+  instruction_type: varchar('instruction_type', { length: 64 }).notNull(),
+  sequence_no: integer('sequence_no').notNull(),
+  params: jsonb('params').$type<Record<string, any>>().notNull().default(sql`'{}'::jsonb`),
+  chemical_id: uuid('chemical_id').references(() => chemicals.id),
+  color_id: uuid('color_id').references(() => colors.id),
+  notes: text('notes'),
+  created_at: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const recipeProcesses = recipe_processes;
+export const recipeOperations = recipe_operations;
+export const recipeInstructions = recipe_instructions;
 

@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any */
 "use client";
 
 import React, { useState, useEffect, useRef } from 'react';
@@ -14,24 +15,30 @@ export interface AutocompleteProps {
   value: string;
   onChange: (value: string, selectedOption?: AutocompleteOption | null) => void;
   placeholder?: string;
+  initialLabel?: string;
+  resolveOption?: (id: string) => Promise<AutocompleteOption | null>;
   allLabel?: string;
   allValue?: string;
-  fetchOptions: (searchTerm: string) => Promise<AutocompleteOption[]>;
+  fetchOptions?: (searchTerm: string) => Promise<AutocompleteOption[]>;
   staticOptions?: AutocompleteOption[];
   className?: string;
   disabled?: boolean;
+  size?: 'sm' | 'md';
 }
 
 export function Autocomplete({
   value,
   onChange,
   placeholder = 'Select...',
+  initialLabel,
+  resolveOption,
   allLabel,
   allValue = 'ALL',
   fetchOptions,
   staticOptions = [],
   className = '',
   disabled = false,
+  size = 'md',
 }: AutocompleteProps) {
   const [isOpen, setIsOpen] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
@@ -39,34 +46,67 @@ export function Autocomplete({
   const [options, setOptions] = useState<AutocompleteOption[]>([]);
   const [loading, setLoading] = useState(false);
   const [highlightedIndex, setHighlightedIndex] = useState(-1);
-  const [selectedLabel, setSelectedLabel] = useState<string>('');
+  const [selectedLabel, setSelectedLabel] = useState<string>(initialLabel || '');
 
   const containerRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const dropdownRef = useRef<HTMLDivElement>(null);
 
   // Debounce search input
   useEffect(() => {
     const timer = setTimeout(() => {
       setDebouncedSearch(searchTerm);
-    }, 300);
+    }, 250);
     return () => clearTimeout(timer);
   }, [searchTerm]);
 
-  // Sync selected label with external value resets (e.g. Clear Filters)
+  // Sync initialLabel when provided externally
+  useEffect(() => {
+    if (initialLabel !== undefined) {
+      setSelectedLabel(initialLabel);
+    }
+  }, [initialLabel]);
+
+  // Sync selected label with external value or static options
   useEffect(() => {
     if (value === allValue || !value) {
       setSelectedLabel('');
-    } else {
-      const matchStatic = staticOptions.find((o) => o.id === value);
-      if (matchStatic) {
-        setSelectedLabel(matchStatic.label);
-      }
+      return;
     }
-  }, [value, allValue, staticOptions]);
+
+    // Try static options
+    const matchStatic = staticOptions.find((o) => o.id === value);
+    if (matchStatic) {
+      setSelectedLabel(matchStatic.label + (matchStatic.subLabel ? ` ${matchStatic.subLabel}` : ''));
+      return;
+    }
+
+    // Try already fetched options
+    const matchFetched = options.find((o) => o.id === value);
+    if (matchFetched) {
+      setSelectedLabel(matchFetched.label + (matchFetched.subLabel ? ` ${matchFetched.subLabel}` : ''));
+      return;
+    }
+
+    // If still no label and resolveOption is provided, resolve asynchronously
+    if (!selectedLabel && resolveOption) {
+      let active = true;
+      resolveOption(value).then((opt) => {
+        if (active && opt) {
+          setSelectedLabel(opt.label + (opt.subLabel ? ` ${opt.subLabel}` : ''));
+        }
+      }).catch((err) => {
+        console.error('Failed to resolve option for value:', value, err);
+      });
+      return () => {
+        active = false;
+      };
+    }
+  }, [value, allValue, staticOptions, options, resolveOption, selectedLabel]);
 
   // Fetch options when dropdown opens or debounced search changes
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen || !fetchOptions) return;
 
     let active = true;
     setLoading(true);
@@ -133,7 +173,7 @@ export function Autocomplete({
     onChange(allValue, null);
   };
 
-  // Combine options: [allOption] + filteredStaticOptions + remoteOptions
+  // Combine static options: filtered by debouncedSearch if provided
   const filteredStatic = staticOptions.filter((s) =>
     debouncedSearch.trim()
       ? s.label.toLowerCase().includes(debouncedSearch.toLowerCase()) ||
@@ -141,11 +181,11 @@ export function Autocomplete({
       : true
   );
 
-  const displayList = options;
+  const displayList = fetchOptions ? options : filteredStatic;
   const isSelected = value !== allValue && Boolean(value);
 
   // Keyboard navigation
-  const totalNavigable = (allLabel ? 1 : 0) + filteredStatic.length + displayList.length;
+  const totalNavigable = (allLabel ? 1 : 0) + (fetchOptions ? filteredStatic.length + displayList.length : displayList.length);
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (!isOpen) {
@@ -171,17 +211,29 @@ export function Autocomplete({
         handleSelectAll();
         return;
       }
-      let offset = allLabel ? 1 : 0;
-      if (highlightedIndex >= offset && highlightedIndex < offset + filteredStatic.length) {
-        handleSelect(filteredStatic[highlightedIndex - offset]);
-        return;
-      }
-      offset += filteredStatic.length;
-      if (highlightedIndex >= offset && highlightedIndex < totalNavigable) {
+      const offset = allLabel ? 1 : 0;
+      if (fetchOptions && filteredStatic.length > 0) {
+        if (highlightedIndex >= offset && highlightedIndex < offset + filteredStatic.length) {
+          handleSelect(filteredStatic[highlightedIndex - offset]);
+          return;
+        }
+        const remoteOffset = offset + filteredStatic.length;
+        if (highlightedIndex >= remoteOffset && highlightedIndex < totalNavigable) {
+          handleSelect(displayList[highlightedIndex - remoteOffset]);
+          return;
+        }
+      } else if (highlightedIndex >= offset && highlightedIndex < totalNavigable) {
         handleSelect(displayList[highlightedIndex - offset]);
       }
     }
   };
+
+  const sizeClasses =
+    size === 'sm'
+      ? 'px-2.5 py-1.5 text-xs rounded-lg'
+      : 'px-3 py-2 text-sm rounded-lg';
+
+  const textSizeClass = size === 'sm' ? 'text-xs' : 'text-sm';
 
   return (
     <div ref={containerRef} className={`relative ${className}`}>
@@ -190,14 +242,14 @@ export function Autocomplete({
         onClick={() => {
           if (!isOpen) handleOpen();
         }}
-        className={`w-full border rounded-lg px-2.5 py-1.5 text-xs flex items-center justify-between cursor-pointer transition shadow-xs ${
+        className={`w-full border flex items-center justify-between cursor-pointer transition shadow-xs ${sizeClasses} ${
           isOpen
             ? 'border-blue-500 ring-2 ring-blue-500/20 bg-white'
             : 'border-slate-300 bg-white hover:border-slate-400'
         } ${disabled ? 'opacity-60 cursor-not-allowed bg-slate-50' : ''}`}
       >
         {isOpen ? (
-          <div className="flex items-center gap-1.5 w-full">
+          <div className="flex items-center gap-1.5 w-full min-w-0">
             <Search className="w-3.5 h-3.5 text-slate-400 shrink-0" />
             <input
               ref={inputRef}
@@ -206,20 +258,24 @@ export function Autocomplete({
               onChange={(e) => setSearchTerm(e.target.value)}
               onKeyDown={handleKeyDown}
               placeholder={selectedLabel || allLabel || placeholder}
-              className="w-full bg-transparent text-slate-900 focus:outline-hidden text-xs"
+              className={`w-full bg-transparent text-slate-900 focus:outline-hidden ${textSizeClass}`}
               autoFocus
             />
           </div>
         ) : (
           <div className="flex items-center justify-between w-full min-w-0 pr-1">
-            <span className={`truncate ${isSelected ? 'text-slate-900 font-medium' : 'text-slate-600'}`}>
+            <span
+              className={`truncate ${
+                isSelected ? 'text-slate-900 font-medium' : 'text-slate-500'
+              }`}
+            >
               {selectedLabel || allLabel || placeholder}
             </span>
           </div>
         )}
 
         <div className="flex items-center gap-1 shrink-0 ml-1">
-          {isSelected && !disabled && (
+          {isSelected && !disabled && !isOpen && (
             <button
               type="button"
               onClick={handleClear}
@@ -232,30 +288,43 @@ export function Autocomplete({
           {loading ? (
             <Loader2 className="w-3.5 h-3.5 text-blue-500 animate-spin" />
           ) : (
-            <ChevronDown className={`w-3.5 h-3.5 text-slate-400 transition-transform ${isOpen ? 'rotate-180' : ''}`} />
+            <ChevronDown
+              className={`w-3.5 h-3.5 text-slate-400 transition-transform ${
+                isOpen ? 'rotate-180' : ''
+              }`}
+            />
           )}
         </div>
       </div>
 
       {/* Popover Suggestions Dropdown */}
       {isOpen && (
-        <div className="absolute z-50 left-0 right-0 mt-1 bg-white border border-slate-200 rounded-lg shadow-lg max-h-60 overflow-y-auto py-1 text-xs divide-y divide-slate-100">
+        <div
+          ref={dropdownRef}
+          className="absolute z-50 left-0 right-0 mt-1 bg-white border border-slate-200 rounded-lg shadow-xl max-h-60 overflow-y-auto py-1 text-xs divide-y divide-slate-100 animate-in fade-in zoom-in-95 duration-100"
+        >
           {/* Option: ALL */}
           {allLabel && (
             <button
               type="button"
               onClick={handleSelectAll}
               className={`w-full text-left px-3 py-2 flex items-center justify-between transition cursor-pointer ${
-                value === allValue ? 'bg-blue-50/60 text-blue-700 font-semibold' : 'text-slate-700 hover:bg-slate-50'
+                value === allValue
+                  ? 'bg-blue-50/60 text-blue-700 font-semibold'
+                  : 'text-slate-700 hover:bg-slate-50'
               } ${highlightedIndex === 0 ? 'bg-slate-100' : ''}`}
             >
-              <span>{allLabel}</span>
-              {value === allValue && <span className="text-[10px] text-blue-600 font-mono">Selected</span>}
+              <span className={textSizeClass}>{allLabel}</span>
+              {value === allValue && (
+                <span className="text-[10px] text-blue-600 font-mono">
+                  Selected
+                </span>
+              )}
             </button>
           )}
 
-          {/* Static Options (e.g. UNASSIGNED) */}
-          {filteredStatic.length > 0 && (
+          {/* Static Options when fetchOptions is also active */}
+          {fetchOptions && filteredStatic.length > 0 && (
             <div>
               {filteredStatic.map((item, idx) => {
                 const itemIndex = (allLabel ? 1 : 0) + idx;
@@ -266,18 +335,24 @@ export function Autocomplete({
                     type="button"
                     onClick={() => handleSelect(item)}
                     className={`w-full text-left px-3 py-2 flex items-center justify-between transition cursor-pointer ${
-                      isItemActive ? 'bg-blue-50/60 text-blue-700 font-semibold' : 'text-slate-700 hover:bg-slate-50'
+                      isItemActive
+                        ? 'bg-blue-50/60 text-blue-700 font-semibold'
+                        : 'text-slate-700 hover:bg-slate-50'
                     } ${highlightedIndex === itemIndex ? 'bg-slate-100' : ''}`}
                   >
-                    <span>{item.label}</span>
-                    {isItemActive && <span className="text-[10px] text-blue-600 font-mono">Selected</span>}
+                    <span className={textSizeClass}>{item.label}</span>
+                    {isItemActive && (
+                      <span className="text-[10px] text-blue-600 font-mono">
+                        Selected
+                      </span>
+                    )}
                   </button>
                 );
               })}
             </div>
           )}
 
-          {/* Remote Fetched Options */}
+          {/* Display Options */}
           {loading && displayList.length === 0 ? (
             <div className="p-3 text-center text-slate-400 flex items-center justify-center gap-1.5">
               <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-500" />
@@ -286,7 +361,10 @@ export function Autocomplete({
           ) : displayList.length > 0 ? (
             <div>
               {displayList.map((item, idx) => {
-                const itemIndex = (allLabel ? 1 : 0) + filteredStatic.length + idx;
+                const offset =
+                  (allLabel ? 1 : 0) +
+                  (fetchOptions ? filteredStatic.length : 0);
+                const itemIndex = offset + idx;
                 const isItemActive = value === item.id;
                 return (
                   <button
@@ -294,14 +372,26 @@ export function Autocomplete({
                     type="button"
                     onClick={() => handleSelect(item)}
                     className={`w-full text-left px-3 py-2 flex items-center justify-between transition cursor-pointer ${
-                      isItemActive ? 'bg-blue-50/60 text-blue-700 font-semibold' : 'text-slate-700 hover:bg-slate-50'
+                      isItemActive
+                        ? 'bg-blue-50/60 text-blue-700 font-semibold'
+                        : 'text-slate-700 hover:bg-slate-50'
                     } ${highlightedIndex === itemIndex ? 'bg-slate-100' : ''}`}
                   >
                     <div className="truncate pr-2">
-                      <span className="font-medium text-slate-800">{item.label}</span>
-                      {item.subLabel && <span className="ml-1.5 text-slate-400 font-mono text-[11px]">{item.subLabel}</span>}
+                      <span className={`font-medium text-slate-800 ${textSizeClass}`}>
+                        {item.label}
+                      </span>
+                      {item.subLabel && (
+                        <span className="ml-1.5 text-slate-400 font-mono text-[11px]">
+                          {item.subLabel}
+                        </span>
+                      )}
                     </div>
-                    {isItemActive && <span className="text-[10px] text-blue-600 font-mono shrink-0">Selected</span>}
+                    {isItemActive && (
+                      <span className="text-[10px] text-blue-600 font-mono shrink-0">
+                        Selected
+                      </span>
+                    )}
                   </button>
                 );
               })}
@@ -309,7 +399,9 @@ export function Autocomplete({
           ) : (
             !loading && (
               <div className="p-3 text-center text-slate-400">
-                {debouncedSearch.trim() ? `No results for "${debouncedSearch}"` : 'Type to search records...'}
+                {debouncedSearch.trim()
+                  ? `No results for "${debouncedSearch}"`
+                  : 'Type to search records...'}
               </div>
             )
           )}

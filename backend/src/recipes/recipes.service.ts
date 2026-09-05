@@ -7,7 +7,7 @@ import * as mastersSchema from '../drizzle/schema/masters.schema';
 import * as chemicalsSchema from '../drizzle/schema/chemicals.schema';
 import * as programsSchema from '../drizzle/schema/programs.schema';
 import * as inwardSchema from '../drizzle/schema/inward.schema';
-import { eq, and, or, sql, inArray } from 'drizzle-orm';
+import { eq, and, or, sql, inArray, asc } from 'drizzle-orm';
 import { ApproveTrialDto } from './dto/approve-trial.dto';
 import { RejectTrialDto } from './dto/reject-trial.dto';
 import { DuplicateRecipeDto } from './dto/duplicate-recipe.dto';
@@ -134,14 +134,30 @@ export class RecipesService implements OnModuleInit {
         }
       }
 
-      // 3. Fetch original trial steps
-      const trialSteps = await tx
-        .select()
-        .from(recipesSchema.recipe_steps)
-        .where(eq(recipesSchema.recipe_steps.lab_trial_id, trialId));
+      const isV2 = trial.structure_version === 'v2';
+      let v2Processes: any[] = [];
+      let trialSteps: any[] = [];
 
-      if (trialSteps.length === 0) {
-        throw new BadRequestException('Lab trial must have at least one process step before approval');
+      if (isV2) {
+        v2Processes = await tx
+          .select()
+          .from(labSchema.lab_trial_processes)
+          .where(eq(labSchema.lab_trial_processes.trial_id, trialId))
+          .orderBy(asc(labSchema.lab_trial_processes.sequence_no));
+
+        if (v2Processes.length === 0) {
+          throw new BadRequestException('Lab trial must have at least one main process before approval');
+        }
+      } else {
+        // 3. Fetch original trial steps
+        trialSteps = await tx
+          .select()
+          .from(recipesSchema.recipe_steps)
+          .where(eq(recipesSchema.recipe_steps.lab_trial_id, trialId));
+
+        if (trialSteps.length === 0) {
+          throw new BadRequestException('Lab trial must have at least one process step before approval');
+        }
       }
 
       // 4. Generate recipe_id
@@ -168,89 +184,144 @@ export class RecipesService implements OnModuleInit {
       const recipeResult = await tx.insert(recipesSchema.recipes).values(recipePayload as any).returning();
       const newRecipe = recipeResult[0];
 
-      // 6. Clone steps and chemicals for the new recipe (with lab_trial_id null)
-      for (const step of trialSteps) {
-        const stepPayload = {
-          recipe_id: newRecipe.id,
-          revision_no: 1,
-          sequence_no: step.sequence_no,
-          process_id: step.process_id,
-          temperature_target: step.temperature_target,
-          ramp_rate: step.ramp_rate,
-          dwell_time: step.dwell_time,
-          technical_parameters: step.technical_parameters || [],
-          lab_trial_id: null, // Keep cloned steps attached to recipe_id only
-        };
+      if (isV2) {
+        // 6. Clone v2 hierarchy into recipe_processes -> recipe_operations -> recipe_instructions
+        for (const tp of v2Processes) {
+          const [clonedProc] = await tx
+            .insert(recipesSchema.recipe_processes)
+            .values({
+              recipe_id: newRecipe.id,
+              source_process_id: tp.id,
+              process_id: tp.process_id,
+              sequence_no: tp.sequence_no,
+              notes: tp.notes,
+            })
+            .returning();
 
-        const clonedStepResult = await tx.insert(recipesSchema.recipe_steps).values(stepPayload as any).returning();
-        const clonedStep = clonedStepResult[0];
-
-        // Fetch chemicals for original step
-        const originalChemicals = await tx
-          .select()
-          .from(recipesSchema.recipe_chemicals)
-          .where(eq(recipesSchema.recipe_chemicals.recipe_step_id, step.id));
-
-        for (const chem of (originalChemicals || [])) {
-          const chemPayload = {
-            recipe_step_id: clonedStep.id,
-            chemical_id: chem.chemical_id,
-            dosage: chem.dosage,
-            unit: chem.unit,
-          };
-          await tx.insert(recipesSchema.recipe_chemicals).values(chemPayload as any);
-        }
-
-        // Fetch colors for original step
-        const originalColors = await tx
-          .select()
-          .from(recipesSchema.recipe_colors)
-          .where(eq(recipesSchema.recipe_colors.recipe_step_id, step.id));
-
-        for (const col of (originalColors || [])) {
-          const colPayload = {
-            recipe_step_id: clonedStep.id,
-            color_id: col.color_id,
-            dosage: col.dosage,
-            unit: col.unit,
-          };
-          await tx.insert(recipesSchema.recipe_colors).values(colPayload as any);
-        }
-
-        // Fetch and clone sub-processes for original step
-        const originalSubProcs = await tx
-          .select()
-          .from(recipesSchema.recipe_step_sub_processes)
-          .where(eq(recipesSchema.recipe_step_sub_processes.recipe_step_id, step.id))
-          .orderBy(sql`${recipesSchema.recipe_step_sub_processes.sequence_no} ASC`);
-
-        for (const sp of (originalSubProcs || [])) {
-          const spPayload = {
-            recipe_step_id: clonedStep.id,
-            sub_process_id: sp.sub_process_id || null,
-            sub_process_name: sp.sub_process_name,
-            sequence_no: sp.sequence_no,
-            temperature_target: sp.temperature_target,
-            dwell_time: sp.dwell_time,
-          };
-          const clonedSpRes = await tx.insert(recipesSchema.recipe_step_sub_processes).values(spPayload as any).returning();
-          const clonedSp = clonedSpRes[0];
-
-          const originalSpChems = await tx
+          const operations = await tx
             .select()
-            .from(recipesSchema.recipe_step_sub_process_chemicals)
-            .where(eq(recipesSchema.recipe_step_sub_process_chemicals.sub_process_step_id, sp.id));
+            .from(labSchema.lab_trial_operations)
+            .where(eq(labSchema.lab_trial_operations.trial_process_id, tp.id))
+            .orderBy(asc(labSchema.lab_trial_operations.sequence_no));
 
-          for (const spc of (originalSpChems || [])) {
-            await tx.insert(recipesSchema.recipe_step_sub_process_chemicals).values({
-              sub_process_step_id: clonedSp.id,
-              chemical_id: spc.chemical_id,
-              dosage: spc.dosage,
-              unit: spc.unit,
-            } as any);
+          for (const op of operations) {
+            const [clonedOp] = await tx
+              .insert(recipesSchema.recipe_operations)
+              .values({
+                recipe_process_id: clonedProc.id,
+                source_operation_id: op.id,
+                operation_name: op.operation_name,
+                operation_type_id: op.operation_type_id,
+                sequence_no: op.sequence_no,
+                notes: op.notes,
+              })
+              .returning();
+
+            const instructions = await tx
+              .select()
+              .from(labSchema.lab_trial_instructions)
+              .where(eq(labSchema.lab_trial_instructions.operation_id, op.id))
+              .orderBy(asc(labSchema.lab_trial_instructions.sequence_no));
+
+            for (const inst of instructions) {
+              await tx.insert(recipesSchema.recipe_instructions).values({
+                operation_id: clonedOp.id,
+                source_instruction_id: inst.id,
+                instruction_type: inst.instruction_type,
+                sequence_no: inst.sequence_no,
+                params: inst.params,
+                chemical_id: inst.chemical_id,
+                color_id: inst.color_id,
+                notes: inst.notes,
+              });
+            }
+          }
+        }
+      } else {
+        // 6. Clone steps and chemicals for the new recipe (with lab_trial_id null)
+        for (const step of trialSteps) {
+          const stepPayload = {
+            recipe_id: newRecipe.id,
+            revision_no: 1,
+            sequence_no: step.sequence_no,
+            process_id: step.process_id,
+            temperature_target: step.temperature_target,
+            ramp_rate: step.ramp_rate,
+            dwell_time: step.dwell_time,
+            technical_parameters: step.technical_parameters || [],
+            lab_trial_id: null,
+          };
+
+          const clonedStepResult = await tx.insert(recipesSchema.recipe_steps).values(stepPayload as any).returning();
+          const clonedStep = clonedStepResult[0];
+
+          const originalChemicals = await tx
+            .select()
+            .from(recipesSchema.recipe_chemicals)
+            .where(eq(recipesSchema.recipe_chemicals.recipe_step_id, step.id));
+
+          for (const chem of (originalChemicals || [])) {
+            const chemPayload = {
+              recipe_step_id: clonedStep.id,
+              chemical_id: chem.chemical_id,
+              dosage: chem.dosage,
+              unit: chem.unit,
+            };
+            await tx.insert(recipesSchema.recipe_chemicals).values(chemPayload as any);
+          }
+
+          const originalColors = await tx
+            .select()
+            .from(recipesSchema.recipe_colors)
+            .where(eq(recipesSchema.recipe_colors.recipe_step_id, step.id));
+
+          for (const col of (originalColors || [])) {
+            const colPayload = {
+              recipe_step_id: clonedStep.id,
+              color_id: col.color_id,
+              dosage: col.dosage,
+              unit: col.unit,
+            };
+            await tx.insert(recipesSchema.recipe_colors).values(colPayload as any);
+          }
+
+          const originalSubProcsQuery = tx
+            .select()
+            .from(recipesSchema.recipe_step_sub_processes)
+            .where(eq(recipesSchema.recipe_step_sub_processes.recipe_step_id, step.id));
+          const originalSubProcs = await (originalSubProcsQuery.orderBy
+            ? originalSubProcsQuery.orderBy(sql`${recipesSchema.recipe_step_sub_processes.sequence_no} ASC`)
+            : originalSubProcsQuery);
+
+          for (const sp of (originalSubProcs || [])) {
+            const spPayload = {
+              recipe_step_id: clonedStep.id,
+              sub_process_id: sp.sub_process_id || null,
+              sub_process_name: sp.sub_process_name,
+              sequence_no: sp.sequence_no,
+              temperature_target: sp.temperature_target,
+              dwell_time: sp.dwell_time,
+            };
+            const clonedSpRes = await tx.insert(recipesSchema.recipe_step_sub_processes).values(spPayload as any).returning();
+            const clonedSp = clonedSpRes[0];
+
+            const originalSpChems = await tx
+              .select()
+              .from(recipesSchema.recipe_step_sub_process_chemicals)
+              .where(eq(recipesSchema.recipe_step_sub_process_chemicals.sub_process_step_id, sp.id));
+
+            for (const spc of (originalSpChems || [])) {
+              await tx.insert(recipesSchema.recipe_step_sub_process_chemicals).values({
+                sub_process_step_id: clonedSp.id,
+                chemical_id: spc.chemical_id,
+                dosage: spc.dosage,
+                unit: spc.unit,
+              } as any);
+            }
           }
         }
       }
+
 
       // 7. Update Lab Trial status to APPROVED
       const updatedTrialResult = await tx
@@ -440,7 +511,18 @@ export class RecipesService implements OnModuleInit {
       throw new ConflictException('An active master recipe already exists for this Customer + Weaver + Quality + Color combination');
     }
 
+    const procQuery = this.db
+      .select()
+      .from(recipesSchema.recipe_processes)
+      .where(eq(recipesSchema.recipe_processes.recipe_id, recipeId));
+    const sourceProcesses = await (procQuery.orderBy
+      ? procQuery.orderBy(asc(recipesSchema.recipe_processes.sequence_no))
+      : procQuery);
+
+    const isV2 = Array.isArray(sourceProcesses) && sourceProcesses.length > 0;
+
     return await this.db.transaction(async (tx) => {
+
       const dateStr = this.formatDatePrefix();
       const seqResult = await tx.execute(sql`SELECT 'LAB-' || ${dateStr} || '-' || lpad(nextval('lab_process_id_seq')::text, 4, '0') as code`);
       const firstRow = (seqResult && seqResult[0]) ? (seqResult[0] as any) : null;
@@ -454,6 +536,7 @@ export class RecipesService implements OnModuleInit {
         color_id: colorId,
         target_color: targetColor,
         color_density_percent: colorDensityPercent,
+        structure_version: isV2 ? 'v2' : 'v1',
         lab_assistant_id: userId,
         status: 'PENDING',
       };
@@ -472,6 +555,107 @@ export class RecipesService implements OnModuleInit {
         revision_no: 1,
         status: 'PENDING',
       } as any);
+
+      if (isV2) {
+        for (const sp of sourceProcesses) {
+          const [clonedTrialProc] = await tx
+            .insert(labSchema.lab_trial_processes)
+            .values({
+              trial_id: newTrial.id,
+              process_id: sp.process_id,
+              sequence_no: sp.sequence_no,
+              notes: sp.notes,
+            })
+            .returning();
+
+          const [clonedRecipeProc] = await tx
+            .insert(recipesSchema.recipe_processes)
+            .values({
+              recipe_id: newTrial.id,
+              source_process_id: clonedTrialProc.id,
+              process_id: sp.process_id,
+              sequence_no: sp.sequence_no,
+              notes: sp.notes,
+            })
+            .returning();
+
+          const sourceOperations = await tx
+            .select()
+            .from(recipesSchema.recipe_operations)
+            .where(eq(recipesSchema.recipe_operations.recipe_process_id, sp.id))
+            .orderBy(asc(recipesSchema.recipe_operations.sequence_no));
+
+          for (const so of sourceOperations) {
+            const [clonedTrialOp] = await tx
+              .insert(labSchema.lab_trial_operations)
+              .values({
+                trial_process_id: clonedTrialProc.id,
+                operation_name: so.operation_name,
+                operation_type_id: so.operation_type_id,
+                sequence_no: so.sequence_no,
+                notes: so.notes,
+              })
+              .returning();
+
+            const [clonedRecipeOp] = await tx
+              .insert(recipesSchema.recipe_operations)
+              .values({
+                recipe_process_id: clonedRecipeProc.id,
+                source_operation_id: clonedTrialOp.id,
+                operation_name: so.operation_name,
+                operation_type_id: so.operation_type_id,
+                sequence_no: so.sequence_no,
+                notes: so.notes,
+              })
+              .returning();
+
+            const sourceInstructions = await tx
+              .select()
+              .from(recipesSchema.recipe_instructions)
+              .where(eq(recipesSchema.recipe_instructions.operation_id, so.id))
+              .orderBy(asc(recipesSchema.recipe_instructions.sequence_no));
+
+            for (const si of sourceInstructions) {
+              const [clonedTrialInst] = await tx
+                .insert(labSchema.lab_trial_instructions)
+                .values({
+                  operation_id: clonedTrialOp.id,
+                  instruction_type: si.instruction_type,
+                  sequence_no: si.sequence_no,
+                  params: si.params,
+                  chemical_id: si.chemical_id,
+                  color_id: si.color_id,
+                  notes: si.notes,
+                })
+                .returning();
+
+              await tx.insert(recipesSchema.recipe_instructions).values({
+                operation_id: clonedRecipeOp.id,
+                source_instruction_id: clonedTrialInst.id,
+                instruction_type: si.instruction_type,
+                sequence_no: si.sequence_no,
+                params: si.params,
+                chemical_id: si.chemical_id,
+                color_id: si.color_id,
+                notes: si.notes,
+              });
+            }
+          }
+        }
+
+        await this.auditService.logTx(tx, {
+          userId,
+          action: 'LAB_TRIAL_CREATED',
+          entityType: 'lab_trials',
+          entityId: newTrial.id,
+          newData: {
+            ...newTrial,
+            duplicated_from_recipe_id: sourceRecipe.recipe_id,
+          },
+        });
+
+        return newTrial;
+      }
 
       const clonedSteps: any[] = [];
       for (const step of sourceSteps) {
@@ -769,9 +953,83 @@ export class RecipesService implements OnModuleInit {
       .orderBy(sql`${recipesSchema.recipe_steps.sequence_no} ASC`);
 
     if (steps.length === 0) {
+      let v2Processes: any[] = [];
+      try {
+        const procQuery = this.db
+          .select({
+            id: recipesSchema.recipe_processes.id,
+            recipe_id: recipesSchema.recipe_processes.recipe_id,
+            process_id: recipesSchema.recipe_processes.process_id,
+            sequence_no: recipesSchema.recipe_processes.sequence_no,
+            notes: recipesSchema.recipe_processes.notes,
+            process_name: mastersSchema.processes.process_name,
+            process_code: mastersSchema.processes.process_code,
+            required_machine_class: mastersSchema.processes.required_machine_class,
+          })
+          .from(recipesSchema.recipe_processes)
+          .leftJoin(mastersSchema.processes, eq(recipesSchema.recipe_processes.process_id, mastersSchema.processes.id))
+          .where(eq(recipesSchema.recipe_processes.recipe_id, id));
+        v2Processes = await (procQuery.orderBy ? procQuery.orderBy(asc(recipesSchema.recipe_processes.sequence_no)) : procQuery);
+      } catch {
+        v2Processes = [];
+      }
+
+      if (Array.isArray(v2Processes) && v2Processes.length > 0) {
+        const procIds = v2Processes.map((p) => p.id);
+        const opQuery = this.db
+          .select()
+          .from(recipesSchema.recipe_operations)
+          .where(inArray(recipesSchema.recipe_operations.recipe_process_id, procIds));
+        const operations = await (opQuery.orderBy ? opQuery.orderBy(asc(recipesSchema.recipe_operations.sequence_no)) : opQuery);
+
+        const safeOps = Array.isArray(operations) ? operations : [];
+        const opIds = safeOps.map((o) => o.id);
+        let instructions: any[] = [];
+        if (opIds.length > 0) {
+          const instQuery = this.db
+            .select({
+              id: recipesSchema.recipe_instructions.id,
+              operation_id: recipesSchema.recipe_instructions.operation_id,
+              instruction_type: recipesSchema.recipe_instructions.instruction_type,
+              sequence_no: recipesSchema.recipe_instructions.sequence_no,
+              params: recipesSchema.recipe_instructions.params,
+              chemical_id: recipesSchema.recipe_instructions.chemical_id,
+              color_id: recipesSchema.recipe_instructions.color_id,
+              notes: recipesSchema.recipe_instructions.notes,
+              chemical_name: chemicalsSchema.chemicals.chemical_name,
+              chemical_code: chemicalsSchema.chemicals.chemical_code,
+              color_name: mastersSchema.colors.color_name,
+              color_code: mastersSchema.colors.color_code,
+            })
+            .from(recipesSchema.recipe_instructions)
+            .leftJoin(chemicalsSchema.chemicals, eq(recipesSchema.recipe_instructions.chemical_id, chemicalsSchema.chemicals.id))
+            .leftJoin(mastersSchema.colors, eq(recipesSchema.recipe_instructions.color_id, mastersSchema.colors.id))
+            .where(inArray(recipesSchema.recipe_instructions.operation_id, opIds));
+          instructions = await (instQuery.orderBy ? instQuery.orderBy(asc(recipesSchema.recipe_instructions.sequence_no)) : instQuery);
+        }
+
+        const safeInsts = Array.isArray(instructions) ? instructions : [];
+        const nestedProcesses = v2Processes.map((p) => ({
+          ...p,
+          operations: safeOps
+            .filter((o) => o.recipe_process_id === p.id)
+            .map((o) => ({
+              ...o,
+              instructions: safeInsts.filter((i) => i.operation_id === o.id),
+            })),
+        }));
+
+        return {
+          ...recipeRecord,
+          steps: [],
+          processes: nestedProcesses,
+        };
+      }
+
       return {
         ...recipeRecord,
         steps: [],
+        processes: [],
       };
     }
 
@@ -873,6 +1131,7 @@ export class RecipesService implements OnModuleInit {
           sub_processes: stepSubProcs,
         };
       }),
+      processes: [],
     };
   }
 

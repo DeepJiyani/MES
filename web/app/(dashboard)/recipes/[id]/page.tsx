@@ -135,14 +135,126 @@ export default function MasterRecipeDetailPage() {
       {/* Cloned Process Steps & Chemicals List */}
       <div className="bg-white rounded-lg shadow border border-slate-200 p-6 space-y-6">
         <div className="border-b pb-4">
-          <h2 className="text-lg font-bold text-slate-900 flex items-center gap-2">
-            <Layers className="w-5 h-5 text-emerald-600" />
-            Approved Recipe Process Steps ({recipe.steps?.length || 0})
-          </h2>
-          <p className="text-xs text-slate-500">Immutable cloned steps and chemical dosings attached to this master recipe revision</p>
+          <div className="flex items-center justify-between">
+            <div>
+              <h2 className="text-lg font-bold text-slate-900 flex items-center gap-2">
+                <Layers className="w-5 h-5 text-emerald-600" />
+                {recipe.processes && recipe.processes.length > 0
+                  ? `Approved Recipe Process Route (${recipe.processes.length} Processes)`
+                  : `Approved Recipe Process Steps (${recipe.steps?.length || 0})`}
+              </h2>
+              <p className="text-xs text-slate-500">
+                {recipe.processes && recipe.processes.length > 0
+                  ? 'Immutable cloned Main Processes, Operations, and Action Instructions attached to this master recipe revision'
+                  : 'Immutable cloned steps and chemical dosings attached to this master recipe revision'}
+              </p>
+            </div>
+            {recipe.processes && recipe.processes.length > 0 && (
+              <span className="px-2.5 py-1 text-xs font-semibold rounded-full bg-emerald-100 text-emerald-800 border border-emerald-300">
+                v2 Hierarchy
+              </span>
+            )}
+          </div>
         </div>
 
-        {!recipe.steps || recipe.steps.length === 0 ? (
+        {recipe.processes && recipe.processes.length > 0 ? (
+          <div className="space-y-6">
+            {recipe.processes.map((proc: any, pIdx: number) => (
+              <div key={proc.id} className="border border-slate-200 rounded-xl p-5 bg-slate-50 space-y-4">
+                <div className="flex items-center justify-between pb-3 border-b border-slate-200">
+                  <div className="flex items-center gap-3">
+                    <span className="w-7 h-7 bg-emerald-700 text-white rounded-lg flex items-center justify-center text-xs font-bold shrink-0">
+                      {pIdx + 1}
+                    </span>
+                    <div>
+                      <span className="font-bold text-slate-900 text-base">
+                        {proc.process_name || proc.process_code || `Process ${proc.process_id}`}
+                      </span>
+                      {proc.process_code && (
+                        <span className="ml-2 font-mono text-xs text-slate-500">({proc.process_code})</span>
+                      )}
+                      {proc.required_machine_class && (
+                        <span className="ml-2 text-[11px] font-mono font-semibold px-2 py-0.5 rounded bg-white text-slate-700 border border-slate-200">
+                          {proc.required_machine_class}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                  <span className="text-xs font-medium text-slate-500">
+                    {proc.operations?.length || 0} Operation{proc.operations?.length === 1 ? '' : 's'}
+                  </span>
+                </div>
+
+                {proc.notes && (
+                  <p className="text-xs text-slate-600 italic bg-white p-2.5 rounded border border-slate-200">
+                    {proc.notes}
+                  </p>
+                )}
+
+                <div className="space-y-3 pl-2 sm:pl-4 border-l-2 border-emerald-300">
+                  {(!proc.operations || proc.operations.length === 0) ? (
+                    <p className="text-xs text-slate-400">No operations defined.</p>
+                  ) : (
+                    proc.operations.map((op: any, oIdx: number) => (
+                      <div key={op.id} className="bg-white rounded-lg p-4 border border-slate-200 shadow-2xs space-y-3">
+                        <div className="flex items-center justify-between">
+                          <span className="font-semibold text-slate-900 text-sm">
+                            {oIdx + 1}. {op.operation_name}
+                          </span>
+                          <span className="text-xs text-slate-500">
+                            {op.instructions?.length || 0} Action{op.instructions?.length === 1 ? '' : 's'}
+                          </span>
+                        </div>
+
+                        {op.notes && (
+                          <p className="text-xs text-slate-500 italic">{op.notes}</p>
+                        )}
+
+                        {op.instructions && op.instructions.length > 0 && (
+                          <div className="space-y-1.5 pt-1">
+                            {op.instructions.map((inst: any, iIdx: number) => (
+                              <div
+                                key={inst.id}
+                                className="flex flex-wrap items-center justify-between gap-2 p-2 rounded bg-slate-50 border border-slate-100 text-xs"
+                              >
+                                <div className="flex items-center gap-2 flex-wrap">
+                                  <span className="font-mono text-slate-400 text-[11px]">#{iIdx + 1}</span>
+                                  <span className="px-2 py-0.5 rounded font-semibold text-[10px] bg-slate-200 text-slate-800">
+                                    {inst.instruction_type.replace(/_/g, ' ')}
+                                  </span>
+                                  {inst.chemical_name && (
+                                    <span className="font-medium text-emerald-800">
+                                      Chemical: <strong>{inst.chemical_name}</strong>
+                                    </span>
+                                  )}
+                                  {inst.color_name && (
+                                    <span className="font-medium text-purple-800">
+                                      Color: <strong>{inst.color_name}</strong>
+                                    </span>
+                                  )}
+                                  {inst.params && Object.keys(inst.params).length > 0 && (
+                                    <span className="text-slate-600 font-mono">
+                                      {Object.entries(inst.params)
+                                        .map(([k, v]) => `${k.replace(/_/g, ' ')}: ${v}`)
+                                        .join(' | ')}
+                                    </span>
+                                  )}
+                                </div>
+                                {inst.notes && (
+                                  <span className="text-slate-500 italic text-[11px]">{inst.notes}</span>
+                                )}
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : !recipe.steps || recipe.steps.length === 0 ? (
           <p className="text-sm text-slate-400 py-8 text-center">No steps attached to this recipe.</p>
         ) : (
           <div className="space-y-4">

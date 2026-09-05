@@ -24,6 +24,8 @@ import { useAuth } from '@/lib/auth/AuthContext';
 import { AddNewButton } from '@/components/ui/AddNewButton';
 import { useFormStatePreservation } from '@/lib/hooks/useFormStatePreservation';
 import { PARAMETER_MAP } from '@/lib/process-parameters.catalog';
+import { ProcessBuilder } from '@/components/lab/ProcessBuilder';
+import { LabTrialAttachments } from '@/components/lab/LabTrialAttachments';
 
 const DEFAULT_CHEMICAL_DOSING_UNITS = ['%', 'ml/Kg', 'ml/ml', 'g/L', 'KG', 'kg', 'L', 'mL'];
 
@@ -148,8 +150,8 @@ function LabTrialDetailContent() {
   const [rejectReason, setRejectReason] = useState('');
   const [showRejectModal, setShowRejectModal] = useState(false);
 
-  const fetchTrialData = useCallback(() => {
-    setLoading(true);
+  const fetchTrialData = useCallback((silent = false) => {
+    if (!silent) setLoading(true);
     api.get(`/lab-trials/${id}`)
       .then((res: any) => {
         setTrial(res.data);
@@ -161,7 +163,9 @@ function LabTrialDetailContent() {
       .catch((err: any) => {
         setError(err.response?.data?.message || 'Failed to load lab trial detail');
       })
-      .finally(() => setLoading(false));
+      .finally(() => {
+        if (!silent) setLoading(false);
+      });
   }, [id]);
 
   const handleRestoreLabTrialForm = useCallback((restored: any) => {
@@ -221,6 +225,8 @@ function LabTrialDetailContent() {
   const isApproved = trial && trial.status === 'APPROVED';
   // Pending is frozen for editing. Approved is read-only. Draft and Rejected are editable.
   const canEdit = Boolean(!isApproved && !isPending && (isMillMaster || isLabAssistant));
+  const isV2 = Boolean(trial && trial.structure_version === 'v2');
+  const hasStepsOrV2 = Boolean(isV2 || (trial && trial.steps && trial.steps.length > 0));
 
   useEffect(() => {
     if (id) {
@@ -888,8 +894,8 @@ function LabTrialDetailContent() {
       return;
     }
 
-    if (!trial.steps || trial.steps.length === 0) {
-      setError('Please add at least one Process Step before sending for approval.');
+    if (!hasStepsOrV2) {
+      setError('Please add at least one Process Step or Main Process before sending for approval.');
       return;
     }
 
@@ -974,7 +980,7 @@ function LabTrialDetailContent() {
             <button
               type="button"
               onClick={handleSendForApproval}
-              disabled={resubmitting || !trial.steps || trial.steps.length === 0}
+              disabled={resubmitting || !hasStepsOrV2}
               className="px-4 py-1.5 bg-blue-600 text-white rounded text-xs font-bold hover:bg-blue-700 transition flex items-center gap-1.5 shadow-sm disabled:opacity-50"
             >
               {resubmitting ? 'Submitting...' : 'Send for Approval'}
@@ -984,7 +990,7 @@ function LabTrialDetailContent() {
             <button
               type="button"
               onClick={handleApprove}
-              disabled={approvalSubmitting || !trial.steps || trial.steps.length === 0}
+              disabled={approvalSubmitting || !hasStepsOrV2}
               className="px-4 py-1.5 bg-emerald-600 text-white rounded text-xs font-bold hover:bg-emerald-700 transition flex items-center gap-1.5 shadow-sm disabled:opacity-50"
             >
               {approvalSubmitting ? 'Finalizing...' : '✔ Approve & Generate Recipe'}
@@ -994,7 +1000,7 @@ function LabTrialDetailContent() {
             <button
               type="button"
               onClick={handleSendForApproval}
-              disabled={resubmitting || !trial.steps || trial.steps.length === 0}
+              disabled={resubmitting || !hasStepsOrV2}
               className="px-4 py-1.5 bg-purple-600 text-white rounded text-xs font-bold hover:bg-purple-700 transition flex items-center gap-1.5 shadow-sm disabled:opacity-50"
             >
               <RotateCcw className="w-3.5 h-3.5" />
@@ -1005,7 +1011,7 @@ function LabTrialDetailContent() {
             <button
               type="button"
               onClick={handleApprove}
-              disabled={approvalSubmitting || !trial.steps || trial.steps.length === 0}
+              disabled={approvalSubmitting || !hasStepsOrV2}
               className="px-4 py-1.5 bg-emerald-600 text-white rounded text-xs font-bold hover:bg-emerald-700 transition flex items-center gap-1.5 shadow-sm disabled:opacity-50"
             >
               {approvalSubmitting ? 'Finalizing...' : '✔ Approve & Generate Recipe'}
@@ -1067,7 +1073,7 @@ function LabTrialDetailContent() {
               <button
                 type="button"
                 onClick={handleApprove}
-                disabled={approvalSubmitting || !trial.steps || trial.steps.length === 0}
+                disabled={approvalSubmitting || !hasStepsOrV2}
                 className="px-5 py-2.5 bg-emerald-600 text-white rounded-lg text-sm font-bold hover:bg-emerald-700 transition shadow flex items-center gap-2 disabled:opacity-50"
               >
                 {approvalSubmitting ? 'Finalizing...' : '✔ Approve & Generate Recipe'}
@@ -1076,7 +1082,7 @@ function LabTrialDetailContent() {
               <button
                 type="button"
                 onClick={handleSendForApproval}
-                disabled={resubmitting || !trial.steps || trial.steps.length === 0}
+                disabled={resubmitting || !hasStepsOrV2}
                 className="px-5 py-2.5 bg-blue-600 text-white rounded-lg text-sm font-bold hover:bg-blue-700 transition shadow flex items-center gap-2 disabled:opacity-50"
               >
                 {resubmitting ? 'Submitting...' : 'Send for Approval'}
@@ -1112,7 +1118,7 @@ function LabTrialDetailContent() {
                 <button
                   type="button"
                   onClick={handleApprove}
-                  disabled={approvalSubmitting || !trial.steps || trial.steps.length === 0}
+                  disabled={approvalSubmitting || !hasStepsOrV2}
                   className="px-5 py-2.5 bg-emerald-600 text-white rounded-lg text-sm font-bold hover:bg-emerald-700 transition shadow flex items-center gap-2 disabled:opacity-50"
                 >
                   {approvalSubmitting ? 'Finalizing...' : '✔ Approve & Generate Recipe'}
@@ -1121,7 +1127,7 @@ function LabTrialDetailContent() {
                 <button
                   type="button"
                   onClick={handleSendForApproval}
-                  disabled={resubmitting || !trial.steps || trial.steps.length === 0}
+                  disabled={resubmitting || !hasStepsOrV2}
                   className="px-5 py-2.5 bg-purple-600 text-white rounded-lg text-sm font-bold hover:bg-purple-700 transition shadow flex items-center gap-2 disabled:opacity-50"
                 >
                   <RotateCcw className="w-4 h-4" />
@@ -1216,8 +1222,14 @@ function LabTrialDetailContent() {
         </div>
       )}
 
-      {/* Process Steps & Chemicals Builder */}
-      <div className="bg-white rounded-lg shadow border border-slate-200 p-6 space-y-6">
+      {/* Process Route Section */}
+      {isV2 ? (
+        <ProcessBuilder
+          trialId={trial.id}
+          status={trial.status}
+        />
+      ) : (
+        <div className="bg-white rounded-lg shadow border border-slate-200 p-6 space-y-6">
         <div className="flex justify-between items-center border-b pb-4">
           <div>
             <h2 className="text-lg font-bold text-slate-900 flex items-center gap-2">
@@ -1534,6 +1546,13 @@ function LabTrialDetailContent() {
           </div>
         )}
       </div>
+      )}
+
+      {/* Dedicated Trial-Level Attachments Section */}
+      <LabTrialAttachments
+        trialId={trial.id}
+        trialStatus={trial.status}
+      />
 
       {/* Modal: Edit Basic Details */}
       {showEditBasicModal && (
@@ -1728,7 +1747,7 @@ function LabTrialDetailContent() {
       )}
 
       {/* Modal: Add or Edit Step with Dynamic Process Parameters */}
-      {showStepModal && (
+      {!isV2 && showStepModal && (
         <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
           <div className="bg-white rounded-lg p-6 max-w-lg w-full space-y-4 max-h-[90vh] overflow-y-auto">
             <div className="flex justify-between items-center border-b pb-3">
@@ -2502,7 +2521,7 @@ function LabTrialDetailContent() {
 
 
       {/* Modal: Add Chemical */}
-      {showChemicalModal && (
+      {!isV2 && showChemicalModal && (
         <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
           <div className="bg-white rounded-lg p-6 max-w-md w-full space-y-4">
             <div className="flex justify-between items-center border-b pb-3">

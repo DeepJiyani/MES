@@ -193,37 +193,21 @@ describe('RecipesService', () => {
         chain.leftJoin = jest.fn().mockImplementation(() => chain);
         chain.where = jest.fn().mockImplementation(() => {
           let res: any[] = [];
-          if (selectCallCount === 1) res = [
-            {
-              id: 'mock-recipe-uuid',
-              recipe_id: 'REC-20260812-0001',
-              customer_id: 'cust-uuid',
-              weaver_id: 'weaver-uuid',
-              quality_id: 'qual-uuid',
-              color_id: 'color-uuid',
-              status: 'ACTIVE',
-            },
-          ];
-          if (selectCallCount === 2) res = [
-            {
-              id: 'step-1-uuid',
-              sequence_no: 1,
-              process_id: 'proc-uuid-1',
-              temperature_target: '90.0',
-              ramp_rate: '2.0',
-              dwell_time: '30.0',
-            },
-          ];
-          if (selectCallCount === 3) res = [
-            {
-              id: 'chem-1',
-              recipe_step_id: 'step-1-uuid',
-              chemical_id: 'chem-uuid-1',
-              dosage: '3.500',
-              unit: 'g/L',
-            },
-          ];
-          if (selectCallCount === 4) res = []; // active recipe check
+          if (selectCallCount === 1) {
+            res = [
+              {
+                id: 'mock-recipe-uuid',
+                recipe_id: 'REC-20260812-0001',
+                customer_id: 'cust-uuid',
+                weaver_id: 'weaver-uuid',
+                quality_id: 'qual-uuid',
+                color_id: 'color-uuid',
+                status: 'ACTIVE',
+              },
+            ];
+          } else {
+            res = []; // active recipe check and process check
+          }
           const ret = [...res];
           (ret as any).orderBy = jest.fn().mockReturnValue(ret);
           return ret;

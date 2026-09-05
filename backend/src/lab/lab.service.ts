@@ -6,7 +6,7 @@ import * as recipesSchema from '../drizzle/schema/recipes.schema';
 import * as mastersSchema from '../drizzle/schema/masters.schema';
 import * as chemicalsSchema from '../drizzle/schema/chemicals.schema';
 import * as auditSchema from '../drizzle/schema/audit.schema';
-import { eq, and, or, sql, inArray, desc } from 'drizzle-orm';
+import { eq, and, or, sql, inArray, desc, asc } from 'drizzle-orm';
 import { CreateLabTrialDto } from './dto/create-lab-trial.dto';
 import { UpdateLabTrialDto } from './dto/update-lab-trial.dto';
 import { CreateTrialStepDto } from './dto/create-trial-step.dto';
@@ -14,6 +14,7 @@ import { UpdateTrialStepDto } from './dto/update-trial-step.dto';
 import { CreateStepChemicalDto } from './dto/create-step-chemical.dto';
 import { CreateStepColorDto } from './dto/create-step-color.dto';
 import { DuplicateTrialDto } from './dto/duplicate-trial.dto';
+import { INSTRUCTION_TYPE_CATALOG } from './instruction-types.catalog';
 import { AuditService } from '../audit/audit.service';
 import { PaginationQueryDto } from '../common/dto/pagination.dto';
 import { getPaginationParams, buildPaginatedResult } from '../common/utils/pagination.util';
@@ -157,6 +158,7 @@ export class LabService implements OnModuleInit {
           color_density_percent: densityStr,
           gsm: createDto.gsm ? String(createDto.gsm) : null,
           glm: createDto.glm ? String(createDto.glm) : null,
+          structure_version: 'v2',
           lab_assistant_id: userId,
           status: 'DRAFT',
           approved_by: null,
@@ -413,35 +415,101 @@ export class LabService implements OnModuleInit {
     // Validation before submission
     const missing: string[] = [];
     if (!trial.quality_id) missing.push('Fabric Quality');
-    if (!trial.steps || !Array.isArray(trial.steps) || trial.steps.length === 0) {
-      missing.push('At least one Process Step');
-    } else {
-      for (let i = 0; i < trial.steps.length; i++) {
-        const s = trial.steps[i];
-        if (!s.process_id) {
-          missing.push(`Process operation on Step #${i + 1}`);
+
+    if (trial.structure_version === 'v2') {
+      const v2Processes = await this.db
+        .select()
+        .from(labSchema.lab_trial_processes)
+        .where(eq(labSchema.lab_trial_processes.trial_id, trialId))
+        .orderBy(asc(labSchema.lab_trial_processes.sequence_no));
+
+      if (!v2Processes.length) {
+        missing.push('At least one Main Process');
+      } else {
+        const processIds = v2Processes.map((p) => p.id);
+        const operations = await this.db
+          .select()
+          .from(labSchema.lab_trial_operations)
+          .where(inArray(labSchema.lab_trial_operations.trial_process_id, processIds))
+          .orderBy(asc(labSchema.lab_trial_operations.sequence_no));
+
+        for (let pIdx = 0; pIdx < v2Processes.length; pIdx++) {
+          const proc = v2Processes[pIdx];
+          const procOps = operations.filter((o) => o.trial_process_id === proc.id);
+          if (!procOps.length) {
+            missing.push(`At least one Operation in Main Process #${pIdx + 1}`);
+          }
         }
-        if (s.chemicals && Array.isArray(s.chemicals)) {
-          for (let j = 0; j < s.chemicals.length; j++) {
-            const c = s.chemicals[j];
-            const dosageNum = parseFloat(c.dosage);
-            if (!c.chemical_id || isNaN(dosageNum) || dosageNum <= 0 || !c.unit) {
-              missing.push(`Valid chemical and dosage on Step #${i + 1} chemical #${j + 1}`);
+
+        const operationIds = operations.map((o) => o.id);
+        let instructions: any[] = [];
+        if (operationIds.length) {
+          instructions = await this.db
+            .select()
+            .from(labSchema.lab_trial_instructions)
+            .where(inArray(labSchema.lab_trial_instructions.operation_id, operationIds))
+            .orderBy(asc(labSchema.lab_trial_instructions.sequence_no));
+        }
+
+        for (const op of operations) {
+          const opInsts = instructions.filter((i) => i.operation_id === op.id);
+          if (!opInsts.length) {
+            missing.push(`At least one Instruction in Operation "${op.operation_name}"`);
+          } else {
+            for (let iIdx = 0; iIdx < opInsts.length; iIdx++) {
+              const inst = opInsts[iIdx];
+              const def = INSTRUCTION_TYPE_CATALOG[inst.instruction_type];
+              if (!def) {
+                missing.push(`Valid instruction type on Operation "${op.operation_name}" instruction #${iIdx + 1}`);
+              } else {
+                const params = (inst.params as Record<string, any>) || {};
+                for (const reqParam of def.requiredParams) {
+                  if (params[reqParam] === undefined || params[reqParam] === null || String(params[reqParam]).trim() === '') {
+                    missing.push(`Parameter "${reqParam}" on Operation "${op.operation_name}" instruction #${iIdx + 1}`);
+                  }
+                }
+                if (def.requiresChemicalId && !inst.chemical_id) {
+                  missing.push(`Chemical assignment on Operation "${op.operation_name}" instruction #${iIdx + 1}`);
+                }
+                if (def.requiresColorId && !inst.color_id) {
+                  missing.push(`Color assignment on Operation "${op.operation_name}" instruction #${iIdx + 1}`);
+                }
+              }
             }
           }
         }
-        if (s.sub_processes && Array.isArray(s.sub_processes)) {
-          for (let k = 0; k < s.sub_processes.length; k++) {
-            const sp = s.sub_processes[k];
-            if (!sp.sub_process_name || !sp.sub_process_name.trim()) {
-              missing.push(`Sub-process name on Step #${i + 1} sub-process #${k + 1}`);
+      }
+    } else {
+      if (!trial.steps || !Array.isArray(trial.steps) || trial.steps.length === 0) {
+        missing.push('At least one Process Step');
+      } else {
+        for (let i = 0; i < trial.steps.length; i++) {
+          const s = trial.steps[i];
+          if (!s.process_id) {
+            missing.push(`Process operation on Step #${i + 1}`);
+          }
+          if (s.chemicals && Array.isArray(s.chemicals)) {
+            for (let j = 0; j < s.chemicals.length; j++) {
+              const c = s.chemicals[j];
+              const dosageNum = parseFloat(c.dosage);
+              if (!c.chemical_id || isNaN(dosageNum) || dosageNum <= 0 || !c.unit) {
+                missing.push(`Valid chemical and dosage on Step #${i + 1} chemical #${j + 1}`);
+              }
             }
-            if (sp.chemicals && Array.isArray(sp.chemicals)) {
-              for (let j = 0; j < sp.chemicals.length; j++) {
-                const c = sp.chemicals[j];
-                const dosageNum = parseFloat(c.dosage);
-                if (!c.chemical_id || isNaN(dosageNum) || dosageNum <= 0 || !c.unit) {
-                  missing.push(`Valid chemical and dosage on Step #${i + 1} sub-process "${sp.sub_process_name}" chemical #${j + 1}`);
+          }
+          if (s.sub_processes && Array.isArray(s.sub_processes)) {
+            for (let k = 0; k < s.sub_processes.length; k++) {
+              const sp = s.sub_processes[k];
+              if (!sp.sub_process_name || !sp.sub_process_name.trim()) {
+                missing.push(`Sub-process name on Step #${i + 1} sub-process #${k + 1}`);
+              }
+              if (sp.chemicals && Array.isArray(sp.chemicals)) {
+                for (let j = 0; j < sp.chemicals.length; j++) {
+                  const c = sp.chemicals[j];
+                  const dosageNum = parseFloat(c.dosage);
+                  if (!c.chemical_id || isNaN(dosageNum) || dosageNum <= 0 || !c.unit) {
+                    missing.push(`Valid chemical and dosage on Step #${i + 1} sub-process "${sp.sub_process_name}" chemical #${j + 1}`);
+                  }
                 }
               }
             }
@@ -547,6 +615,7 @@ export class LabService implements OnModuleInit {
       const firstRow = (seqResult && seqResult[0]) ? (seqResult[0] as any) : null;
       const generatedLabProcessId = firstRow?.code || `LAB-${dateStr}-0001`;
 
+      const isV2 = sourceTrial.structure_version === 'v2';
       const trialPayload = {
         lab_process_id: generatedLabProcessId,
         customer_id: customerId,
@@ -557,12 +626,83 @@ export class LabService implements OnModuleInit {
         color_density_percent: colorDensityPercent,
         gsm,
         glm,
+        structure_version: isV2 ? 'v2' : 'v1',
         lab_assistant_id: userId,
         status: 'DRAFT',
       };
 
       const newTrialRes = await tx.insert(labSchema.lab_trials).values(trialPayload as any).returning();
       const newTrial = newTrialRes[0];
+
+      if (isV2) {
+        const sourceProcesses = await tx
+          .select()
+          .from(labSchema.lab_trial_processes)
+          .where(eq(labSchema.lab_trial_processes.trial_id, trialId))
+          .orderBy(asc(labSchema.lab_trial_processes.sequence_no));
+
+        for (const sp of sourceProcesses) {
+          const [clonedProc] = await tx
+            .insert(labSchema.lab_trial_processes)
+            .values({
+              trial_id: newTrial.id,
+              process_id: sp.process_id,
+              sequence_no: sp.sequence_no,
+              notes: sp.notes,
+            })
+            .returning();
+
+          const sourceOperations = await tx
+            .select()
+            .from(labSchema.lab_trial_operations)
+            .where(eq(labSchema.lab_trial_operations.trial_process_id, sp.id))
+            .orderBy(asc(labSchema.lab_trial_operations.sequence_no));
+
+          for (const so of sourceOperations) {
+            const [clonedOp] = await tx
+              .insert(labSchema.lab_trial_operations)
+              .values({
+                trial_process_id: clonedProc.id,
+                operation_name: so.operation_name,
+                operation_type_id: so.operation_type_id,
+                sequence_no: so.sequence_no,
+                notes: so.notes,
+              })
+              .returning();
+
+            const sourceInstructions = await tx
+              .select()
+              .from(labSchema.lab_trial_instructions)
+              .where(eq(labSchema.lab_trial_instructions.operation_id, so.id))
+              .orderBy(asc(labSchema.lab_trial_instructions.sequence_no));
+
+            for (const si of sourceInstructions) {
+              await tx.insert(labSchema.lab_trial_instructions).values({
+                operation_id: clonedOp.id,
+                instruction_type: si.instruction_type,
+                sequence_no: si.sequence_no,
+                params: si.params,
+                chemical_id: si.chemical_id,
+                color_id: si.color_id,
+                notes: si.notes,
+              });
+            }
+          }
+        }
+
+        await this.auditService.logTx(tx, {
+          userId,
+          action: 'LAB_TRIAL_CREATED',
+          entityType: 'lab_trials',
+          entityId: newTrial.id,
+          newData: {
+            ...newTrial,
+            duplicated_from_trial_id: sourceTrial.lab_process_id,
+          },
+        });
+
+        return newTrial;
+      }
 
       const clonedSteps: any[] = [];
       for (const step of sourceSteps) {
