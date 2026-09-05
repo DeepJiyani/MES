@@ -1,5 +1,4 @@
-import { IsString, IsBoolean, IsOptional, IsNumber, IsNotEmpty } from 'class-validator';
-import { PartialType } from '@nestjs/mapped-types';
+import { IsString, IsBoolean, IsOptional, IsNotEmpty, IsIn, IsArray, IsUUID } from 'class-validator';
 
 export class CreateQualityDto {
   @IsNotEmpty()
@@ -27,7 +26,15 @@ export class CreateQualityDto {
   description?: string;
 
   @IsOptional()
+  @IsIn(['GLOBAL', 'CUSTOMER_SPECIFIC'])
+  customer_scope?: 'GLOBAL' | 'CUSTOMER_SPECIFIC';
+
+  @IsOptional()
+  @IsArray()
+  @IsUUID('4', { each: true })
+  customer_ids?: string[];
+
+  @IsOptional()
   @IsBoolean()
   is_active?: boolean;
-
 }

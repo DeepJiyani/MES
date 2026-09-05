@@ -6,13 +6,13 @@ export class CreateWeaverDto {
   @IsString()
   weaver_name: string;
 
-  @IsNotEmpty()
+  @IsOptional()
   @IsString()
-  loom_type: string;
+  loom_type?: string;
 
-  @IsNotEmpty()
+  @IsOptional()
   @IsString()
-  city_cluster: string;
+  city_cluster?: string;
 
   @IsOptional()
   @IsString()

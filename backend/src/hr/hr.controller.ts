@@ -5,6 +5,7 @@ import { RolesGuard } from '../common/guards/roles.guard';
 import { Roles } from '../common/decorators/roles.decorator';
 import { CurrentUser } from '../auth/current-user.decorator';
 import { CreateEmployeeDto, UpdateEmployeeDto, BatchAttendanceDto } from './dto/hr.dto';
+import { PaginationQueryDto } from '../common/dto/pagination.dto';
 
 @Controller('hr')
 @UseGuards(JwtAuthGuard, RolesGuard)
@@ -22,8 +23,8 @@ export class HrController {
 
   @Get('employees')
   @Roles('MILL_MASTER', 'HR_ADMIN')
-  async getEmployees(@Query('status') status?: string) {
-    return this.hrService.getEmployees(status);
+  async getEmployees(@Query() query: PaginationQueryDto) {
+    return this.hrService.getEmployees(query);
   }
 
   @Get('employees/:id')

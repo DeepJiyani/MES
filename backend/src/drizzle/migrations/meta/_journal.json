@@ -8,6 +8,41 @@
       "when": 1786519664523,
       "tag": "0000_late_wrecking_crew",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1788352713783,
+      "tag": "0001_funny_spiral",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1788354215975,
+      "tag": "0002_swift_nextwave",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1788356475979,
+      "tag": "0003_lush_lethal_legion",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1788357634590,
+      "tag": "0004_new_grandmaster",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1788431260559,
+      "tag": "0005_needy_iceman",
+      "breakpoints": true
     }
   ]
 }

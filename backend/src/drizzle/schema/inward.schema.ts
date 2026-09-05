@@ -10,6 +10,8 @@ export const inward_lots = pgTable('inward_lots', {
   voucher_number: varchar('voucher_number', { length: 64 }),
   challan_number: varchar('challan_number', { length: 64 }),
   lot_number: varchar('lot_number', { length: 64 }),
+  group_code: varchar('group_code', { length: 64 }),
+  inward_date: timestamp('inward_date', { withTimezone: true }).defaultNow(),
   sample_id: varchar('sample_id', { length: 64 }),
   customer_id: uuid('customer_id').references(() => customers.id),
   weaver_id: uuid('weaver_id').references(() => weavers.id),

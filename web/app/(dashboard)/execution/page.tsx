@@ -133,10 +133,12 @@ export default function ExecutionPage() {
 
   const fetchChemicals = async () => {
     try {
-      const res = await api.get('/chemicals');
-      setChemicals(res.data.filter((c: ChemicalItem) => c.is_active));
-      if (res.data.length > 0) {
-        setChemForm(prev => ({ ...prev, chemical_id: res.data[0].id, unit: res.data[0].unit || 'KG' }));
+      const res = await api.get('/chemicals?all=true');
+      const list: ChemicalItem[] = Array.isArray(res?.data) ? res.data : (res?.data?.data || []);
+      const activeList = list.filter((c: ChemicalItem) => c.is_active);
+      setChemicals(activeList);
+      if (activeList.length > 0) {
+        setChemForm(prev => ({ ...prev, chemical_id: activeList[0].id, unit: activeList[0].unit || 'KG' }));
       }
     } catch (err) {
       console.error('Failed to load chemicals', err);

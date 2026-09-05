@@ -20,6 +20,15 @@ export class ImportedLotRowDto {
 
   @IsOptional()
   @IsString()
+  import_date?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  group_code?: string;
+
+  @IsOptional()
+  @IsString()
   challan_number?: string;
 
   @IsOptional()

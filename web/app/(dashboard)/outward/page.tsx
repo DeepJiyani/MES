@@ -3,20 +3,51 @@
 import { useEffect, useState } from 'react';
 import { api } from '@/lib/api';
 import Link from 'next/link';
+import { Pagination } from '@/components/ui/Pagination';
 
 export default function OutwardPage() {
   const [data, setData] = useState<any[]>([]);
-  const [filteredData, setFilteredData] = useState<any[]>([]);
+  const [total, setTotal] = useState(0);
+  const [totalPages, setTotalPages] = useState(1);
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(25);
   const [searchQuery, setSearchQuery] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
+  // Debounce search
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedSearch(searchQuery);
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [searchQuery]);
+
+  // Reset page to 1 on search change
+  useEffect(() => {
+    setPage(1);
+  }, [debouncedSearch]);
+
   const fetchItems = () => {
     setLoading(true);
-    api.get('/outward')
+    api.get('/outward', {
+      params: {
+        page,
+        pageSize,
+        search: debouncedSearch.trim() || undefined,
+      },
+    })
       .then((res: any) => {
-        setData(res.data);
-        setFilteredData(res.data);
+        if (res.data && Array.isArray(res.data.data)) {
+          setData(res.data.data);
+          setTotal(res.data.total);
+          setTotalPages(res.data.totalPages);
+        } else if (Array.isArray(res.data)) {
+          setData(res.data);
+          setTotal(res.data.length);
+          setTotalPages(1);
+        }
         setError('');
       })
       .catch((err: any) => {
@@ -27,21 +58,7 @@ export default function OutwardPage() {
 
   useEffect(() => {
     fetchItems();
-  }, []);
-
-  useEffect(() => {
-    if (!searchQuery.trim()) {
-      setFilteredData(data);
-    } else {
-      const query = searchQuery.toLowerCase();
-      setFilteredData(
-        data.filter((item: any) => {
-          const billId = (item.outward_bill_id || '').toString().toLowerCase();
-          return billId.includes(query);
-        })
-      );
-    }
-  }, [searchQuery, data]);
+  }, [page, pageSize, debouncedSearch]);
 
   return (
     <div className="p-6 max-w-7xl mx-auto">
@@ -65,7 +82,7 @@ export default function OutwardPage() {
 
       {loading ? (
         <div className="p-8 text-center text-slate-500">Loading bills...</div>
-      ) : filteredData.length === 0 ? (
+      ) : data.length === 0 ? (
         <div className="p-8 text-center bg-white rounded shadow text-slate-500 border border-slate-200">
           No outward bills found.
         </div>
@@ -83,7 +100,7 @@ export default function OutwardPage() {
               </tr>
             </thead>
             <tbody className="bg-white divide-y divide-slate-200">
-              {filteredData.map((item: any) => (
+              {data.map((item: any) => (
                 <tr key={item.id} className="text-slate-800">
                   <td className="px-6 py-4 whitespace-nowrap text-sm font-medium">
                     <span className="font-mono text-blue-700 font-bold">{item.outward_bill_id}</span>
@@ -113,6 +130,17 @@ export default function OutwardPage() {
               ))}
             </tbody>
           </table>
+          <Pagination
+            page={page}
+            pageSize={pageSize}
+            total={total}
+            totalPages={totalPages}
+            onPageChange={setPage}
+            onPageSizeChange={(newSize) => {
+              setPageSize(newSize);
+              setPage(1);
+            }}
+          />
         </div>
       )}
     </div>

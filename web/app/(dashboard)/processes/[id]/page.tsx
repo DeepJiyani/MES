@@ -4,22 +4,8 @@ import { useEffect, useState } from 'react';
 import { useRouter, useParams } from 'next/navigation';
 import { api } from '@/lib/api';
 import Link from 'next/link';
-import { Thermometer, Flame, RotateCw, Droplets, FlaskConical, Palette, Feather, Sparkles, Layers, Zap, Wind, Plus } from 'lucide-react';
+import { Plus } from 'lucide-react';
 import { PROCESS_PARAMETER_CATALOG, PARAMETER_CATEGORIES, ProcessParameterDefinition } from '@/lib/process-parameters.catalog';
-
-const ICON_OPTIONS = [
-  { id: 'flame', label: 'Heating / Singeing', icon: Flame },
-  { id: 'thermometer', label: 'Temperature / Curing', icon: Thermometer },
-  { id: 'droplets', label: 'Wet Bath / Dyeing', icon: Droplets },
-  { id: 'flask', label: 'Chemical Bleach / Scour', icon: FlaskConical },
-  { id: 'palette', label: 'Color Formulation', icon: Palette },
-  { id: 'rotate', label: 'Rinse / Washing', icon: RotateCw },
-  { id: 'feather', label: 'Soft Touch', icon: Feather },
-  { id: 'sparkles', label: 'Special Finish', icon: Sparkles },
-  { id: 'layers', label: 'Fabric Roll', icon: Layers },
-  { id: 'zap', label: 'High Heat / Singeing', icon: Zap },
-  { id: 'wind', label: 'Dryer Air', icon: Wind },
-];
 
 const DEFAULT_MACHINE_CLASSES = ['JETS', 'DRUMS', 'WR', 'STENTER', 'ZERO', 'CALENDER'];
 
@@ -28,7 +14,7 @@ export default function EditProcessPage() {
   const params = useParams();
   const id = params.id as string;
 
-  const [formData, setFormData] = useState<any>({ visual_icon: 'flame', applicable_parameters: [] });
+  const [formData, setFormData] = useState<any>({ applicable_parameters: [] });
   const [machineClasses, setMachineClasses] = useState<string[]>(DEFAULT_MACHINE_CLASSES);
   const [parametersCatalog, setParametersCatalog] = useState<ProcessParameterDefinition[]>(PROCESS_PARAMETER_CATALOG);
   const [codeValue, setCodeValue] = useState('');
@@ -80,7 +66,6 @@ export default function EditProcessPage() {
             process_name: data.process_name || '',
             required_machine_class: data.required_machine_class || '',
             primary_objective: data.primary_objective || '',
-            visual_icon: data.visual_icon || 'flame',
             applicable_parameters: Array.isArray(data.applicable_parameters) ? data.applicable_parameters : [],
           });
         })
@@ -295,13 +280,12 @@ export default function EditProcessPage() {
           </div>
 
           <div>
-            <label className="block text-sm font-medium text-slate-700 mb-1">Required Machine Class *</label>
+            <label className="block text-sm font-medium text-slate-700 mb-1">Required Machine Class</label>
             <select
               name="required_machine_class"
               value={formData.required_machine_class || ''}
               onChange={handleChange}
               className="w-full border border-slate-300 text-slate-900 bg-white rounded p-2 focus:ring-blue-500 focus:border-blue-500"
-              required
             >
               <option value="">-- Select Required Machine Class --</option>
               {machineClasses.map((mc) => (
@@ -325,30 +309,7 @@ export default function EditProcessPage() {
           />
         </div>
 
-        <div>
-          <label className="block text-sm font-medium text-slate-700 mb-2">Shop-Floor Visual Icon</label>
-          <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 gap-2.5">
-            {ICON_OPTIONS.map((item) => {
-              const IconComp = item.icon;
-              const isSelected = formData.visual_icon === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => setFormData({ ...formData, visual_icon: item.id })}
-                  className={`flex flex-col items-center justify-center p-3 rounded-lg border-2 text-center transition cursor-pointer ${
-                    isSelected
-                      ? 'border-blue-600 bg-blue-50 text-blue-900 font-semibold shadow-xs'
-                      : 'border-slate-200 hover:border-slate-300 text-slate-600 hover:bg-slate-50'
-                  }`}
-                >
-                  <IconComp className={`w-6 h-6 mb-1.5 ${isSelected ? 'text-blue-600' : 'text-slate-500'}`} />
-                  <span className="text-xs leading-tight">{item.label}</span>
-                </button>
-              );
-            })}
-          </div>
-        </div>
+
 
         {/* Technical Process Parameters Catalog */}
         <div className="pt-2 border-t border-slate-200 space-y-4">

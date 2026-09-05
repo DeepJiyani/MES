@@ -5,9 +5,9 @@ export class CreateProcessDto {
   @IsString()
   process_name: string;
 
-  @IsNotEmpty()
+  @IsOptional()
   @IsString()
-  required_machine_class: string;
+  required_machine_class?: string;
 
   @IsOptional()
   @IsString()

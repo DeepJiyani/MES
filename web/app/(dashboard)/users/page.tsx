@@ -1,10 +1,11 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 "use client";
 
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect } from 'react';
 import { api } from '@/lib/api';
 import Link from 'next/link';
 import { StatusFilter } from '@/components/ui/StatusFilter';
+import { Pagination } from '@/components/ui/Pagination';
 
 interface User {
   id: string;
@@ -17,17 +18,50 @@ interface User {
 
 export default function UsersPage() {
   const [users, setUsers] = useState<User[]>([]);
+  const [total, setTotal] = useState(0);
+  const [totalPages, setTotalPages] = useState(1);
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(25);
   const [statusFilter, setStatusFilter] = useState('ACTIVE');
   const [searchQuery, setSearchQuery] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [actionSuccess, setActionSuccess] = useState('');
 
+  // Debounce search
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedSearch(searchQuery);
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [searchQuery]);
+
+  // Reset page to 1 on search or filter change
+  useEffect(() => {
+    setPage(1);
+  }, [debouncedSearch, statusFilter]);
+
   const fetchUsers = async () => {
     setLoading(true);
     try {
-      const response = await api.get('/users');
-      setUsers(response.data);
+      const response = await api.get('/users', {
+        params: {
+          page,
+          pageSize,
+          search: debouncedSearch.trim() || undefined,
+          status: statusFilter !== 'ALL' ? statusFilter : undefined,
+        },
+      });
+      if (response.data && Array.isArray(response.data.data)) {
+        setUsers(response.data.data);
+        setTotal(response.data.total);
+        setTotalPages(response.data.totalPages);
+      } else if (Array.isArray(response.data)) {
+        setUsers(response.data);
+        setTotal(response.data.length);
+        setTotalPages(1);
+      }
       setError('');
     } catch (err: any) {
       setError(err.response?.data?.message || 'Failed to fetch users');
@@ -38,32 +72,7 @@ export default function UsersPage() {
 
   useEffect(() => {
     fetchUsers();
-  }, []);
-
-  const counts = useMemo(() => {
-    const total = users.length;
-    const active = users.filter((u) => u.is_active !== false).length;
-    const inactive = users.filter((u) => u.is_active === false).length;
-    return { total, active, inactive };
-  }, [users]);
-
-  const filteredUsers = useMemo(() => {
-    return users.filter((u) => {
-      // Status Filter
-      if (statusFilter === 'ACTIVE' && u.is_active === false) return false;
-      if (statusFilter === 'INACTIVE' && u.is_active !== false) return false;
-
-      // Search Query
-      if (searchQuery.trim()) {
-        const q = searchQuery.toLowerCase();
-        const uname = (u.username || '').toLowerCase();
-        const email = (u.email || '').toLowerCase();
-        const role = (u.role || '').toLowerCase();
-        return uname.includes(q) || email.includes(q) || role.includes(q);
-      }
-      return true;
-    });
-  }, [users, statusFilter, searchQuery]);
+  }, [page, pageSize, debouncedSearch, statusFilter]);
 
   const handleToggleStatus = async (user: User) => {
     const nextState = !user.is_active;
@@ -91,9 +100,9 @@ export default function UsersPage() {
             value={statusFilter}
             onChange={setStatusFilter}
             options={[
-              { label: 'All', value: 'ALL', count: counts.total },
-              { label: 'Active', value: 'ACTIVE', count: counts.active },
-              { label: 'Inactive', value: 'INACTIVE', count: counts.inactive },
+              { label: 'All', value: 'ALL' },
+              { label: 'Active', value: 'ACTIVE' },
+              { label: 'Inactive', value: 'INACTIVE' },
             ]}
           />
           <input
@@ -128,7 +137,7 @@ export default function UsersPage() {
 
       {loading ? (
         <div className="p-8 text-center text-slate-500">Loading users...</div>
-      ) : filteredUsers.length === 0 ? (
+      ) : users.length === 0 ? (
         <div className="p-8 text-center bg-white rounded shadow text-slate-500 border border-slate-200">
           No users found for the selected status/search.
         </div>
@@ -146,7 +155,7 @@ export default function UsersPage() {
               </tr>
             </thead>
             <tbody className="bg-white divide-y divide-slate-200">
-              {filteredUsers.map((user) => {
+              {users.map((user) => {
                 const isActive = user.is_active !== false;
                 return (
                   <tr key={user.id} className={!isActive ? 'bg-slate-50 text-slate-400' : 'text-slate-800'}>
@@ -178,6 +187,17 @@ export default function UsersPage() {
               })}
             </tbody>
           </table>
+          <Pagination
+            page={page}
+            pageSize={pageSize}
+            total={total}
+            totalPages={totalPages}
+            onPageChange={setPage}
+            onPageSizeChange={(newSize) => {
+              setPageSize(newSize);
+              setPage(1);
+            }}
+          />
         </div>
       )}
     </div>

@@ -2,10 +2,12 @@ import { Injectable, Inject, NotFoundException, ConflictException, OnModuleInit 
 import { DRIZZLE } from '../drizzle/drizzle.module';
 import { PostgresJsDatabase } from 'drizzle-orm/postgres-js';
 import * as schema from '../drizzle/schema/masters.schema';
-import { eq, sql } from 'drizzle-orm';
+import { eq, sql, and, desc } from 'drizzle-orm';
 import { CreateCustomerDto } from './dto/create-customer.dto';
 import { UpdateCustomerDto } from './dto/update-customer.dto';
 import { AuditService } from '../audit/audit.service';
+import { PaginationQueryDto } from '../common/dto/pagination.dto';
+import { getPaginationParams, buildPaginatedResult } from '../common/utils/pagination.util';
 
 import * as inwardSchema from '../drizzle/schema/inward.schema';
 import * as recipesSchema from '../drizzle/schema/recipes.schema';
@@ -56,8 +58,49 @@ export class CustomersService implements OnModuleInit {
     });
   }
 
-  async findAll() {
-    return this.db.select().from(schema.customers);
+  async findAll(query?: PaginationQueryDto) {
+    if (query?.all === 'true' || query?.all === true) {
+      return this.db.select().from(schema.customers).orderBy(schema.customers.company_name);
+    }
+
+    const { page, pageSize, offset } = getPaginationParams(query);
+    const conditions: any[] = [];
+
+    if (query?.status === 'ACTIVE') {
+      conditions.push(eq(schema.customers.is_active, true));
+    } else if (query?.status === 'DEACTIVATED') {
+      conditions.push(eq(schema.customers.is_active, false));
+    }
+
+    if (query?.search && query.search.trim()) {
+      const s = `%${query.search.trim().toLowerCase()}%`;
+      conditions.push(
+        sql`(
+          LOWER(${schema.customers.customer_code}) LIKE ${s} OR
+          LOWER(${schema.customers.company_name}) LIKE ${s} OR
+          LOWER(COALESCE(${schema.customers.phone}, '')) LIKE ${s} OR
+          LOWER(COALESCE(${schema.customers.email}, '')) LIKE ${s}
+        )`
+      );
+    }
+
+    const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
+
+    const [countRes] = await this.db
+      .select({ count: sql<number>`count(*)::int` })
+      .from(schema.customers)
+      .where(whereClause);
+    const total = Number(countRes?.count || 0);
+
+    const rows = await this.db
+      .select()
+      .from(schema.customers)
+      .where(whereClause)
+      .orderBy(desc(schema.customers.created_at), desc(schema.customers.id))
+      .limit(pageSize)
+      .offset(offset);
+
+    return buildPaginatedResult(rows, total, page, pageSize);
   }
 
   async findOne(id: string) {

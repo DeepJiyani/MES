@@ -133,13 +133,12 @@ export default function EditMachinePage() {
           />
         </div>
         <div>
-          <label className="block text-sm font-medium text-slate-700 mb-1 capitalize">machine class *</label>
+          <label className="block text-sm font-medium text-slate-700 mb-1 capitalize">machine class</label>
           <select
             name="machine_class"
             value={formData['machine_class'] || ''}
             onChange={handleChange}
             className="w-full border border-slate-300 text-slate-900 bg-white rounded p-2 focus:ring-blue-500 focus:border-blue-500"
-            required
           >
             <option value="">-- Select machine class --</option>
             {machineClasses.map((mc) => (
@@ -150,46 +149,42 @@ export default function EditMachinePage() {
           </select>
         </div>
         <div>
-          <label className="block text-sm font-medium text-slate-700 mb-1 capitalize">min capacity kg *</label>
+          <label className="block text-sm font-medium text-slate-700 mb-1 capitalize">min capacity kg</label>
           <input
             type="number"
             name="min_capacity_kg"
             value={formData['min_capacity_kg'] || ''}
             onChange={handleChange}
             className="w-full border border-slate-300 text-slate-900 bg-white rounded p-2 focus:ring-blue-500 focus:border-blue-500"
-            required
           />
         </div>
         <div>
-          <label className="block text-sm font-medium text-slate-700 mb-1 capitalize">max capacity kg *</label>
+          <label className="block text-sm font-medium text-slate-700 mb-1 capitalize">max capacity kg</label>
           <input
             type="number"
             name="max_capacity_kg"
             value={formData['max_capacity_kg'] || ''}
             onChange={handleChange}
             className="w-full border border-slate-300 text-slate-900 bg-white rounded p-2 focus:ring-blue-500 focus:border-blue-500"
-            required
           />
         </div>
         <div>
-          <label className="block text-sm font-medium text-slate-700 mb-1 capitalize">kanban column order *</label>
+          <label className="block text-sm font-medium text-slate-700 mb-1 capitalize">kanban column order</label>
           <input
             type="number"
             name="kanban_column_order"
             value={formData['kanban_column_order'] || ''}
             onChange={handleChange}
             className="w-full border border-slate-300 text-slate-900 bg-white rounded p-2 focus:ring-blue-500 focus:border-blue-500"
-            required
           />
         </div>
         <div>
-          <label className="block text-sm font-medium text-slate-700 mb-1 capitalize">status *</label>
+          <label className="block text-sm font-medium text-slate-700 mb-1 capitalize">status</label>
           <select
             name="status"
             value={formData['status'] || ''}
             onChange={handleChange}
             className="w-full border border-slate-300 text-slate-900 bg-white rounded p-2 focus:ring-blue-500 focus:border-blue-500"
-            required
           >
             <option value="">-- Select status --</option>
             <option value="IDLE">IDLE</option>

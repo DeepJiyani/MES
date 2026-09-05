@@ -4,6 +4,7 @@ import { DRIZZLE } from '../drizzle/drizzle.module';
 import { AuditService } from '../audit/audit.service';
 import { PlanningGateway } from '../notifications/planning.gateway';
 import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
+import * as mastersSchema from '../drizzle/schema/masters.schema';
 
 describe('ProgramsService', () => {
   let service: ProgramsService;
@@ -116,9 +117,16 @@ describe('ProgramsService', () => {
         // Configure step queries
         let selectCall = 0;
         mockTx.select = jest.fn().mockImplementation(() => {
-          selectCall++;
           return {
-            from: jest.fn().mockImplementation(() => {
+            from: jest.fn().mockImplementation((table) => {
+              if (table === mastersSchema.qualities) {
+                return {
+                  where: jest.fn().mockResolvedValue([
+                    { id: 'quality-1', quality_name: 'Test Quality', customer_scope: 'GLOBAL' },
+                  ]),
+                };
+              }
+              selectCall++;
               if (selectCall === 1) {
                 // shade split lock
                 return {
@@ -404,9 +412,16 @@ describe('ProgramsService', () => {
         const mockTx = {
           execute: jest.fn().mockResolvedValue([{ code: 'PRG-20260831-0001' }]),
           select: jest.fn().mockImplementation(() => {
-            selectCall++;
             return {
-              from: jest.fn().mockImplementation(() => {
+              from: jest.fn().mockImplementation((table) => {
+                if (table === mastersSchema.qualities) {
+                  return {
+                    where: jest.fn().mockResolvedValue([
+                      { id: 'qual-1', quality_name: 'Cotton 60s', customer_scope: 'GLOBAL' },
+                    ]),
+                  };
+                }
+                selectCall++;
                 if (selectCall === 1) {
                   // Lot lookup
                   return {
@@ -743,9 +758,16 @@ describe('ProgramsService', () => {
         const mockTx = {
           execute: jest.fn().mockResolvedValue([{ code: 'PRG-20260901-0001' }]),
           select: jest.fn().mockImplementation(() => {
-            selectCall++;
             return {
-              from: jest.fn().mockImplementation(() => {
+              from: jest.fn().mockImplementation((table) => {
+                if (table === mastersSchema.qualities) {
+                  return {
+                    where: jest.fn().mockResolvedValue([
+                      { id: 'qual-1', quality_name: 'Cotton 60s', customer_scope: 'GLOBAL' },
+                    ]),
+                  };
+                }
+                selectCall++;
                 if (selectCall === 1) {
                   return {
                     where: jest.fn().mockReturnValue({
@@ -1076,9 +1098,16 @@ describe('ProgramsService', () => {
         const mockTx = {
           execute: jest.fn().mockResolvedValue([{ code: 'PRG-20260901-0002' }]),
           select: jest.fn().mockImplementation(() => {
-            selectCall++;
             return {
-              from: jest.fn().mockImplementation(() => {
+              from: jest.fn().mockImplementation((table) => {
+                if (table === mastersSchema.qualities) {
+                  return {
+                    where: jest.fn().mockResolvedValue([
+                      { id: 'qual-1', quality_name: 'Cotton 60s', customer_scope: 'GLOBAL' },
+                    ]),
+                  };
+                }
+                selectCall++;
                 if (selectCall === 1) {
                   return {
                     where: jest.fn().mockReturnValue({
@@ -1330,6 +1359,70 @@ describe('ProgramsService', () => {
       expect(res.history[1].machineName).toBe('Jet Dyeing 01');
       expect(res.history[2].action).toBe('EXECUTION_STARTED');
       expect(res.history[2].userName).toBe('Raj Patel');
+    });
+  });
+
+  describe('Customer Scoping Program Validation', () => {
+    it('should reject direct program creation if quality is CUSTOMER_SPECIFIC and not assigned to program customer', async () => {
+      mockDb.transaction.mockImplementation(async (callback: any) => {
+        let selectCall = 0;
+        const mockTx = {
+          execute: jest.fn().mockResolvedValue([{ code: 'PRG-20260902-0001' }]),
+          select: jest.fn().mockImplementation(() => ({
+            from: jest.fn().mockImplementation((table) => {
+              if (table === mastersSchema.qualities) {
+                return {
+                  where: jest.fn().mockResolvedValue([
+                    { id: 'qual-specific-1', quality_name: 'Specific Silk', customer_scope: 'CUSTOMER_SPECIFIC' },
+                  ]),
+                };
+              }
+              if (table === mastersSchema.quality_customers) {
+                return {
+                  where: jest.fn().mockResolvedValue([]), // No matching assignment
+                };
+              }
+              selectCall++;
+              if (selectCall === 1) {
+                return {
+                  where: jest.fn().mockReturnValue({
+                    for: jest.fn().mockResolvedValue([
+                      { id: 'lot-1', customer_id: 'cust-unauthorized', quality_id: 'qual-specific-1', total_received_meters: '1000.000' },
+                    ]),
+                  }),
+                };
+              }
+              if (selectCall === 2) {
+                return { where: jest.fn().mockResolvedValue([]) };
+              }
+              if (selectCall === 3) {
+                return {
+                  where: jest.fn().mockResolvedValue([
+                    { id: 'recipe-1', customer_id: 'cust-unauthorized', quality_id: 'qual-specific-1', status: 'ACTIVE' },
+                  ]),
+                };
+              }
+              return { where: jest.fn().mockResolvedValue([]) };
+            }),
+          })),
+        };
+        return callback(mockTx);
+      });
+
+      await expect(
+        service.createProgramDirect(
+          {
+            lot_id: 'lot-1',
+            recipe_id: 'recipe-1',
+            customer_id: 'cust-unauthorized',
+            quality_id: 'qual-specific-1',
+            number_of_rolls: 1,
+            meters_used: '100.000',
+            expected_completion_date: '2026-09-10',
+          },
+          'user-1'
+        )
+      ).rejects.toThrow(ConflictException);
     });
   });
 });

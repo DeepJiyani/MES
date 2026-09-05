@@ -2,10 +2,12 @@ import { Injectable, Inject, NotFoundException, ConflictException, BadRequestExc
 import { DRIZZLE } from '../drizzle/drizzle.module';
 import { PostgresJsDatabase } from 'drizzle-orm/postgres-js';
 import * as schema from '../drizzle/schema/chemicals.schema';
-import { eq, sql } from 'drizzle-orm';
+import { eq, sql, and, desc } from 'drizzle-orm';
 import { CreateChemicalDto } from './dto/create-chemical.dto';
 import { UpdateChemicalDto } from './dto/update-chemical.dto';
 import { AuditService } from '../audit/audit.service';
+import { PaginationQueryDto } from '../common/dto/pagination.dto';
+import { getPaginationParams, buildPaginatedResult } from '../common/utils/pagination.util';
 
 import * as recipesSchema from '../drizzle/schema/recipes.schema';
 
@@ -20,6 +22,8 @@ export class ChemicalsService implements OnModuleInit {
     try {
       await this.db.execute(sql`CREATE SEQUENCE IF NOT EXISTS chemical_code_seq START WITH 1 INCREMENT BY 1;`);
       await this.db.execute(sql`ALTER TABLE chemicals ADD COLUMN IF NOT EXISTS color_code varchar(32);`);
+      await this.db.execute(sql`ALTER TABLE chemicals ADD COLUMN IF NOT EXISTS chemical_group varchar(255);`);
+      await this.db.execute(sql`ALTER TABLE chemicals ALTER COLUMN chemical_group TYPE varchar(255);`);
       await this.db.execute(sql`
         CREATE TABLE IF NOT EXISTS chemical_units (
           id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -126,14 +130,26 @@ export class ChemicalsService implements OnModuleInit {
   async create(createDto: CreateChemicalDto, userId: string) {
     return await this.db.transaction(async (tx) => {
       try {
-        const seqResult = await tx.execute(sql`SELECT 'CHM-' || lpad(nextval('chemical_code_seq')::text, 6, '0') as code`);
-        const generatedCode = (seqResult[0] as any).code as string;
+        let code = createDto.chemical_code?.trim();
+        if (!code) {
+          const seqResult = await tx.execute(sql`SELECT 'CHM-' || lpad(nextval('chemical_code_seq')::text, 6, '0') as code`);
+          code = (seqResult[0] as any).code as string;
+        }
+
+        let chemGroup: string | null = null;
+        if (Array.isArray(createDto.chemical_group)) {
+          chemGroup = createDto.chemical_group.map((g) => String(g).trim()).filter(Boolean).join(', ') || null;
+        } else if (typeof createDto.chemical_group === 'string') {
+          chemGroup = createDto.chemical_group.trim() || null;
+        }
 
         const payload = {
           ...createDto,
+          chemical_code: code,
+          chemical_group: chemGroup,
+          unit: createDto.unit?.trim() || 'KG',
           color_code: createDto.color_code?.trim() || null,
           color_tag: createDto.color_tag?.trim() || null,
-          chemical_code: generatedCode,
         };
 
         const result = await tx.insert(schema.chemicals).values(payload as any).returning();
@@ -154,8 +170,49 @@ export class ChemicalsService implements OnModuleInit {
     });
   }
 
-  async findAll() {
-    return this.db.select().from(schema.chemicals);
+  async findAll(query?: PaginationQueryDto) {
+    if (query?.all === 'true' || query?.all === true) {
+      return this.db.select().from(schema.chemicals).orderBy(schema.chemicals.chemical_name);
+    }
+
+    const { page, pageSize, offset } = getPaginationParams(query);
+    const conditions: any[] = [];
+
+    if (query?.status === 'ACTIVE') {
+      conditions.push(eq(schema.chemicals.is_active, true));
+    } else if (query?.status === 'DEACTIVATED') {
+      conditions.push(eq(schema.chemicals.is_active, false));
+    }
+
+    if (query?.search && query.search.trim()) {
+      const s = `%${query.search.trim().toLowerCase()}%`;
+      conditions.push(
+        sql`(
+          LOWER(${schema.chemicals.chemical_code}) LIKE ${s} OR
+          LOWER(${schema.chemicals.chemical_name}) LIKE ${s} OR
+          LOWER(COALESCE(${schema.chemicals.chemical_group}, '')) LIKE ${s} OR
+          LOWER(COALESCE(${schema.chemicals.unit}, '')) LIKE ${s}
+        )`
+      );
+    }
+
+    const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
+
+    const [countRes] = await this.db
+      .select({ count: sql<number>`count(*)::int` })
+      .from(schema.chemicals)
+      .where(whereClause);
+    const total = Number(countRes?.count || 0);
+
+    const rows = await this.db
+      .select()
+      .from(schema.chemicals)
+      .where(whereClause)
+      .orderBy(desc(schema.chemicals.id))
+      .limit(pageSize)
+      .offset(offset);
+
+    return buildPaginatedResult(rows, total, page, pageSize);
   }
 
   async findOne(id: string) {
@@ -170,6 +227,24 @@ export class ChemicalsService implements OnModuleInit {
       if (existing.length === 0) throw new NotFoundException('Chemical not found');
 
       const updateData: any = { ...updateDto };
+      if (updateDto.chemical_code !== undefined) {
+        updateData.chemical_code = updateDto.chemical_code ? updateDto.chemical_code.trim() : existing[0].chemical_code;
+      }
+      if (updateDto.chemical_name !== undefined) {
+        updateData.chemical_name = updateDto.chemical_name.trim();
+      }
+      if (updateDto.chemical_group !== undefined) {
+        if (Array.isArray(updateDto.chemical_group)) {
+          updateData.chemical_group = updateDto.chemical_group.map((g) => String(g).trim()).filter(Boolean).join(', ') || null;
+        } else if (typeof updateDto.chemical_group === 'string') {
+          updateData.chemical_group = updateDto.chemical_group.trim() || null;
+        } else {
+          updateData.chemical_group = null;
+        }
+      }
+      if (updateDto.unit !== undefined) {
+        updateData.unit = updateDto.unit ? updateDto.unit.trim() : 'KG';
+      }
       if (updateDto.color_code !== undefined) {
         updateData.color_code = updateDto.color_code ? updateDto.color_code.trim() : null;
       }

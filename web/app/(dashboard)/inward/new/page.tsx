@@ -59,14 +59,15 @@ function NewInwardLotContent() {
   const loadMasters = () => {
     setLoadingMasters(true);
     Promise.all([
-      api.get('/customers').catch(() => ({ data: [] })),
-      api.get('/weavers').catch(() => ({ data: [] })),
-      api.get('/qualities').catch(() => ({ data: [] })),
+      api.get('/customers?all=true').catch(() => ({ data: [] })),
+      api.get('/weavers?all=true').catch(() => ({ data: [] })),
+      api.get('/qualities?all=true').catch(() => ({ data: [] })),
     ])
       .then(([cRes, wRes, qRes]) => {
-        setCustomers((cRes.data || []).filter((c: any) => c.is_active !== false));
-        setWeavers((wRes.data || []).filter((w: any) => w.is_active !== false));
-        setQualities((qRes.data || []).filter((q: any) => q.is_active !== false));
+        const getList = (r: any) => (Array.isArray(r?.data) ? r.data : (r?.data?.data || []));
+        setCustomers(getList(cRes).filter((c: any) => c.is_active !== false));
+        setWeavers(getList(wRes).filter((w: any) => w.is_active !== false));
+        setQualities(getList(qRes).filter((q: any) => q.is_active !== false));
       })
       .catch(() => setError('Failed to load master options'))
       .finally(() => setLoadingMasters(false));

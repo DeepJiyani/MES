@@ -1,7 +1,7 @@
 import { Injectable, Inject, NotFoundException, ConflictException, UnprocessableEntityException } from '@nestjs/common';
 import { DRIZZLE } from '../drizzle/drizzle.module';
 import { PostgresJsDatabase } from 'drizzle-orm/postgres-js';
-import { eq, and, sql } from 'drizzle-orm';
+import { eq, and, sql, desc } from 'drizzle-orm';
 import { AuditService } from '../audit/audit.service';
 import { PlanningGateway } from '../notifications/planning.gateway';
 import * as outwardSchema from '../drizzle/schema/outward.schema';
@@ -9,6 +9,8 @@ import * as programsSchema from '../drizzle/schema/programs.schema';
 import * as inventorySchema from '../drizzle/schema/inventory.schema';
 import * as inwardSchema from '../drizzle/schema/inward.schema';
 import { CreateOutwardBillDto } from './dto/outward.dto';
+import { OutwardQueryDto } from './dto/outward-query.dto';
+import { getPaginationParams, buildPaginatedResult } from '../common/utils/pagination.util';
 
 type Schema = typeof outwardSchema & typeof programsSchema & typeof inventorySchema & typeof inwardSchema;
 
@@ -239,14 +241,59 @@ export class OutwardService {
     });
   }
 
-  async getOutwardBills(lotId?: string, customerId?: string, dispatchDate?: string) {
+  async getOutwardBills(queryOrLotId?: OutwardQueryDto | string, customerId?: string, dispatchDate?: string) {
+    const query: OutwardQueryDto = typeof queryOrLotId === 'string'
+      ? { lot_id: queryOrLotId, customer_id: customerId, dispatch_date: dispatchDate, all: 'true' }
+      : queryOrLotId || {};
+
+    if (query?.all === 'true' || query?.all === true) {
+      const conditions: any[] = [];
+      if (query.lot_id) conditions.push(eq(outwardSchema.outward_bills.lot_id, query.lot_id));
+      if (query.customer_id) conditions.push(eq(outwardSchema.outward_bills.customer_id, query.customer_id));
+      if (query.dispatch_date) conditions.push(eq(outwardSchema.outward_bills.dispatch_date, query.dispatch_date));
+      const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
+      return this.db.select().from(outwardSchema.outward_bills).where(whereClause).orderBy(desc(outwardSchema.outward_bills.created_at));
+    }
+
+    const { page, pageSize, offset } = getPaginationParams(query);
     const conditions: any[] = [];
-    if (lotId) conditions.push(eq(outwardSchema.outward_bills.lot_id, lotId));
-    if (customerId) conditions.push(eq(outwardSchema.outward_bills.customer_id, customerId));
-    if (dispatchDate) conditions.push(eq(outwardSchema.outward_bills.dispatch_date, dispatchDate));
+
+    if (query.lot_id) conditions.push(eq(outwardSchema.outward_bills.lot_id, query.lot_id));
+    if (query.customer_id) conditions.push(eq(outwardSchema.outward_bills.customer_id, query.customer_id));
+    if (query.dispatch_date) conditions.push(eq(outwardSchema.outward_bills.dispatch_date, query.dispatch_date));
+
+    if (query?.search && query.search.trim()) {
+      const s = `%${query.search.trim().toLowerCase()}%`;
+      conditions.push(
+        sql`(
+          LOWER(${outwardSchema.outward_bills.outward_bill_id}) LIKE ${s} OR
+          ${outwardSchema.outward_bills.customer_id} IN (
+            SELECT id FROM customers WHERE LOWER(company_name) LIKE ${s} OR LOWER(customer_code) LIKE ${s}
+          ) OR
+          ${outwardSchema.outward_bills.lot_id} IN (
+            SELECT id FROM inward_lots WHERE LOWER(lot_id) LIKE ${s} OR LOWER(COALESCE(lot_number, '')) LIKE ${s}
+          )
+        )`
+      );
+    }
 
     const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
-    return this.db.select().from(outwardSchema.outward_bills).where(whereClause);
+
+    const [countRes] = await this.db
+      .select({ count: sql<number>`count(*)::int` })
+      .from(outwardSchema.outward_bills)
+      .where(whereClause);
+    const total = Number(countRes?.count || 0);
+
+    const rows = await this.db
+      .select()
+      .from(outwardSchema.outward_bills)
+      .where(whereClause)
+      .orderBy(desc(outwardSchema.outward_bills.created_at), desc(outwardSchema.outward_bills.id))
+      .limit(pageSize)
+      .offset(offset);
+
+    return buildPaginatedResult(rows, total, page, pageSize);
   }
 
   async getOutwardBillById(id: string) {

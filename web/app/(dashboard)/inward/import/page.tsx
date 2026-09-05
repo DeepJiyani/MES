@@ -6,6 +6,7 @@ import Link from 'next/link';
 import * as XLSX from 'xlsx';
 import { api } from '@/lib/api';
 import { generateInwardExcelTemplate } from '@/lib/excel-template';
+import { useAuth } from '@/lib/auth/AuthContext';
 import {
   Upload,
   Download,
@@ -19,17 +20,24 @@ import {
   RefreshCw,
   Eye,
   Check,
+  Plus,
+  Sparkles,
+  X,
 } from 'lucide-react';
 
 interface ParsedLotRow {
   rowIndex: number;
   // Raw Excel values
+  rawImportDate: string;
+  importDate: string;
+  isImportDateDefaulted: boolean;
+  rawGroupCode: string;
+  groupCode?: string;
   rawCustomer: string;
   rawWeaver: string;
   rawQuality: string;
   rawGsm: string;
   rawGlm: string;
-  rawColor: string;
   rawChallan: string;
   rawLotNumber: string;
   rawMeters: string;
@@ -44,8 +52,6 @@ interface ParsedLotRow {
   weaverName?: string;
   qualityId?: string;
   qualityName?: string;
-  colorId?: string;
-  colorName?: string;
 
   // Normalized values
   totalReceivedMeters?: string;
@@ -62,14 +68,35 @@ interface ParsedLotRow {
   warnings: string[];
 }
 
+function getMissingMastersForRow(row: ParsedLotRow) {
+  return {
+    customer: row.rawCustomer && !row.customerId ? row.rawCustomer : undefined,
+    weaver: row.rawWeaver && !row.weaverId ? row.rawWeaver : undefined,
+    quality: row.rawQuality && !row.qualityId ? row.rawQuality : undefined,
+    gsm: row.rawGsm || undefined,
+    customerId: row.customerId,
+    customerName: row.customerName || row.rawCustomer,
+  };
+}
+
+function hasMissingMasters(row: ParsedLotRow): boolean {
+  const m = getMissingMastersForRow(row);
+  return Boolean(m.customer || m.weaver || m.quality);
+}
+
 export default function InwardExcelImportPage() {
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const { user, hasPermission } = useAuth();
+
+  // Role / Permission capabilities
+  const canCreateCustomer = user?.role === 'MILL_MASTER' || user?.role === 'GATE_CLERK' || hasPermission('CUSTOMERS_CREATE');
+  const canCreateWeaver = user?.role === 'MILL_MASTER' || user?.role === 'GATE_CLERK' || hasPermission('WEAVERS_CREATE');
+  const canCreateQuality = user?.role === 'MILL_MASTER' || hasPermission('QUALITIES_CREATE');
 
   // Master data
   const [customers, setCustomers] = useState<any[]>([]);
   const [weavers, setWeavers] = useState<any[]>([]);
   const [qualities, setQualities] = useState<any[]>([]);
-  const [colors, setColors] = useState<any[]>([]);
   const [loadingMasters, setLoadingMasters] = useState(true);
 
   // File & parsed data
@@ -77,6 +104,9 @@ export default function InwardExcelImportPage() {
   const [rawRows, setRawRows] = useState<any[]>([]);
   const [parsedRows, setParsedRows] = useState<ParsedLotRow[]>([]);
   const [isDragging, setIsDragging] = useState(false);
+
+  // Row selection state
+  const [selectedRowIndices, setSelectedRowIndices] = useState<Set<number>>(new Set());
 
   // Filter in preview
   const [filterTab, setFilterTab] = useState<'ALL' | 'VALID' | 'WARNING' | 'ERROR'>('ALL');
@@ -87,31 +117,125 @@ export default function InwardExcelImportPage() {
   const [serverError, setServerError] = useState('');
   const [importResult, setImportResult] = useState<any | null>(null);
 
-  // Load masters
-  useEffect(() => {
+  // Row-Level Resolution Modal State
+  const [rowModalOpen, setRowModalOpen] = useState(false);
+  const [resolvingRow, setResolvingRow] = useState<ParsedLotRow | null>(null);
+  const [rowFormData, setRowFormData] = useState<{
+    customerName?: string;
+    weaverName?: string;
+    qualityName?: string;
+    qualityGsm?: string;
+  }>({});
+  const [savingRowMasters, setSavingRowMasters] = useState(false);
+  const [rowModalError, setRowModalError] = useState('');
+
+  // Bulk Resolution Modal State
+  const [bulkModalOpen, setBulkModalOpen] = useState(false);
+  const [bulkTargetRows, setBulkTargetRows] = useState<ParsedLotRow[]>([]);
+  const [savingBulkMasters, setSavingBulkMasters] = useState(false);
+  const [bulkProgress, setBulkProgress] = useState('');
+  const [bulkModalError, setBulkModalError] = useState('');
+
+  const refreshAllMasters = useCallback(async () => {
     setLoadingMasters(true);
-    Promise.all([
-      api.get('/customers').catch(() => ({ data: [] })),
-      api.get('/weavers').catch(() => ({ data: [] })),
-      api.get('/qualities').catch(() => ({ data: [] })),
-      api.get('/colors').catch(() => ({ data: [] })),
-    ])
-      .then(([cRes, wRes, qRes, colRes]) => {
-        setCustomers((cRes.data || []).filter((c: any) => c.is_active !== false));
-        setWeavers((wRes.data || []).filter((w: any) => w.is_active !== false));
-        setQualities((qRes.data || []).filter((q: any) => q.is_active !== false));
-        setColors((colRes.data || []).filter((c: any) => c.is_active !== false));
-      })
-      .finally(() => setLoadingMasters(false));
+    try {
+      const [cRes, wRes, qRes] = await Promise.all([
+        api.get('/customers?all=true').catch(() => ({ data: [] })),
+        api.get('/weavers?all=true').catch(() => ({ data: [] })),
+        api.get('/qualities?all=true').catch(() => ({ data: [] })),
+      ]);
+      const getList = (r: any) => (Array.isArray(r?.data) ? r.data : (r?.data?.data || []));
+      setCustomers(getList(cRes).filter((c: any) => c.is_active !== false));
+      setWeavers(getList(wRes).filter((w: any) => w.is_active !== false));
+      setQualities(getList(qRes).filter((q: any) => q.is_active !== false));
+    } finally {
+      setLoadingMasters(false);
+    }
   }, []);
 
+  // Load masters on mount
+  useEffect(() => {
+    refreshAllMasters();
+  }, [refreshAllMasters]);
+
+  const parseFrontendImportDate = (val: any): { formatted: string; isValid: boolean; isDefaulted: boolean; rawDisplay: string } => {
+    const today = new Date();
+    const todayStr = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+
+    if (val === undefined || val === null || (typeof val === 'string' && val.trim() === '')) {
+      return { formatted: todayStr, isValid: true, isDefaulted: true, rawDisplay: '' };
+    }
+
+    // If val is JS Date (e.g. from XLSX cellDates: true)
+    if (val instanceof Date && !isNaN(val.getTime())) {
+      const y = val.getFullYear();
+      const m = String(val.getMonth() + 1).padStart(2, '0');
+      const d = String(val.getDate()).padStart(2, '0');
+      return { formatted: `${y}-${m}-${d}`, isValid: true, isDefaulted: false, rawDisplay: `${d}/${m}/${y}` };
+    }
+
+    // If val is a number (Excel serial date number)
+    if (typeof val === 'number') {
+      const jsDate = new Date(Math.round((val - 25569) * 86400 * 1000));
+      if (!isNaN(jsDate.getTime())) {
+        const y = jsDate.getUTCFullYear();
+        const m = String(jsDate.getUTCMonth() + 1).padStart(2, '0');
+        const d = String(jsDate.getUTCDate()).padStart(2, '0');
+        return { formatted: `${y}-${m}-${d}`, isValid: true, isDefaulted: false, rawDisplay: `${d}/${m}/${y}` };
+      }
+    }
+
+    const str = String(val).trim();
+
+    // Check YYYY-MM-DD or YYYY/MM/DD
+    const isoMatch = str.match(/^(\d{4})[-\/](\d{1,2})[-\/](\d{1,2})(?:T.*)?$/);
+    if (isoMatch) {
+      const y = parseInt(isoMatch[1], 10);
+      const m = parseInt(isoMatch[2], 10);
+      const d = parseInt(isoMatch[3], 10);
+      if (m >= 1 && m <= 12 && d >= 1 && d <= 31) {
+        const dt = new Date(y, m - 1, d);
+        if (dt.getFullYear() === y && dt.getMonth() === m - 1 && dt.getDate() === d) {
+          const formatted = `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+          return { formatted, isValid: true, isDefaulted: false, rawDisplay: str };
+        }
+      }
+    }
+
+    // Check DD/MM/YYYY or DD-MM-YYYY
+    const dmyMatch = str.match(/^(\d{1,2})[-\/](\d{1,2})[-\/](\d{4})$/);
+    if (dmyMatch) {
+      const d = parseInt(dmyMatch[1], 10);
+      const m = parseInt(dmyMatch[2], 10);
+      const y = parseInt(dmyMatch[3], 10);
+      if (m >= 1 && m <= 12 && d >= 1 && d <= 31) {
+        const dt = new Date(y, m - 1, d);
+        if (dt.getFullYear() === y && dt.getMonth() === m - 1 && dt.getDate() === d) {
+          const formatted = `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+          return { formatted, isValid: true, isDefaulted: false, rawDisplay: str };
+        }
+      }
+    }
+
+    // Fallback Date.parse
+    const parsed = new Date(str);
+    if (!isNaN(parsed.getTime())) {
+      const y = parsed.getFullYear();
+      const m = String(parsed.getMonth() + 1).padStart(2, '0');
+      const d = String(parsed.getDate()).padStart(2, '0');
+      return { formatted: `${y}-${m}-${d}`, isValid: true, isDefaulted: false, rawDisplay: str };
+    }
+
+    return { formatted: '', isValid: false, isDefaulted: false, rawDisplay: str };
+  };
+
   // Header detection helper
-  const findColumnValue = (row: any, aliases: string[]): string => {
+  const findColumnValue = (row: any, aliases: string[]): any => {
     const keys = Object.keys(row);
     for (const alias of aliases) {
       const matchedKey = keys.find((k) => k.trim().toLowerCase() === alias.toLowerCase());
       if (matchedKey && row[matchedKey] !== undefined && row[matchedKey] !== null) {
-        return String(row[matchedKey]).trim();
+        return row[matchedKey];
       }
     }
     return '';
@@ -123,18 +247,19 @@ export default function InwardExcelImportPage() {
     const intraFileKeys = new Map<string, number>();
 
     rows.forEach((row, idx) => {
-      const rawCustomer = findColumnValue(row, ['Customer', 'Customer Name', 'Customer Code', 'Cust', 'Party', 'Client']);
-      const rawWeaver = findColumnValue(row, ['Weaver', 'Weaver Name', 'Weaver Code', 'Mill', 'Loom']);
-      const rawQuality = findColumnValue(row, ['Quality', 'Fabric Quality', 'Quality Name', 'Quality Code', 'Item', 'Fabric']);
-      const rawGsm = findColumnValue(row, ['GSM', 'G.S.M.', 'Weight GSM', 'Gsm']);
-      const rawGlm = findColumnValue(row, ['GLM', 'G.L.M.', 'Weight GLM', 'Glm']);
-      const rawColor = findColumnValue(row, ['Color', 'Colour', 'Shade', 'Color Name', 'Color Code']);
-      const rawChallan = findColumnValue(row, ['Challan Number', 'Challan No', 'Challan', 'Challan #', 'Delivery Challan', 'DC No']);
-      const rawLotNumber = findColumnValue(row, ['Lot Number', 'Lot No', 'Lot', 'Lot #', 'Batch Number', 'Batch No']);
-      const rawMeters = findColumnValue(row, ['Received Meters', 'Meters', 'Total Meters', 'Length', 'Mtrs', 'Qty (Mtrs)']);
-      const rawKg = findColumnValue(row, ['Received KGs', 'Received Kg', 'KGs', 'Weight', 'Weight (kg)', 'Kg', 'Gross Kg', 'Net Kg']);
-      const rawTakas = findColumnValue(row, ['Received Takas', 'Takas', 'Rolls', 'No of Rolls', 'No. of Takas', 'Total Rolls', 'Pcs', 'Pieces']);
-      const rawDescription = findColumnValue(row, ['Description', 'Remarks', 'Notes', 'Comment', 'Comments']);
+      const rawImportDateVal = findColumnValue(row, ['Lot Import Date', 'Import Date', 'Inward Date', 'Lot Date', 'Received Date', 'Date']);
+      const rawGroupCode = String(findColumnValue(row, ['Group Code', 'Group', 'Grp Code', 'GroupCode']) || '').trim();
+      const rawCustomer = String(findColumnValue(row, ['Customer', 'Customer Name', 'Customer Code', 'Cust', 'Party', 'Client']) || '').trim();
+      const rawWeaver = String(findColumnValue(row, ['Weaver', 'Weaver Name', 'Weaver Code', 'Mill', 'Loom']) || '').trim();
+      const rawQuality = String(findColumnValue(row, ['Quality', 'Fabric Quality', 'Quality Name', 'Quality Code', 'Item', 'Fabric']) || '').trim();
+      const rawGsm = String(findColumnValue(row, ['GSM', 'G.S.M.', 'Weight GSM', 'Gsm']) || '').trim();
+      const rawGlm = String(findColumnValue(row, ['GLM', 'G.L.M.', 'Weight GLM', 'Glm']) || '').trim();
+      const rawChallan = String(findColumnValue(row, ['Challan Number', 'Challan No', 'Challan', 'Challan #', 'Delivery Challan', 'DC No']) || '').trim();
+      const rawLotNumber = String(findColumnValue(row, ['Lot Number', 'Lot No', 'Lot', 'Lot #', 'Lot ID', 'LotID', 'Lot_Id', 'Lot_Number', 'Lot No.', 'LotId', 'Batch Number', 'Batch No']) || '').trim();
+      const rawMeters = String(findColumnValue(row, ['Received Meters', 'Meters', 'Total Meters', 'Length', 'Mtrs', 'Qty (Mtrs)']) || '').trim();
+      const rawKg = String(findColumnValue(row, ['Received KGs', 'Received Kg', 'KGs', 'Weight', 'Weight (kg)', 'Kg', 'Gross Kg', 'Net Kg']) || '').trim();
+      const rawTakas = String(findColumnValue(row, ['Received Takas', 'Takas', 'Rolls', 'No of Rolls', 'No. of Takas', 'Total Rolls', 'Pcs', 'Pieces']) || '').trim();
+      const rawDescription = String(findColumnValue(row, ['Description', 'Remarks', 'Notes', 'Comment', 'Comments']) || '').trim();
 
       // Skip totally blank rows
       if (
@@ -143,13 +268,26 @@ export default function InwardExcelImportPage() {
         !rawMeters &&
         !rawTakas &&
         !rawChallan &&
-        !rawLotNumber
+        !rawLotNumber &&
+        !rawGroupCode &&
+        (rawImportDateVal === '' || rawImportDateVal === undefined || rawImportDateVal === null)
       ) {
         return;
       }
 
       const errors: string[] = [];
       const warnings: string[] = [];
+
+      // Parse & Validate Lot Import Date (optional, defaults to current date)
+      const dateRes = parseFrontendImportDate(rawImportDateVal);
+      if (!dateRes.isValid) {
+        errors.push(`Invalid Lot Import Date "${dateRes.rawDisplay}". Please use DD/MM/YYYY or YYYY-MM-DD.`);
+      }
+
+      // Validate Group Code (optional, max 64 chars)
+      if (rawGroupCode.length > 64) {
+        errors.push('Group Code cannot exceed 64 characters');
+      }
 
       // 1. Resolve Customer (Required)
       let matchedCustomer: any = null;
@@ -187,24 +325,47 @@ export default function InwardExcelImportPage() {
         }
       }
 
-      // 3. Resolve Quality (Required) + GSM Disambiguation
+      // 3. Resolve Quality (Required, Customer-Scoped) + GSM Disambiguation
       let matchedQuality: any = null;
       if (!rawQuality) {
         errors.push('Fabric Quality is required');
+      } else if (!matchedCustomer) {
+        // Customer must be resolved first before Quality can be matched
+        errors.push('Customer must be resolved before matching fabric quality');
       } else {
-        const qualCandidates = qualities.filter(
+        const activeCandidates = qualities.filter(
           (q) =>
-            q.quality_name?.trim().toLowerCase() === rawQuality.toLowerCase() ||
-            q.quality_code?.trim().toLowerCase() === rawQuality.toLowerCase()
+            (q.quality_name?.trim().toLowerCase() === rawQuality.toLowerCase() ||
+             q.quality_code?.trim().toLowerCase() === rawQuality.toLowerCase()) &&
+            q.is_active !== false
         );
 
-        if (qualCandidates.length === 1) {
-          matchedQuality = qualCandidates[0];
-        } else if (qualCandidates.length > 1) {
+        // Scope priority:
+        // 1. Reuse Global Quality if available
+        const globalCandidates = activeCandidates.filter((q) => (q.customer_scope || 'GLOBAL') === 'GLOBAL');
+        // 2. Otherwise reuse Customer-Specific Quality assigned to that row's Customer
+        const customerSpecificCandidates = activeCandidates.filter(
+          (q) => q.customer_scope === 'CUSTOMER_SPECIFIC' && Array.isArray(q.customer_ids) && q.customer_ids.includes(matchedCustomer.id)
+        );
+
+        let validCandidates: any[] = [];
+        if (globalCandidates.length > 0) {
+          validCandidates = globalCandidates;
+        } else if (customerSpecificCandidates.length > 0) {
+          validCandidates = customerSpecificCandidates;
+        }
+
+        if (validCandidates.length === 0) {
+          // If a Customer-Specific Quality exists for another customer, do NOT treat as duplicate/error globally.
+          // It is simply missing for this Customer.
+          errors.push(`Quality "${rawQuality}" not found in master data`);
+        } else if (validCandidates.length === 1) {
+          matchedQuality = validCandidates[0];
+        } else {
           // Try GSM disambiguation if provided
           if (rawGsm && !isNaN(parseFloat(rawGsm))) {
             const gsmNum = parseFloat(rawGsm);
-            const gsmMatches = qualCandidates.filter(
+            const gsmMatches = validCandidates.filter(
               (q) => q.weight_gsm && Math.abs(parseFloat(q.weight_gsm) - gsmNum) <= 1.0
             );
             if (gsmMatches.length === 1) {
@@ -217,8 +378,6 @@ export default function InwardExcelImportPage() {
           } else {
             errors.push(`Multiple qualities match "${rawQuality}". Use Quality Code or specify GSM.`);
           }
-        } else {
-          errors.push(`Quality "${rawQuality}" not found in master data`);
         }
 
         // GSM Mismatch Warning on matched Quality
@@ -231,24 +390,7 @@ export default function InwardExcelImportPage() {
         }
       }
 
-      // 4. Resolve Color (Optional)
-      let matchedColor: any = null;
-      if (rawColor) {
-        const colMatches = colors.filter(
-          (c) =>
-            c.color_name?.trim().toLowerCase() === rawColor.toLowerCase() ||
-            c.color_code?.trim().toLowerCase() === rawColor.toLowerCase()
-        );
-        if (colMatches.length === 1) {
-          matchedColor = colMatches[0];
-        } else if (colMatches.length > 1) {
-          errors.push(`Multiple colors match "${rawColor}". Use Color Code.`);
-        } else {
-          errors.push(`Color "${rawColor}" not found in master data`);
-        }
-      }
-
-      // 5. Validate Received Meters (Required, > 0)
+      // 4. Validate Received Meters (Required, > 0)
       let validMeters: string | undefined;
       if (!rawMeters) {
         errors.push('Received Meters is required');
@@ -261,7 +403,7 @@ export default function InwardExcelImportPage() {
         }
       }
 
-      // 6. Validate Received Takas (Required, int >= 1)
+      // 5. Validate Received Takas (Required, int >= 1)
       let validTakas: number | undefined;
       if (!rawTakas) {
         errors.push('Received Takas (rolls) is required');
@@ -274,7 +416,7 @@ export default function InwardExcelImportPage() {
         }
       }
 
-      // 7. Validate Received KGs (Optional, > 0)
+      // 6. Validate Received KGs (Optional, > 0)
       let validKg: string | undefined;
       if (rawKg) {
         const kg = parseFloat(rawKg);
@@ -285,7 +427,7 @@ export default function InwardExcelImportPage() {
         }
       }
 
-      // 8. Validate GLM (Optional, > 0)
+      // 7. Validate GLM (Optional, > 0)
       let validGlm: string | undefined;
       if (rawGlm) {
         const glm = parseFloat(rawGlm);
@@ -296,7 +438,7 @@ export default function InwardExcelImportPage() {
         }
       }
 
-      // 9. Intra-file duplicate check
+      // 8. Intra-file duplicate check
       const custId = matchedCustomer?.id || rawCustomer;
       const challanNorm = rawChallan.trim().toLowerCase();
       const lotNorm = rawLotNumber.trim().toLowerCase();
@@ -313,12 +455,16 @@ export default function InwardExcelImportPage() {
 
       result.push({
         rowIndex: idx + 1,
+        rawImportDate: dateRes.rawDisplay,
+        importDate: dateRes.formatted,
+        isImportDateDefaulted: dateRes.isDefaulted,
+        rawGroupCode,
+        groupCode: rawGroupCode || undefined,
         rawCustomer,
         rawWeaver,
         rawQuality,
         rawGsm,
         rawGlm,
-        rawColor,
         rawChallan,
         rawLotNumber,
         rawMeters,
@@ -331,8 +477,6 @@ export default function InwardExcelImportPage() {
         weaverName: matchedWeaver?.weaver_name,
         qualityId: matchedQuality?.id,
         qualityName: matchedQuality?.quality_name,
-        colorId: matchedColor?.id,
-        colorName: matchedColor?.color_name,
         totalReceivedMeters: validMeters,
         receivedKg: validKg,
         receivedTakas: validTakas,
@@ -347,7 +491,7 @@ export default function InwardExcelImportPage() {
     });
 
     return result;
-  }, [customers, weavers, qualities, colors]);
+  }, [customers, weavers, qualities]);
 
   // Re-run validation whenever master data or raw rows change
   useEffect(() => {
@@ -366,7 +510,7 @@ export default function InwardExcelImportPage() {
     reader.onload = (e) => {
       try {
         const data = new Uint8Array(e.target?.result as ArrayBuffer);
-        const workbook = XLSX.read(data, { type: 'array' });
+        const workbook = XLSX.read(data, { type: 'array', cellDates: true });
 
         // Prefer first sheet or sheet named 'Inward_Lots'
         const sheetName = workbook.SheetNames.includes('Inward_Lots')
@@ -429,10 +573,12 @@ export default function InwardExcelImportPage() {
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase();
         const str = [
+          row.importDate,
+          row.groupCode,
+          row.rawGroupCode,
           row.rawCustomer,
           row.rawWeaver,
           row.rawQuality,
-          row.rawColor,
           row.rawChallan,
           row.rawLotNumber,
           row.customerName,
@@ -449,6 +595,345 @@ export default function InwardExcelImportPage() {
       return true;
     });
   }, [parsedRows, filterTab, searchQuery]);
+
+  // Row selection helpers
+  const handleToggleSelectRow = (rowIndex: number) => {
+    const next = new Set(selectedRowIndices);
+    if (next.has(rowIndex)) {
+      next.delete(rowIndex);
+    } else {
+      next.add(rowIndex);
+    }
+    setSelectedRowIndices(next);
+  };
+
+  const handleToggleSelectAllDisplayed = () => {
+    const displayedIndices = displayedRows.map((r) => r.rowIndex);
+    const allSelected = displayedIndices.length > 0 && displayedIndices.every((idx) => selectedRowIndices.has(idx));
+    const next = new Set(selectedRowIndices);
+    if (allSelected) {
+      displayedIndices.forEach((idx) => next.delete(idx));
+    } else {
+      displayedIndices.forEach((idx) => next.add(idx));
+    }
+    setSelectedRowIndices(next);
+  };
+
+  // Grouped summary of unique missing entities for bulk creation
+  const getMissingEntitiesSummary = (rows: ParsedLotRow[]) => {
+    const custMap = new Map<string, string>();
+    const weaverMap = new Map<string, string>();
+    const qualityMap = new Map<string, { name: string; gsm?: string; customerId?: string; customerName: string }>();
+
+    rows.forEach((r) => {
+      const missing = getMissingMastersForRow(r);
+      if (missing.customer) {
+        const norm = missing.customer.trim().toLowerCase();
+        if (!custMap.has(norm)) custMap.set(norm, missing.customer.trim());
+      }
+      if (missing.weaver) {
+        const norm = missing.weaver.trim().toLowerCase();
+        if (!weaverMap.has(norm)) weaverMap.set(norm, missing.weaver.trim());
+      }
+      if (missing.quality) {
+        // Customer + Quality scoped deduplication
+        const custKey = (missing.customerId || missing.customerName || '').trim().toLowerCase();
+        const qualKey = missing.quality.trim().toLowerCase();
+        const comboKey = `${custKey}::${qualKey}`;
+        if (!qualityMap.has(comboKey)) {
+          qualityMap.set(comboKey, {
+            name: missing.quality.trim(),
+            gsm: missing.gsm,
+            customerId: missing.customerId,
+            customerName: (missing.customerName || missing.customer || '').trim(),
+          });
+        }
+      }
+    });
+
+    return {
+      customers: Array.from(custMap.values()),
+      weavers: Array.from(weaverMap.values()),
+      qualities: Array.from(qualityMap.values()),
+      totalCount: custMap.size + weaverMap.size + qualityMap.size,
+    };
+  };
+
+  const selectedRowsWithMissingCount = useMemo(() => {
+    return parsedRows.filter((r) => selectedRowIndices.has(r.rowIndex) && hasMissingMasters(r)).length;
+  }, [parsedRows, selectedRowIndices]);
+
+  const allRowsWithMissingCount = useMemo(() => {
+    return parsedRows.filter((r) => hasMissingMasters(r)).length;
+  }, [parsedRows]);
+
+  // Open Row-Level Resolution
+  const handleOpenRowResolution = (row: ParsedLotRow) => {
+    const missing = getMissingMastersForRow(row);
+    setResolvingRow(row);
+    setRowFormData({
+      customerName: missing.customer || '',
+      weaverName: missing.weaver || '',
+      qualityName: missing.quality || '',
+      qualityGsm: missing.gsm || '',
+    });
+    setRowModalError('');
+    setRowModalOpen(true);
+  };
+
+  // Save Row-Level Resolution
+  const handleSaveRowMasters = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!resolvingRow) return;
+    setSavingRowMasters(true);
+    setRowModalError('');
+
+    try {
+      const missing = getMissingMastersForRow(resolvingRow);
+
+      // 1. Customer
+      let targetCustomerId = resolvingRow.customerId;
+      if (missing.customer && rowFormData.customerName?.trim()) {
+        if (!canCreateCustomer) {
+          throw new Error('You do not have permission to create Customer masters.');
+        }
+        const existing = customers.find(
+          (c) => c.company_name?.trim().toLowerCase() === rowFormData.customerName!.trim().toLowerCase()
+        );
+        if (!existing) {
+          try {
+            const res = await api.post('/customers', { company_name: rowFormData.customerName.trim() });
+            if (res.data?.id) targetCustomerId = res.data.id;
+          } catch (err: any) {
+            if (err.response?.status !== 409) throw err;
+          }
+        } else {
+          targetCustomerId = existing.id;
+        }
+      } else if (!targetCustomerId && (resolvingRow.rawCustomer || rowFormData.customerName)) {
+        const lookup = (rowFormData.customerName || resolvingRow.rawCustomer)!.trim().toLowerCase();
+        const match = customers.find(
+          (c) => c.company_name?.trim().toLowerCase() === lookup ||
+                 c.customer_code?.trim().toLowerCase() === lookup
+        );
+        if (match) targetCustomerId = match.id;
+      }
+
+      // 2. Weaver
+      if (missing.weaver && rowFormData.weaverName?.trim()) {
+        if (!canCreateWeaver) {
+          throw new Error('You do not have permission to create Weaver masters.');
+        }
+        const existing = weavers.find(
+          (w) => w.weaver_name?.trim().toLowerCase() === rowFormData.weaverName!.trim().toLowerCase()
+        );
+        if (!existing) {
+          try {
+            await api.post('/weavers', { weaver_name: rowFormData.weaverName.trim() });
+          } catch (err: any) {
+            if (err.response?.status !== 409) throw err;
+          }
+        }
+      }
+
+      // 3. Fabric Quality (Customer-Specific)
+      if (missing.quality && rowFormData.qualityName?.trim()) {
+        if (!canCreateQuality) {
+          throw new Error('You do not have permission to create Fabric Quality masters. (Requires MILL_MASTER role)');
+        }
+        if (!targetCustomerId) {
+          throw new Error('Customer must be resolved before creating a customer-specific fabric quality.');
+        }
+
+        const latestQRes = await api.get('/qualities?all=true');
+        const currentQualities: any[] = Array.isArray(latestQRes?.data) ? latestQRes.data : (latestQRes?.data?.data || []);
+        const normName = rowFormData.qualityName.trim().toLowerCase();
+
+        // Reuse Global Quality if available
+        const existingGlobal = currentQualities.find(
+          (q) => (q.quality_name?.trim().toLowerCase() === normName || q.quality_code?.trim().toLowerCase() === normName) &&
+                 (q.customer_scope || 'GLOBAL') === 'GLOBAL' &&
+                 q.is_active !== false
+        );
+
+        // Otherwise reuse Customer-Specific Quality assigned to this customer
+        const existingForCust = currentQualities.find(
+          (q) => (q.quality_name?.trim().toLowerCase() === normName || q.quality_code?.trim().toLowerCase() === normName) &&
+                 q.customer_scope === 'CUSTOMER_SPECIFIC' &&
+                 Array.isArray(q.customer_ids) &&
+                 q.customer_ids.includes(targetCustomerId) &&
+                 q.is_active !== false
+        );
+
+        // Otherwise create new Customer-Specific Quality assigned to this customer
+        if (!existingGlobal && !existingForCust) {
+          const payload: any = {
+            quality_name: rowFormData.qualityName.trim(),
+            customer_scope: 'CUSTOMER_SPECIFIC',
+            customer_ids: [targetCustomerId],
+          };
+          if (rowFormData.qualityGsm && !isNaN(parseFloat(rowFormData.qualityGsm))) {
+            payload.weight_gsm = parseFloat(rowFormData.qualityGsm).toFixed(2);
+          }
+          try {
+            await api.post('/qualities', payload);
+          } catch (err: any) {
+            if (err.response?.status !== 409) throw err;
+          }
+        }
+      }
+
+      await refreshAllMasters();
+      setRowModalOpen(false);
+      setResolvingRow(null);
+    } catch (err: any) {
+      setRowModalError(err.response?.data?.message || err.message || 'Failed to create master record.');
+    } finally {
+      setSavingRowMasters(false);
+    }
+  };
+
+  // Open Bulk Resolution
+  const handleOpenBulkResolution = (target: 'SELECTED' | 'ALL') => {
+    let rowsToResolve: ParsedLotRow[] = [];
+    if (target === 'SELECTED') {
+      rowsToResolve = parsedRows.filter((r) => selectedRowIndices.has(r.rowIndex) && hasMissingMasters(r));
+    } else {
+      rowsToResolve = parsedRows.filter((r) => hasMissingMasters(r));
+    }
+
+    if (rowsToResolve.length === 0) return;
+    setBulkTargetRows(rowsToResolve);
+    setBulkModalError('');
+    setBulkProgress('');
+    setBulkModalOpen(true);
+  };
+
+  // Confirm Bulk Master Creation
+  const handleConfirmBulkCreate = async () => {
+    setSavingBulkMasters(true);
+    setBulkModalError('');
+
+    try {
+      const summary = getMissingEntitiesSummary(bulkTargetRows);
+      let completed = 0;
+      const total = summary.totalCount;
+
+      // Check permissions
+      if (summary.customers.length > 0 && !canCreateCustomer) {
+        throw new Error('You do not have permission to create Customer masters.');
+      }
+      if (summary.weavers.length > 0 && !canCreateWeaver) {
+        throw new Error('You do not have permission to create Weaver masters.');
+      }
+      if (summary.qualities.length > 0 && !canCreateQuality) {
+        throw new Error('You do not have permission to create Fabric Quality masters. (Requires MILL_MASTER role)');
+      }
+
+      // 1. Customers
+      for (const custName of summary.customers) {
+        setBulkProgress(`Creating Customer "${custName}" (${++completed}/${total})...`);
+        const existing = customers.find(
+          (c) => c.company_name?.trim().toLowerCase() === custName.trim().toLowerCase()
+        );
+        if (!existing) {
+          try {
+            await api.post('/customers', { company_name: custName.trim() });
+          } catch (err: any) {
+            if (err.response?.status !== 409) throw err;
+          }
+        }
+      }
+
+      // Refresh customers to resolve IDs for qualities
+      const cRes = await api.get('/customers?all=true');
+      const currentCustomers: any[] = (Array.isArray(cRes?.data) ? cRes.data : (cRes?.data?.data || [])).filter((c: any) => c.is_active !== false);
+      setCustomers(currentCustomers);
+
+      // 2. Weavers
+      for (const weaverName of summary.weavers) {
+        setBulkProgress(`Creating Weaver "${weaverName}" (${++completed}/${total})...`);
+        const existing = weavers.find(
+          (w) => w.weaver_name?.trim().toLowerCase() === weaverName.trim().toLowerCase()
+        );
+        if (!existing) {
+          try {
+            await api.post('/weavers', { weaver_name: weaverName.trim() });
+          } catch (err: any) {
+            if (err.response?.status !== 409) throw err;
+          }
+        }
+      }
+
+      // 3. Fabric Qualities (Customer-Specific)
+      const qRes = await api.get('/qualities?all=true');
+      let currentQualities: any[] = Array.isArray(qRes?.data) ? qRes.data : (qRes?.data?.data || []);
+
+      for (const qual of summary.qualities) {
+        setBulkProgress(`Creating Quality "${qual.name}" for "${qual.customerName}" (${++completed}/${total})...`);
+
+        let targetCustId = qual.customerId;
+        if (!targetCustId && qual.customerName) {
+          const match = currentCustomers.find(
+            (c) => c.company_name?.trim().toLowerCase() === qual.customerName.toLowerCase() ||
+                   c.customer_code?.trim().toLowerCase() === qual.customerName.toLowerCase()
+          );
+          if (match) targetCustId = match.id;
+        }
+
+        if (!targetCustId) {
+          throw new Error(`Cannot create quality "${qual.name}": Customer "${qual.customerName}" could not be resolved.`);
+        }
+
+        const normName = qual.name.trim().toLowerCase();
+
+        // 1. Reuse Global Quality if available
+        const existingGlobal = currentQualities.find(
+          (q) => (q.quality_name?.trim().toLowerCase() === normName || q.quality_code?.trim().toLowerCase() === normName) &&
+                 (q.customer_scope || 'GLOBAL') === 'GLOBAL' &&
+                 q.is_active !== false
+        );
+
+        // 2. Otherwise reuse Customer-Specific Quality assigned to this customer
+        const existingForCust = currentQualities.find(
+          (q) => (q.quality_name?.trim().toLowerCase() === normName || q.quality_code?.trim().toLowerCase() === normName) &&
+                 q.customer_scope === 'CUSTOMER_SPECIFIC' &&
+                 Array.isArray(q.customer_ids) &&
+                 q.customer_ids.includes(targetCustId) &&
+                 q.is_active !== false
+        );
+
+        // 3. Otherwise create new Customer-Specific Quality assigned to that customer
+        if (!existingGlobal && !existingForCust) {
+          const payload: any = {
+            quality_name: qual.name.trim(),
+            customer_scope: 'CUSTOMER_SPECIFIC',
+            customer_ids: [targetCustId],
+          };
+          if (qual.gsm && !isNaN(parseFloat(qual.gsm))) {
+            payload.weight_gsm = parseFloat(qual.gsm).toFixed(2);
+          }
+          try {
+            const createdRes = await api.post('/qualities', payload);
+            if (createdRes.data) {
+              currentQualities = [...currentQualities, createdRes.data];
+            }
+          } catch (err: any) {
+            if (err.response?.status !== 409) throw err;
+          }
+        }
+      }
+
+      setBulkProgress('Refreshing master data & revalidating rows...');
+      await refreshAllMasters();
+      setBulkModalOpen(false);
+      setSelectedRowIndices(new Set());
+    } catch (err: any) {
+      setBulkModalError(err.response?.data?.message || err.message || 'Failed to create bulk masters.');
+    } finally {
+      setSavingBulkMasters(false);
+    }
+  };
 
   // Submit valid rows
   const handleSubmit = async () => {
@@ -470,7 +955,8 @@ export default function InwardExcelImportPage() {
           customer_id: r.customerId!,
           weaver_id: r.weaverId || undefined,
           quality_id: r.qualityId!,
-          color_id: r.colorId || undefined,
+          import_date: r.importDate,
+          group_code: r.groupCode || undefined,
           challan_number: r.challanNumber || undefined,
           lot_number: r.lotNumber || undefined,
           total_received_meters: r.totalReceivedMeters!,
@@ -637,16 +1123,43 @@ export default function InwardExcelImportPage() {
               <h2 className="text-base font-bold text-slate-900">2. Review &amp; Resolve Rows ({parsedRows.length})</h2>
             </div>
 
-            {counts.error > 0 && (
-              <button
-                type="button"
-                onClick={handleRemoveAllErrors}
-                className="text-xs font-bold text-red-600 hover:text-red-800 px-3 py-1.5 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 transition inline-flex items-center gap-1.5 cursor-pointer"
-              >
-                <Trash2 className="w-3.5 h-3.5" />
-                Remove All {counts.error} Error Rows
-              </button>
-            )}
+            <div className="flex flex-wrap items-center gap-2">
+              {allRowsWithMissingCount > 0 && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => handleOpenBulkResolution('SELECTED')}
+                    disabled={selectedRowsWithMissingCount === 0}
+                    className="text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 disabled:opacity-40 disabled:cursor-not-allowed px-3 py-1.5 rounded-lg border border-blue-200 transition inline-flex items-center gap-1.5 shadow-2xs cursor-pointer"
+                    title="Create missing masters for selected rows"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Create Selected {selectedRowsWithMissingCount > 0 ? `(${selectedRowsWithMissingCount})` : ''}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => handleOpenBulkResolution('ALL')}
+                    className="text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 px-3 py-1.5 rounded-lg transition inline-flex items-center gap-1.5 shadow-xs cursor-pointer"
+                    title="Create all missing masters across all rows"
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    <span>Create All ({allRowsWithMissingCount})</span>
+                  </button>
+                </>
+              )}
+
+              {counts.error > 0 && (
+                <button
+                  type="button"
+                  onClick={handleRemoveAllErrors}
+                  className="text-xs font-bold text-red-600 hover:text-red-800 px-3 py-1.5 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 transition inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  Remove All {counts.error} Error Rows
+                </button>
+              )}
+            </div>
           </div>
 
           {/* Counters Row */}
@@ -701,8 +1214,8 @@ export default function InwardExcelImportPage() {
             </div>
           </div>
 
-          {/* Search bar within preview */}
-          <div className="flex justify-between items-center gap-4">
+          {/* Search bar & Selection Info within preview */}
+          <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
             <input
               type="text"
               placeholder="Search in preview table..."
@@ -710,9 +1223,16 @@ export default function InwardExcelImportPage() {
               onChange={(e) => setSearchQuery(e.target.value)}
               className="w-full max-w-sm border border-slate-300 rounded-lg px-3 py-1.5 text-xs bg-white text-slate-900 focus:ring-2 focus:ring-blue-500"
             />
-            <span className="text-xs text-slate-500">
-              Showing {displayedRows.length} of {parsedRows.length} rows
-            </span>
+            <div className="flex items-center gap-3 text-xs text-slate-500">
+              {selectedRowIndices.size > 0 && (
+                <span className="text-blue-600 font-semibold">
+                  {selectedRowIndices.size} row(s) selected
+                </span>
+              )}
+              <span>
+                Showing {displayedRows.length} of {parsedRows.length} rows
+              </span>
+            </div>
           </div>
 
           {/* Data Grid Table */}
@@ -720,13 +1240,23 @@ export default function InwardExcelImportPage() {
             <table className="min-w-full divide-y divide-slate-200 text-xs">
               <thead className="bg-slate-100 sticky top-0 z-10">
                 <tr>
+                  <th className="px-3 py-2.5 text-center w-8">
+                    <input
+                      type="checkbox"
+                      checked={displayedRows.length > 0 && displayedRows.every((r) => selectedRowIndices.has(r.rowIndex))}
+                      onChange={handleToggleSelectAllDisplayed}
+                      className="rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer"
+                      title="Select all displayed rows"
+                    />
+                  </th>
                   <th className="px-3 py-2.5 text-left font-bold text-slate-700 uppercase">#</th>
                   <th className="px-3 py-2.5 text-left font-bold text-slate-700 uppercase">Status</th>
+                  <th className="px-3 py-2.5 text-left font-bold text-slate-700 uppercase">Import Date</th>
+                  <th className="px-3 py-2.5 text-left font-bold text-slate-700 uppercase">Group</th>
                   <th className="px-3 py-2.5 text-left font-bold text-slate-700 uppercase">Customer</th>
                   <th className="px-3 py-2.5 text-left font-bold text-slate-700 uppercase">Weaver</th>
                   <th className="px-3 py-2.5 text-left font-bold text-slate-700 uppercase">Fabric Quality</th>
                   <th className="px-3 py-2.5 text-left font-bold text-slate-700 uppercase">GSM / GLM</th>
-                  <th className="px-3 py-2.5 text-left font-bold text-slate-700 uppercase">Color</th>
                   <th className="px-3 py-2.5 text-left font-bold text-slate-700 uppercase">Challan / Lot</th>
                   <th className="px-3 py-2.5 text-right font-bold text-slate-700 uppercase">Takas</th>
                   <th className="px-3 py-2.5 text-right font-bold text-slate-700 uppercase">Meters</th>
@@ -738,7 +1268,7 @@ export default function InwardExcelImportPage() {
               <tbody className="bg-white divide-y divide-slate-200">
                 {displayedRows.length === 0 ? (
                   <tr>
-                    <td colSpan={13} className="px-4 py-8 text-center text-slate-400">
+                    <td colSpan={15} className="px-4 py-8 text-center text-slate-400">
                       No rows match the selected filter.
                     </td>
                   </tr>
@@ -757,6 +1287,14 @@ export default function InwardExcelImportPage() {
                             : ''
                         }`}
                       >
+                        <td className="px-3 py-2.5 text-center">
+                          <input
+                            type="checkbox"
+                            checked={selectedRowIndices.has(row.rowIndex)}
+                            onChange={() => handleToggleSelectRow(row.rowIndex)}
+                            className="rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer"
+                          />
+                        </td>
                         <td className="px-3 py-2.5 font-mono text-slate-500">{row.rowIndex}</td>
 
                         {/* Status Badge with Messages */}
@@ -791,6 +1329,29 @@ export default function InwardExcelImportPage() {
                           )}
                         </td>
 
+                        {/* Import Date */}
+                        <td className="px-3 py-2.5 whitespace-nowrap font-mono text-slate-700">
+                          <div className="font-semibold text-slate-900">{row.importDate}</div>
+                          {row.isImportDateDefaulted ? (
+                            <span className="text-[10px] text-slate-400 font-sans italic">(Current Date)</span>
+                          ) : (
+                            row.rawImportDate && row.rawImportDate !== row.importDate && (
+                              <span className="text-[10px] text-slate-400 font-mono">(Excel: {row.rawImportDate})</span>
+                            )
+                          )}
+                        </td>
+
+                        {/* Group Code */}
+                        <td className="px-3 py-2.5 whitespace-nowrap font-mono">
+                          {row.groupCode ? (
+                            <span className="px-2 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200 font-bold text-xs">
+                              {row.groupCode}
+                            </span>
+                          ) : (
+                            <span className="text-slate-400 italic text-xs">—</span>
+                          )}
+                        </td>
+
                         {/* Customer */}
                         <td className="px-3 py-2.5 whitespace-nowrap">
                           <div className="font-semibold text-slate-900">{row.customerName || row.rawCustomer || '—'}</div>
@@ -813,11 +1374,6 @@ export default function InwardExcelImportPage() {
                         <td className="px-3 py-2.5 whitespace-nowrap text-slate-700 font-mono">
                           <div>GSM: {row.rawGsm || '—'}</div>
                           <div>GLM: {row.glm || row.rawGlm || '—'}</div>
-                        </td>
-
-                        {/* Color */}
-                        <td className="px-3 py-2.5 whitespace-nowrap">
-                          <div className="text-slate-800">{row.colorName || row.rawColor || <span className="text-slate-400 italic">None</span>}</div>
                         </td>
 
                         {/* Challan / Lot */}
@@ -848,14 +1404,27 @@ export default function InwardExcelImportPage() {
 
                         {/* Actions */}
                         <td className="px-3 py-2.5 text-right whitespace-nowrap">
-                          <button
-                            type="button"
-                            onClick={() => handleRemoveRow(originalIdx)}
-                            className="text-red-500 hover:text-red-800 p-1 hover:bg-red-50 rounded transition cursor-pointer"
-                            title="Remove row from import"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
+                          <div className="flex items-center justify-end gap-1.5">
+                            {hasMissingMasters(row) && (
+                              <button
+                                type="button"
+                                onClick={() => handleOpenRowResolution(row)}
+                                className="px-2.5 py-1 text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-md transition inline-flex items-center gap-1 shadow-2xs cursor-pointer"
+                                title="Create missing master data for this row"
+                              >
+                                <Plus className="w-3 h-3" />
+                                <span>Create New</span>
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveRow(originalIdx)}
+                              className="text-red-500 hover:text-red-800 p-1 hover:bg-red-50 rounded transition cursor-pointer"
+                              title="Remove row from import"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
                         </td>
                       </tr>
                     );
@@ -871,7 +1440,7 @@ export default function InwardExcelImportPage() {
               {counts.error > 0 ? (
                 <span className="text-red-600 font-semibold flex items-center gap-1">
                   <AlertCircle className="w-4 h-4" />
-                  Cannot import while {counts.error} error row(s) remain. Please remove or fix them.
+                  Cannot import while {counts.error} error row(s) remain. Please resolve or remove them.
                 </span>
               ) : (
                 <span className="text-emerald-700 font-semibold flex items-center gap-1">
@@ -910,6 +1479,314 @@ export default function InwardExcelImportPage() {
           </div>
         </div>
       )}
+
+      {/* Row-Level Resolution Modal */}
+      {rowModalOpen && resolvingRow && (() => {
+        const missing = getMissingMastersForRow(resolvingRow);
+        return (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-4 animate-in fade-in duration-150">
+            <div className="bg-white rounded-xl shadow-2xl border border-slate-200 max-w-lg w-full p-6 animate-in zoom-in-95 duration-150 space-y-4 max-h-[90vh] overflow-y-auto">
+              <div className="flex justify-between items-center border-b pb-3">
+                <div>
+                  <h2 className="text-lg font-bold text-slate-900">Resolve Missing Masters</h2>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Row #{resolvingRow.rowIndex} — {resolvingRow.rawCustomer || 'Lot'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRowModalOpen(false);
+                    setResolvingRow(null);
+                  }}
+                  className="text-slate-400 hover:text-slate-600 font-bold p-1 rounded transition"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              {rowModalError && (
+                <div className="p-3 bg-red-50 text-red-700 rounded-lg text-xs border border-red-200">
+                  {rowModalError}
+                </div>
+              )}
+
+              <form onSubmit={handleSaveRowMasters} className="space-y-4">
+                {/* Customer */}
+                {missing.customer && (
+                  <div className="p-3.5 bg-slate-50 rounded-lg border border-slate-200 space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-bold uppercase tracking-wider text-slate-700">🏢 Customer Master</span>
+                      {!canCreateCustomer && (
+                        <span className="text-[10px] text-amber-700 bg-amber-100 px-2 py-0.5 rounded font-medium">
+                          No Permission
+                        </span>
+                      )}
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-600 mb-1">Company Name *</label>
+                      <input
+                        type="text"
+                        value={rowFormData.customerName || ''}
+                        onChange={(e) => setRowFormData({ ...rowFormData, customerName: e.target.value })}
+                        disabled={!canCreateCustomer || savingRowMasters}
+                        required
+                        className="w-full border border-slate-300 bg-white text-slate-900 rounded p-2 text-sm focus:ring-2 focus:ring-blue-500 disabled:opacity-50"
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {/* Weaver */}
+                {missing.weaver && (
+                  <div className="p-3.5 bg-slate-50 rounded-lg border border-slate-200 space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-bold uppercase tracking-wider text-slate-700">🧵 Weaver Master</span>
+                      {!canCreateWeaver && (
+                        <span className="text-[10px] text-amber-700 bg-amber-100 px-2 py-0.5 rounded font-medium">
+                          No Permission
+                        </span>
+                      )}
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-600 mb-1">Weaver Name *</label>
+                      <input
+                        type="text"
+                        value={rowFormData.weaverName || ''}
+                        onChange={(e) => setRowFormData({ ...rowFormData, weaverName: e.target.value })}
+                        disabled={!canCreateWeaver || savingRowMasters}
+                        required
+                        className="w-full border border-slate-300 bg-white text-slate-900 rounded p-2 text-sm focus:ring-2 focus:ring-blue-500 disabled:opacity-50"
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {/* Fabric Quality */}
+                {missing.quality && (
+                  <div className="p-3.5 bg-slate-50 rounded-lg border border-slate-200 space-y-3">
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-2">
+                        <span className="text-xs font-bold uppercase tracking-wider text-slate-700">📜 Fabric Quality Master</span>
+                        <span className="text-[10px] bg-blue-100 text-blue-800 px-2 py-0.5 rounded font-semibold">
+                          Customer-Specific
+                        </span>
+                      </div>
+                      {!canCreateQuality && (
+                        <span className="text-[10px] text-amber-700 bg-amber-100 px-2 py-0.5 rounded font-medium">
+                          Requires MILL_MASTER role
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-[11px] text-slate-500">
+                      Will be created as Customer-Specific and assigned to{' '}
+                      <span className="font-semibold text-slate-700">
+                        {resolvingRow.customerName || rowFormData.customerName || resolvingRow.rawCustomer || 'Customer'}
+                      </span>.
+                    </p>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div className="sm:col-span-2">
+                        <label className="block text-xs font-medium text-slate-600 mb-1">Quality Name *</label>
+                        <input
+                          type="text"
+                          value={rowFormData.qualityName || ''}
+                          onChange={(e) => setRowFormData({ ...rowFormData, qualityName: e.target.value })}
+                          disabled={!canCreateQuality || savingRowMasters}
+                          required
+                          className="w-full border border-slate-300 bg-white text-slate-900 rounded p-2 text-sm focus:ring-2 focus:ring-blue-500 disabled:opacity-50"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-slate-600 mb-1">GSM (Optional)</label>
+                        <input
+                          type="number"
+                          step="0.01"
+                          value={rowFormData.qualityGsm || ''}
+                          onChange={(e) => setRowFormData({ ...rowFormData, qualityGsm: e.target.value })}
+                          disabled={!canCreateQuality || savingRowMasters}
+                          placeholder="e.g. 180"
+                          className="w-full border border-slate-300 bg-white text-slate-900 rounded p-2 text-sm focus:ring-2 focus:ring-blue-500 disabled:opacity-50"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                <div className="pt-2 flex justify-end gap-3 border-t">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setRowModalOpen(false);
+                      setResolvingRow(null);
+                    }}
+                    disabled={savingRowMasters}
+                    className="px-4 py-2 border border-slate-300 text-slate-700 rounded-lg hover:bg-slate-50 text-sm font-medium transition cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={savingRowMasters}
+                    className="px-5 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 text-sm font-semibold transition disabled:opacity-50 inline-flex items-center gap-2 cursor-pointer shadow-xs"
+                  >
+                    {savingRowMasters ? (
+                      <>
+                        <RefreshCw className="w-4 h-4 animate-spin" />
+                        <span>Creating...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Plus className="w-4 h-4" />
+                        <span>Create &amp; Resolve</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Bulk Master Resolution Modal */}
+      {bulkModalOpen && (() => {
+        const summary = getMissingEntitiesSummary(bulkTargetRows);
+        const hasPermissionIssues =
+          (summary.customers.length > 0 && !canCreateCustomer) ||
+          (summary.weavers.length > 0 && !canCreateWeaver) ||
+          (summary.qualities.length > 0 && !canCreateQuality);
+
+        return (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-4 animate-in fade-in duration-150">
+            <div className="bg-white rounded-xl shadow-2xl border border-slate-200 max-w-lg w-full p-6 animate-in zoom-in-95 duration-150 space-y-4 max-h-[90vh] overflow-y-auto">
+              <div className="flex justify-between items-center border-b pb-3">
+                <div>
+                  <h2 className="text-lg font-bold text-slate-900">Bulk Master Creation</h2>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Creating {summary.totalCount} unique master(s) across {bulkTargetRows.length} affected row(s)
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setBulkModalOpen(false)}
+                  disabled={savingBulkMasters}
+                  className="text-slate-400 hover:text-slate-600 font-bold p-1 rounded transition cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              {bulkModalError && (
+                <div className="p-3 bg-red-50 text-red-700 rounded-lg text-xs border border-red-200">
+                  {bulkModalError}
+                </div>
+              )}
+
+              {hasPermissionIssues && (
+                <div className="p-3 bg-amber-50 text-amber-800 rounded-lg text-xs border border-amber-200 flex items-start gap-2">
+                  <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                  <span>
+                    Your current role does not have permission to create some of the master types below (e.g. Fabric Qualities require MILL_MASTER role).
+                  </span>
+                </div>
+              )}
+
+              <div className="space-y-3 text-xs">
+                <p className="text-slate-600">
+                  The following unique records will be created once and automatically mapped to all matching rows:
+                </p>
+
+                {/* Customers */}
+                {summary.customers.length > 0 && (
+                  <div className="p-3 bg-slate-50 rounded-lg border border-slate-200 space-y-1.5">
+                    <div className="flex items-center justify-between font-bold text-slate-700 uppercase tracking-wider">
+                      <span>🏢 Customers ({summary.customers.length})</span>
+                      {!canCreateCustomer && <span className="text-amber-700 text-[10px]">No permission</span>}
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {summary.customers.map((c, i) => (
+                        <span key={i} className="px-2 py-0.5 bg-white border border-slate-300 rounded text-slate-800 font-medium">
+                          {c}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {/* Weavers */}
+                {summary.weavers.length > 0 && (
+                  <div className="p-3 bg-slate-50 rounded-lg border border-slate-200 space-y-1.5">
+                    <div className="flex items-center justify-between font-bold text-slate-700 uppercase tracking-wider">
+                      <span>🧵 Weavers ({summary.weavers.length})</span>
+                      {!canCreateWeaver && <span className="text-amber-700 text-[10px]">No permission</span>}
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {summary.weavers.map((w, i) => (
+                        <span key={i} className="px-2 py-0.5 bg-white border border-slate-300 rounded text-slate-800 font-medium">
+                          {w}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {/* Qualities */}
+                {summary.qualities.length > 0 && (
+                  <div className="p-3 bg-slate-50 rounded-lg border border-slate-200 space-y-1.5">
+                    <div className="flex items-center justify-between font-bold text-slate-700 uppercase tracking-wider">
+                      <span>📜 Fabric Qualities ({summary.qualities.length})</span>
+                      {!canCreateQuality && <span className="text-amber-700 text-[10px]">MILL_MASTER only</span>}
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {summary.qualities.map((q, i) => (
+                        <span key={i} className="px-2 py-0.5 bg-white border border-slate-300 rounded text-slate-800 font-medium">
+                          {q.name} {q.gsm ? `(${q.gsm} GSM)` : ''} {q.customerName ? <span className="text-slate-500 font-normal">for {q.customerName}</span> : ''}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {savingBulkMasters && (
+                <div className="p-3 bg-blue-50 border border-blue-200 rounded-lg text-xs text-blue-800 flex items-center gap-2">
+                  <RefreshCw className="w-4 h-4 animate-spin text-blue-600 shrink-0" />
+                  <span>{bulkProgress || 'Processing master creation...'}</span>
+                </div>
+              )}
+
+              <div className="pt-2 flex justify-end gap-3 border-t">
+                <button
+                  type="button"
+                  onClick={() => setBulkModalOpen(false)}
+                  disabled={savingBulkMasters}
+                  className="px-4 py-2 border border-slate-300 text-slate-700 rounded-lg hover:bg-slate-50 text-sm font-medium transition cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={handleConfirmBulkCreate}
+                  disabled={savingBulkMasters || summary.totalCount === 0 || hasPermissionIssues}
+                  className="px-5 py-2 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 text-sm font-semibold transition disabled:opacity-50 inline-flex items-center gap-2 cursor-pointer shadow-xs"
+                >
+                  {savingBulkMasters ? (
+                    <>
+                      <RefreshCw className="w-4 h-4 animate-spin" />
+                      <span>Creating Masters...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Sparkles className="w-4 h-4" />
+                      <span>Create {summary.totalCount} Master(s)</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 }

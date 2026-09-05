@@ -97,8 +97,8 @@ function BreakdownsContent() {
       }
     }
 
-    api.get('/recipes')
-      .then((res: any) => setRecipes(res.data || []))
+    api.get('/recipes?all=true')
+      .then((res: any) => setRecipes(Array.isArray(res.data) ? res.data : (res.data?.data || [])))
       .catch(() => {});
   }, []);
 
@@ -111,12 +111,13 @@ function BreakdownsContent() {
     try {
       const [kanbanRes, breakdownsRes, recipesRes] = await Promise.all([
         api.get('/planning/kanban'),
-        api.get('/breakdowns').catch(() => ({ data: [] })),
-        api.get('/recipes').catch(() => ({ data: [] })),
+        api.get('/breakdowns?all=true').catch(() => ({ data: [] })),
+        api.get('/recipes?all=true').catch(() => ({ data: [] })),
       ]);
+      const getList = (r: any) => (Array.isArray(r.data) ? r.data : (r.data?.data || []));
       setBoard(kanbanRes.data);
-      setBreakdownRecords(breakdownsRes.data || []);
-      setRecipes(recipesRes.data || []);
+      setBreakdownRecords(getList(breakdownsRes));
+      setRecipes(getList(recipesRes));
     } catch (err: any) {
       console.error('Failed to load machine data', err);
       setMessage({ type: 'error', text: err.response?.data?.message || 'Failed to load breakdown status' });

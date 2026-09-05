@@ -1,5 +1,4 @@
-import { IsString, IsBoolean, IsOptional, IsNumber, IsNotEmpty } from 'class-validator';
-import { PartialType } from '@nestjs/mapped-types';
+import { IsString, IsBoolean, IsOptional, IsNotEmpty } from 'class-validator';
 
 export class CreateColorDto {
   @IsNotEmpty()
@@ -12,10 +11,17 @@ export class CreateColorDto {
 
   @IsOptional()
   @IsString()
+  color_group?: string;
+
+  @IsOptional()
+  @IsString()
+  unit?: string;
+
+  @IsOptional()
+  @IsString()
   description?: string;
 
   @IsOptional()
   @IsBoolean()
   is_active?: boolean;
-
 }

@@ -6,7 +6,7 @@ import * as recipesSchema from '../drizzle/schema/recipes.schema';
 import * as mastersSchema from '../drizzle/schema/masters.schema';
 import * as chemicalsSchema from '../drizzle/schema/chemicals.schema';
 import * as auditSchema from '../drizzle/schema/audit.schema';
-import { eq, and, or, sql, inArray } from 'drizzle-orm';
+import { eq, and, or, sql, inArray, desc } from 'drizzle-orm';
 import { CreateLabTrialDto } from './dto/create-lab-trial.dto';
 import { UpdateLabTrialDto } from './dto/update-lab-trial.dto';
 import { CreateTrialStepDto } from './dto/create-trial-step.dto';
@@ -15,6 +15,8 @@ import { CreateStepChemicalDto } from './dto/create-step-chemical.dto';
 import { CreateStepColorDto } from './dto/create-step-color.dto';
 import { DuplicateTrialDto } from './dto/duplicate-trial.dto';
 import { AuditService } from '../audit/audit.service';
+import { PaginationQueryDto } from '../common/dto/pagination.dto';
+import { getPaginationParams, buildPaginatedResult } from '../common/utils/pagination.util';
 
 import * as programsSchema from '../drizzle/schema/programs.schema';
 import * as inwardSchema from '../drizzle/schema/inward.schema';
@@ -29,6 +31,7 @@ export class LabService implements OnModuleInit {
   async onModuleInit() {
     try {
       await this.db.execute(sql`CREATE SEQUENCE IF NOT EXISTS lab_process_id_seq START WITH 1 INCREMENT BY 1;`);
+      await this.db.execute(sql`CREATE SEQUENCE IF NOT EXISTS sub_process_code_seq START WITH 1 INCREMENT BY 1;`);
       await this.db.execute(sql`
         CREATE TABLE IF NOT EXISTS recipe_colors (
           id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -39,11 +42,56 @@ export class LabService implements OnModuleInit {
         );
       `);
       await this.db.execute(sql`
+        CREATE TABLE IF NOT EXISTS sub_processes (
+          id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+          sub_process_code varchar(32) NOT NULL UNIQUE,
+          sub_process_name varchar(128) NOT NULL UNIQUE,
+          description text,
+          is_active boolean DEFAULT true,
+          created_at timestamptz NOT NULL DEFAULT now(),
+          updated_at timestamptz NOT NULL DEFAULT now()
+        );
+      `);
+      await this.db.execute(sql`
+        CREATE TABLE IF NOT EXISTS recipe_step_sub_processes (
+          id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+          recipe_step_id uuid NOT NULL REFERENCES recipe_steps(id) ON DELETE CASCADE,
+          sub_process_id uuid REFERENCES sub_processes(id),
+          sub_process_name varchar(128) NOT NULL,
+          sequence_no integer NOT NULL,
+          temperature_target numeric(8, 2),
+          dwell_time numeric(10, 2),
+          created_at timestamptz NOT NULL DEFAULT now(),
+          updated_at timestamptz NOT NULL DEFAULT now()
+        );
+      `);
+      await this.db.execute(sql`
+        CREATE TABLE IF NOT EXISTS recipe_step_sub_process_chemicals (
+          id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+          sub_process_step_id uuid NOT NULL REFERENCES recipe_step_sub_processes(id) ON DELETE CASCADE,
+          chemical_id uuid NOT NULL REFERENCES chemicals(id) ON DELETE CASCADE,
+          dosage numeric(12, 3) NOT NULL,
+          unit varchar(32) NOT NULL,
+          created_at timestamptz NOT NULL DEFAULT now()
+        );
+      `);
+      await this.db.execute(sql`
         ALTER TABLE lab_trials ADD COLUMN IF NOT EXISTS gsm numeric(10, 2);
         ALTER TABLE lab_trials ADD COLUMN IF NOT EXISTS glm numeric(10, 2);
         ALTER TABLE recipe_steps ADD COLUMN IF NOT EXISTS gsm numeric(10, 2);
         ALTER TABLE recipe_steps ADD COLUMN IF NOT EXISTS glm numeric(10, 2);
       `);
+
+      const defaultSubProcesses = ['Cold Wash', 'Hot Wash', 'Neutralization'];
+      for (const spName of defaultSubProcesses) {
+        const seqResult = await this.db.execute(sql`SELECT 'SP-' || lpad(nextval('sub_process_code_seq')::text, 4, '0') as code`);
+        const code = (seqResult && seqResult[0] && (seqResult[0] as any).code) || `SP-${Date.now()}`;
+        await this.db.execute(sql`
+          INSERT INTO sub_processes (sub_process_code, sub_process_name, description, is_active)
+          VALUES (${code}, ${spName}, ${'Standard ' + spName}, true)
+          ON CONFLICT (sub_process_name) DO NOTHING;
+        `);
+      }
     } catch (err) {
       console.error('Failed to initialize lab sequence or schema columns:', err);
     }
@@ -134,6 +182,7 @@ export class LabService implements OnModuleInit {
               dwell_time: stepDto.dwell_time || null,
               gsm: stepDto.gsm ? String(stepDto.gsm) : null,
               glm: stepDto.glm ? String(stepDto.glm) : null,
+              technical_parameters: stepDto.technical_parameters || [],
             };
 
             const stepRes = await tx.insert(recipesSchema.recipe_steps).values(stepPayload as any).returning();
@@ -165,10 +214,42 @@ export class LabService implements OnModuleInit {
               }
             }
 
+            const createdSubProcs: any[] = [];
+            if (stepDto.sub_processes && Array.isArray(stepDto.sub_processes) && stepDto.sub_processes.length > 0) {
+              for (let spIdx = 0; spIdx < stepDto.sub_processes.length; spIdx++) {
+                const spDto = stepDto.sub_processes[spIdx];
+                const spPayload = {
+                  recipe_step_id: createdStep.id,
+                  sub_process_id: spDto.sub_process_id || null,
+                  sub_process_name: spDto.sub_process_name.trim(),
+                  sequence_no: spDto.sequence_no || (spIdx + 1),
+                  temperature_target: spDto.temperature_target || null,
+                  dwell_time: spDto.dwell_time || null,
+                };
+                const spRes = await tx.insert(recipesSchema.recipe_step_sub_processes).values(spPayload as any).returning();
+                const createdSp = spRes[0];
+
+                const createdSpChems: any[] = [];
+                if (spDto.chemicals && Array.isArray(spDto.chemicals) && spDto.chemicals.length > 0) {
+                  for (const chem of spDto.chemicals) {
+                    const chemRes = await tx.insert(recipesSchema.recipe_step_sub_process_chemicals).values({
+                      sub_process_step_id: createdSp.id,
+                      chemical_id: chem.chemical_id,
+                      dosage: chem.dosage,
+                      unit: chem.unit,
+                    } as any).returning();
+                    createdSpChems.push(chemRes[0]);
+                  }
+                }
+                createdSubProcs.push({ ...createdSp, chemicals: createdSpChems });
+              }
+            }
+
             createdSteps.push({
               ...createdStep,
               chemicals: createdChems,
               colors: createdColors,
+              sub_processes: createdSubProcs,
             });
           }
         }
@@ -194,8 +275,45 @@ export class LabService implements OnModuleInit {
     });
   }
 
-  async findAllTrials() {
-    return this.db.select().from(labSchema.lab_trials);
+  async findAllTrials(query?: PaginationQueryDto) {
+    if (query?.all === 'true' || query?.all === true) {
+      return this.db.select().from(labSchema.lab_trials).orderBy(desc(labSchema.lab_trials.created_at));
+    }
+
+    const { page, pageSize, offset } = getPaginationParams(query);
+    const conditions: any[] = [];
+
+    if (query?.status && query.status !== 'ALL') {
+      conditions.push(eq(labSchema.lab_trials.status, query.status));
+    }
+
+    if (query?.search && query.search.trim()) {
+      const s = `%${query.search.trim().toLowerCase()}%`;
+      conditions.push(
+        sql`(
+          LOWER(${labSchema.lab_trials.lab_process_id}) LIKE ${s} OR
+          LOWER(COALESCE(${labSchema.lab_trials.target_color}, '')) LIKE ${s}
+        )`
+      );
+    }
+
+    const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
+
+    const [countRes] = await this.db
+      .select({ count: sql<number>`count(*)::int` })
+      .from(labSchema.lab_trials)
+      .where(whereClause);
+    const total = Number(countRes?.count || 0);
+
+    const rows = await this.db
+      .select()
+      .from(labSchema.lab_trials)
+      .where(whereClause)
+      .orderBy(desc(labSchema.lab_trials.created_at), desc(labSchema.lab_trials.id))
+      .limit(pageSize)
+      .offset(offset);
+
+    return buildPaginatedResult(rows, total, page, pageSize);
   }
 
   async findOneTrial(id: string) {
@@ -309,6 +427,23 @@ export class LabService implements OnModuleInit {
             const dosageNum = parseFloat(c.dosage);
             if (!c.chemical_id || isNaN(dosageNum) || dosageNum <= 0 || !c.unit) {
               missing.push(`Valid chemical and dosage on Step #${i + 1} chemical #${j + 1}`);
+            }
+          }
+        }
+        if (s.sub_processes && Array.isArray(s.sub_processes)) {
+          for (let k = 0; k < s.sub_processes.length; k++) {
+            const sp = s.sub_processes[k];
+            if (!sp.sub_process_name || !sp.sub_process_name.trim()) {
+              missing.push(`Sub-process name on Step #${i + 1} sub-process #${k + 1}`);
+            }
+            if (sp.chemicals && Array.isArray(sp.chemicals)) {
+              for (let j = 0; j < sp.chemicals.length; j++) {
+                const c = sp.chemicals[j];
+                const dosageNum = parseFloat(c.dosage);
+                if (!c.chemical_id || isNaN(dosageNum) || dosageNum <= 0 || !c.unit) {
+                  missing.push(`Valid chemical and dosage on Step #${i + 1} sub-process "${sp.sub_process_name}" chemical #${j + 1}`);
+                }
+              }
             }
           }
         }
@@ -442,6 +577,7 @@ export class LabService implements OnModuleInit {
           dwell_time: step.dwell_time,
           gsm: step.gsm ? String(step.gsm) : null,
           glm: step.glm ? String(step.glm) : null,
+          technical_parameters: step.technical_parameters || [],
         };
 
         const clonedStepRes = await tx.insert(recipesSchema.recipe_steps).values(stepPayload as any).returning();
@@ -473,7 +609,38 @@ export class LabService implements OnModuleInit {
           }
         }
 
-        clonedSteps.push({ ...clonedStep, chemicals: clonedChems, colors: clonedColors });
+        const clonedSubProcs: any[] = [];
+        if (step.sub_processes && Array.isArray(step.sub_processes)) {
+          for (let spIdx = 0; spIdx < step.sub_processes.length; spIdx++) {
+            const sp = step.sub_processes[spIdx];
+            const spPayload = {
+              recipe_step_id: clonedStep.id,
+              sub_process_id: sp.sub_process_id || null,
+              sub_process_name: sp.sub_process_name,
+              sequence_no: sp.sequence_no || (spIdx + 1),
+              temperature_target: sp.temperature_target || null,
+              dwell_time: sp.dwell_time || null,
+            };
+            const clonedSpRes = await tx.insert(recipesSchema.recipe_step_sub_processes).values(spPayload as any).returning();
+            const clonedSp = clonedSpRes[0];
+
+            const clonedSpChems: any[] = [];
+            if (sp.chemicals && Array.isArray(sp.chemicals)) {
+              for (const chem of sp.chemicals) {
+                const chemRes = await tx.insert(recipesSchema.recipe_step_sub_process_chemicals).values({
+                  sub_process_step_id: clonedSp.id,
+                  chemical_id: chem.chemical_id,
+                  dosage: chem.dosage,
+                  unit: chem.unit,
+                } as any).returning();
+                clonedSpChems.push(chemRes[0]);
+              }
+            }
+            clonedSubProcs.push({ ...clonedSp, chemicals: clonedSpChems });
+          }
+        }
+
+        clonedSteps.push({ ...clonedStep, chemicals: clonedChems, colors: clonedColors, sub_processes: clonedSubProcs });
       }
 
       await this.auditService.logTx(tx, {
@@ -528,6 +695,7 @@ export class LabService implements OnModuleInit {
         dwell_time: createDto.dwell_time || null,
         gsm: createDto.gsm ? String(createDto.gsm) : null,
         glm: createDto.glm ? String(createDto.glm) : null,
+        technical_parameters: createDto.technical_parameters || [],
       };
 
       const result = await tx.insert(recipesSchema.recipe_steps).values(stepPayload as any).returning();
@@ -559,15 +727,46 @@ export class LabService implements OnModuleInit {
         }
       }
 
+      const createdSubProcs: any[] = [];
+      if (createDto.sub_processes && Array.isArray(createDto.sub_processes) && createDto.sub_processes.length > 0) {
+        for (let spIdx = 0; spIdx < createDto.sub_processes.length; spIdx++) {
+          const spDto = createDto.sub_processes[spIdx];
+          const spPayload = {
+            recipe_step_id: newStep.id,
+            sub_process_id: spDto.sub_process_id || null,
+            sub_process_name: spDto.sub_process_name.trim(),
+            sequence_no: spDto.sequence_no || (spIdx + 1),
+            temperature_target: spDto.temperature_target || null,
+            dwell_time: spDto.dwell_time || null,
+          };
+          const spRes = await tx.insert(recipesSchema.recipe_step_sub_processes).values(spPayload as any).returning();
+          const createdSp = spRes[0];
+
+          const createdSpChems: any[] = [];
+          if (spDto.chemicals && Array.isArray(spDto.chemicals) && spDto.chemicals.length > 0) {
+            for (const chem of spDto.chemicals) {
+              const chemRes = await tx.insert(recipesSchema.recipe_step_sub_process_chemicals).values({
+                sub_process_step_id: createdSp.id,
+                chemical_id: chem.chemical_id,
+                dosage: chem.dosage,
+                unit: chem.unit,
+              } as any).returning();
+              createdSpChems.push(chemRes[0]);
+            }
+          }
+          createdSubProcs.push({ ...createdSp, chemicals: createdSpChems });
+        }
+      }
+
       await this.auditService.logTx(tx, {
         userId,
         action: 'LAB_TRIAL_STEP_ADDED',
         entityType: 'recipe_steps',
         entityId: newStep.id,
-        newData: { ...newStep, chemicals: createdChems, colors: createdColors },
+        newData: { ...newStep, chemicals: createdChems, colors: createdColors, sub_processes: createdSubProcs },
       });
 
-      return { ...newStep, chemicals: createdChems, colors: createdColors };
+      return { ...newStep, chemicals: createdChems, colors: createdColors, sub_processes: createdSubProcs };
     });
   }
 
@@ -612,6 +811,7 @@ export class LabService implements OnModuleInit {
       if (updateDto.dwell_time !== undefined) updateData.dwell_time = updateDto.dwell_time || null;
       if (updateDto.gsm !== undefined) updateData.gsm = updateDto.gsm ? String(updateDto.gsm) : null;
       if (updateDto.glm !== undefined) updateData.glm = updateDto.glm ? String(updateDto.glm) : null;
+      if (updateDto.technical_parameters !== undefined) updateData.technical_parameters = updateDto.technical_parameters;
 
       let result = [stepResult[0]];
       if (Object.keys(updateData).length > 0) {
@@ -646,6 +846,49 @@ export class LabService implements OnModuleInit {
               dosage: col.dosage,
               unit: col.unit,
             } as any);
+          }
+        }
+      }
+
+      if (updateDto.sub_processes !== undefined) {
+        const existingSubProcs = await tx
+          .select({ id: recipesSchema.recipe_step_sub_processes.id })
+          .from(recipesSchema.recipe_step_sub_processes)
+          .where(eq(recipesSchema.recipe_step_sub_processes.recipe_step_id, stepId));
+        const subProcIds = existingSubProcs.map((sp) => sp.id);
+        if (subProcIds.length > 0) {
+          await tx
+            .delete(recipesSchema.recipe_step_sub_process_chemicals)
+            .where(inArray(recipesSchema.recipe_step_sub_process_chemicals.sub_process_step_id, subProcIds));
+        }
+        await tx
+          .delete(recipesSchema.recipe_step_sub_processes)
+          .where(eq(recipesSchema.recipe_step_sub_processes.recipe_step_id, stepId));
+
+        if (Array.isArray(updateDto.sub_processes) && updateDto.sub_processes.length > 0) {
+          for (let spIdx = 0; spIdx < updateDto.sub_processes.length; spIdx++) {
+            const spDto = updateDto.sub_processes[spIdx];
+            const spPayload = {
+              recipe_step_id: stepId,
+              sub_process_id: spDto.sub_process_id || null,
+              sub_process_name: spDto.sub_process_name.trim(),
+              sequence_no: spDto.sequence_no || (spIdx + 1),
+              temperature_target: spDto.temperature_target || null,
+              dwell_time: spDto.dwell_time || null,
+            };
+            const spRes = await tx.insert(recipesSchema.recipe_step_sub_processes).values(spPayload as any).returning();
+            const createdSp = spRes[0];
+
+            if (spDto.chemicals && Array.isArray(spDto.chemicals) && spDto.chemicals.length > 0) {
+              for (const chem of spDto.chemicals) {
+                await tx.insert(recipesSchema.recipe_step_sub_process_chemicals).values({
+                  sub_process_step_id: createdSp.id,
+                  chemical_id: chem.chemical_id,
+                  dosage: chem.dosage,
+                  unit: chem.unit,
+                } as any);
+              }
+            }
           }
         }
       }
@@ -725,6 +968,7 @@ export class LabService implements OnModuleInit {
         dwell_time: recipesSchema.recipe_steps.dwell_time,
         gsm: recipesSchema.recipe_steps.gsm,
         glm: recipesSchema.recipe_steps.glm,
+        technical_parameters: recipesSchema.recipe_steps.technical_parameters,
         process_name: mastersSchema.processes.process_name,
         process_code: mastersSchema.processes.process_code,
         visual_icon: mastersSchema.processes.visual_icon,
@@ -739,7 +983,7 @@ export class LabService implements OnModuleInit {
     if (steps.length === 0) return [];
 
     const stepIds = steps.map((s) => s.id);
-    const [chemicals, colors] = await Promise.all([
+    const [chemicals, colors, subProcesses] = await Promise.all([
       this.db
         .select({
           id: recipesSchema.recipe_chemicals.id,
@@ -766,16 +1010,74 @@ export class LabService implements OnModuleInit {
         .from(recipesSchema.recipe_colors)
         .leftJoin(mastersSchema.colors, eq(recipesSchema.recipe_colors.color_id, mastersSchema.colors.id))
         .where(inArray(recipesSchema.recipe_colors.recipe_step_id, stepIds)),
+      this.db
+        .select({
+          id: recipesSchema.recipe_step_sub_processes.id,
+          recipe_step_id: recipesSchema.recipe_step_sub_processes.recipe_step_id,
+          sub_process_id: recipesSchema.recipe_step_sub_processes.sub_process_id,
+          sub_process_name: recipesSchema.recipe_step_sub_processes.sub_process_name,
+          sequence_no: recipesSchema.recipe_step_sub_processes.sequence_no,
+          temperature_target: recipesSchema.recipe_step_sub_processes.temperature_target,
+          dwell_time: recipesSchema.recipe_step_sub_processes.dwell_time,
+          created_at: recipesSchema.recipe_step_sub_processes.created_at,
+        })
+        .from(recipesSchema.recipe_step_sub_processes)
+        .where(inArray(recipesSchema.recipe_step_sub_processes.recipe_step_id, stepIds))
+        .orderBy(sql`${recipesSchema.recipe_step_sub_processes.sequence_no} ASC`),
     ]);
 
     const safeChems = Array.isArray(chemicals) ? chemicals : [];
     const safeColors = Array.isArray(colors) ? colors : [];
+    const safeSubProcs = Array.isArray(subProcesses) ? subProcesses : [];
 
-    return steps.map((step) => ({
-      ...step,
-      chemicals: safeChems.filter((c) => c.recipe_step_id === step.id),
-      colors: safeColors.filter((c) => c.recipe_step_id === step.id),
-    }));
+    let subProcChems: any[] = [];
+    if (safeSubProcs.length > 0) {
+      const subProcIds = safeSubProcs.map((sp) => sp.id);
+      subProcChems = await this.db
+        .select({
+          id: recipesSchema.recipe_step_sub_process_chemicals.id,
+          sub_process_step_id: recipesSchema.recipe_step_sub_process_chemicals.sub_process_step_id,
+          chemical_id: recipesSchema.recipe_step_sub_process_chemicals.chemical_id,
+          dosage: recipesSchema.recipe_step_sub_process_chemicals.dosage,
+          unit: recipesSchema.recipe_step_sub_process_chemicals.unit,
+          chemical_name: chemicalsSchema.chemicals.chemical_name,
+          chemical_code: chemicalsSchema.chemicals.chemical_code,
+        })
+        .from(recipesSchema.recipe_step_sub_process_chemicals)
+        .leftJoin(chemicalsSchema.chemicals, eq(recipesSchema.recipe_step_sub_process_chemicals.chemical_id, chemicalsSchema.chemicals.id))
+        .where(inArray(recipesSchema.recipe_step_sub_process_chemicals.sub_process_step_id, subProcIds));
+    }
+
+    const safeSpChems = Array.isArray(subProcChems) ? subProcChems : [];
+
+    return steps.map((step) => {
+      const stepSubProcs = safeSubProcs
+        .filter((sp) => sp.recipe_step_id === step.id)
+        .map((sp) => ({
+          ...sp,
+          chemicals: safeSpChems.filter((c) => c.sub_process_step_id === sp.id),
+        }));
+
+      const rawTechParams = step.technical_parameters;
+      const hasTechParams = Array.isArray(rawTechParams) && rawTechParams.length > 0;
+      const technicalParameters = hasTechParams
+        ? rawTechParams
+        : (step.temperature_target || step.ramp_rate || step.dwell_time)
+          ? [{
+              ...(step.temperature_target ? { TEMP_TARGET: String(step.temperature_target) } : {}),
+              ...(step.ramp_rate ? { RAMP_RATE: String(step.ramp_rate) } : {}),
+              ...(step.dwell_time ? { DWELL_TIME: String(step.dwell_time) } : {}),
+            }]
+          : [];
+
+      return {
+        ...step,
+        technical_parameters: technicalParameters,
+        chemicals: safeChems.filter((c) => c.recipe_step_id === step.id),
+        colors: safeColors.filter((c) => c.recipe_step_id === step.id),
+        sub_processes: stepSubProcs,
+      };
+    });
   }
 
   async addChemicalToStep(trialId: string, stepId: string, createDto: CreateStepChemicalDto, userId: string, userRole?: string) {
@@ -984,6 +1286,20 @@ export class LabService implements OnModuleInit {
     }
 
     return await this.db.transaction(async (tx) => {
+      const existingSubProcs = await tx
+        .select({ id: recipesSchema.recipe_step_sub_processes.id })
+        .from(recipesSchema.recipe_step_sub_processes)
+        .where(eq(recipesSchema.recipe_step_sub_processes.recipe_step_id, stepId));
+      const subProcIds = existingSubProcs.map((sp) => sp.id);
+      if (subProcIds.length > 0) {
+        await tx
+          .delete(recipesSchema.recipe_step_sub_process_chemicals)
+          .where(inArray(recipesSchema.recipe_step_sub_process_chemicals.sub_process_step_id, subProcIds));
+      }
+      await tx
+        .delete(recipesSchema.recipe_step_sub_processes)
+        .where(eq(recipesSchema.recipe_step_sub_processes.recipe_step_id, stepId));
+
       await tx
         .delete(recipesSchema.recipe_chemicals)
         .where(eq(recipesSchema.recipe_chemicals.recipe_step_id, stepId));
@@ -1044,11 +1360,28 @@ export class LabService implements OnModuleInit {
 
       // Find all steps
       const steps = await tx.select({ id: recipesSchema.recipe_steps.id }).from(recipesSchema.recipe_steps).where(eq(recipesSchema.recipe_steps.lab_trial_id, trialId));
-      for (const step of steps) {
-        await tx.delete(recipesSchema.recipe_chemicals).where(eq(recipesSchema.recipe_chemicals.recipe_step_id, step.id));
-        await tx.delete(recipesSchema.recipe_colors).where(eq(recipesSchema.recipe_colors.recipe_step_id, step.id));
+      const stepIds = steps.map((s) => s.id);
+      if (stepIds.length > 0) {
+        const existingSubProcs = await tx
+          .select({ id: recipesSchema.recipe_step_sub_processes.id })
+          .from(recipesSchema.recipe_step_sub_processes)
+          .where(inArray(recipesSchema.recipe_step_sub_processes.recipe_step_id, stepIds));
+        const subProcIds = existingSubProcs.map((sp) => sp.id);
+        if (subProcIds.length > 0) {
+          await tx
+            .delete(recipesSchema.recipe_step_sub_process_chemicals)
+            .where(inArray(recipesSchema.recipe_step_sub_process_chemicals.sub_process_step_id, subProcIds));
+        }
+        await tx
+          .delete(recipesSchema.recipe_step_sub_processes)
+          .where(inArray(recipesSchema.recipe_step_sub_processes.recipe_step_id, stepIds));
+
+        for (const step of steps) {
+          await tx.delete(recipesSchema.recipe_chemicals).where(eq(recipesSchema.recipe_chemicals.recipe_step_id, step.id));
+          await tx.delete(recipesSchema.recipe_colors).where(eq(recipesSchema.recipe_colors.recipe_step_id, step.id));
+        }
+        await tx.delete(recipesSchema.recipe_steps).where(eq(recipesSchema.recipe_steps.lab_trial_id, trialId));
       }
-      await tx.delete(recipesSchema.recipe_steps).where(eq(recipesSchema.recipe_steps.lab_trial_id, trialId));
 
       // If draft recipe placeholder exists, delete it
       await tx.delete(recipesSchema.recipes).where(

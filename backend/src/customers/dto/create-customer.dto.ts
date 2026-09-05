@@ -6,9 +6,9 @@ export class CreateCustomerDto {
   @IsString()
   company_name: string;
 
-  @IsNotEmpty()
+  @IsOptional()
   @IsString()
-  billing_address: string;
+  billing_address?: string;
 
   @IsOptional()
   @IsString()

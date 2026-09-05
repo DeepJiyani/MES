@@ -13,6 +13,7 @@ import { Roles } from '../common/decorators/roles.decorator';
 import { CurrentUser } from '../auth/current-user.decorator';
 
 import { UpdateShadeSplitDto } from './dto/update-shade-split.dto';
+import { InwardQueryDto } from './dto/inward-query.dto';
 
 @UseGuards(JwtAuthGuard, RolesGuard)
 @Controller('inward-lots')
@@ -39,13 +40,8 @@ export class InwardController {
 
   @Get()
   @Roles('MILL_MASTER', 'GATE_CLERK', 'LAB_ASSISTANT', 'PRODUCTION_PLANNER', 'DISPATCH_BILLING')
-  findAllLots(
-    @Query('type') type?: string,
-    @Query('customer_id') customerId?: string,
-    @Query('quality_id') qualityId?: string,
-    @Query('weaver_id') weaverId?: string,
-  ) {
-    return this.service.findAllLots(type, customerId, qualityId, weaverId);
+  findAllLots(@Query() query: InwardQueryDto) {
+    return this.service.findAllLots(query);
   }
 
   @Get(':id')

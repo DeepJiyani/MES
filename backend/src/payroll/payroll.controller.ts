@@ -5,6 +5,7 @@ import { RolesGuard } from '../common/guards/roles.guard';
 import { Roles } from '../common/decorators/roles.decorator';
 import { CurrentUser } from '../auth/current-user.decorator';
 import { CalculatePayrollDto, CalculateAllPayrollDto, UpdatePayrollStatusDto } from './dto/payroll.dto';
+import { PayrollQueryDto } from './dto/payroll-query.dto';
 
 @Controller('payroll')
 @UseGuards(JwtAuthGuard, RolesGuard)
@@ -31,11 +32,8 @@ export class PayrollController {
 
   @Get()
   @Roles('MILL_MASTER', 'HR_ADMIN')
-  async getPayrollRecords(
-    @Query('payroll_month') payrollMonth?: string,
-    @Query('status') status?: string,
-  ) {
-    return this.payrollService.getPayrollRecords(payrollMonth, status);
+  async getPayrollRecords(@Query() query: PayrollQueryDto) {
+    return this.payrollService.getPayrollRecords(query);
   }
 
   @Get(':id')

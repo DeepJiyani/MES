@@ -1,12 +1,14 @@
-import { Controller, Get, Post, Body, Put, Patch, Delete, Param, UseGuards } from '@nestjs/common';
+import { Controller, Get, Post, Body, Put, Patch, Delete, Param, Query, UseGuards } from '@nestjs/common';
 import { ProcesssService } from './processes.service';
 import { CreateProcessDto } from './dto/create-process.dto';
 import { UpdateProcessDto } from './dto/update-process.dto';
 import { CreateParameterDto } from './dto/create-parameter.dto';
+import { CreateSubProcessDto } from './dto/create-sub-process.dto';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
 import { Roles } from '../common/decorators/roles.decorator';
 import { CurrentUser } from '../auth/current-user.decorator';
+import { PaginationQueryDto } from '../common/dto/pagination.dto';
 
 @UseGuards(JwtAuthGuard, RolesGuard)
 @Controller('processes')
@@ -21,8 +23,20 @@ export class ProcesssController {
 
   @Get()
   @Roles('MILL_MASTER', 'GATE_CLERK', 'LAB_ASSISTANT', 'PRODUCTION_PLANNER', 'DISPATCH_BILLING', 'HR_ADMIN')
-  findAll() {
-    return this.service.findAll();
+  findAll(@Query() query: PaginationQueryDto) {
+    return this.service.findAll(query);
+  }
+
+  @Get(['sub-processes', 'subprocesses'])
+  @Roles('MILL_MASTER', 'GATE_CLERK', 'LAB_ASSISTANT', 'PRODUCTION_PLANNER', 'DISPATCH_BILLING', 'HR_ADMIN')
+  findAllSubProcesses(@Query() query: PaginationQueryDto) {
+    return this.service.findAllSubProcesses(query);
+  }
+
+  @Post(['sub-processes', 'subprocesses'])
+  @Roles('MILL_MASTER', 'LAB_ASSISTANT', 'PRODUCTION_PLANNER')
+  createSubProcess(@Body() dto: CreateSubProcessDto, @CurrentUser() user: any) {
+    return this.service.createSubProcess(dto, user?.userId);
   }
 
   @Get(['parameter-catalog', 'technical-parameters'])
@@ -36,6 +50,7 @@ export class ProcesssController {
   createParameter(@Body() dto: CreateParameterDto, @CurrentUser() user: any) {
     return this.service.createParameter(dto, user?.userId);
   }
+
 
   @Get(':id')
   @Roles('MILL_MASTER', 'GATE_CLERK', 'LAB_ASSISTANT', 'PRODUCTION_PLANNER', 'DISPATCH_BILLING', 'HR_ADMIN')

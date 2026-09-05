@@ -1,13 +1,20 @@
-import { IsString, IsBoolean, IsOptional, IsNotEmpty, Matches, ValidateIf } from 'class-validator';
+import { IsString, IsBoolean, IsOptional, IsNotEmpty } from 'class-validator';
 
 export class CreateChemicalDto {
+  @IsOptional()
+  @IsString()
+  chemical_code?: string;
+
   @IsNotEmpty()
   @IsString()
   chemical_name: string;
 
-  @IsNotEmpty()
+  @IsOptional()
+  chemical_group?: string | string[];
+
+  @IsOptional()
   @IsString()
-  unit: string;
+  unit?: string;
 
   @IsOptional()
   @IsString()
@@ -18,9 +25,7 @@ export class CreateChemicalDto {
   color_tag?: string;
 
   @IsOptional()
-  @ValidateIf((o) => o.color_code !== undefined && o.color_code !== null && o.color_code !== '')
   @IsString()
-  @Matches(/^#[0-9A-Fa-f]{6}$/, { message: 'Color code must be a valid hex color code in #RRGGBB format' })
   color_code?: string;
 
   @IsOptional()

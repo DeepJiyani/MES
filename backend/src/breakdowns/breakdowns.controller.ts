@@ -5,6 +5,7 @@ import { RolesGuard } from '../common/guards/roles.guard';
 import { Roles } from '../common/decorators/roles.decorator';
 import { CurrentUser } from '../auth/current-user.decorator';
 import { ReportBreakdownDto, RerouteDto } from './dto/breakdowns.dto';
+import { BreakdownsQueryDto } from './dto/breakdowns-query.dto';
 
 @Controller('breakdowns')
 @UseGuards(JwtAuthGuard, RolesGuard)
@@ -41,10 +42,7 @@ export class BreakdownsController {
 
   @Get()
   @Roles('MILL_MASTER', 'PRODUCTION_PLANNER', 'MACHINE_OPERATOR')
-  async listBreakdowns(
-    @Query('machine_id') machine_id?: string,
-    @Query('status') status?: string,
-  ) {
-    return this.breakdownsService.listBreakdowns({ machine_id, status });
+  async listBreakdowns(@Query() query: BreakdownsQueryDto) {
+    return this.breakdownsService.listBreakdowns(query);
   }
 }

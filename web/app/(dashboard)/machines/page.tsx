@@ -1,24 +1,58 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 "use client";
 
-import { useEffect, useState, useMemo } from 'react';
+import { useEffect, useState } from 'react';
 import { api } from '@/lib/api';
 import Link from 'next/link';
 import { StatusFilter } from '@/components/ui/StatusFilter';
+import { Pagination } from '@/components/ui/Pagination';
 
 export default function MachinesPage() {
   const [data, setData] = useState<any[]>([]);
+  const [total, setTotal] = useState(0);
+  const [totalPages, setTotalPages] = useState(1);
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(25);
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [searchQuery, setSearchQuery] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [actionSuccess, setActionSuccess] = useState('');
 
+  // Debounce search
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedSearch(searchQuery);
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [searchQuery]);
+
+  // Reset page to 1 on search or filter change
+  useEffect(() => {
+    setPage(1);
+  }, [debouncedSearch, statusFilter]);
+
   const fetchItems = () => {
     setLoading(true);
-    api.get('/machines')
+    api.get('/machines', {
+      params: {
+        page,
+        pageSize,
+        search: debouncedSearch.trim() || undefined,
+        status: statusFilter !== 'ALL' ? statusFilter : undefined,
+      },
+    })
       .then((res: any) => {
-        setData(res.data);
+        if (res.data && Array.isArray(res.data.data)) {
+          setData(res.data.data);
+          setTotal(res.data.total);
+          setTotalPages(res.data.totalPages);
+        } else if (Array.isArray(res.data)) {
+          setData(res.data);
+          setTotal(res.data.length);
+          setTotalPages(1);
+        }
         setError('');
       })
       .catch((err: any) => {
@@ -29,33 +63,7 @@ export default function MachinesPage() {
 
   useEffect(() => {
     fetchItems();
-  }, []);
-
-  const counts = useMemo(() => {
-    const total = data.length;
-    const idle = data.filter((i) => i.status === 'IDLE').length;
-    const running = data.filter((i) => i.status === 'RUNNING').length;
-    const maintenance = data.filter((i) => i.status === 'MAINTENANCE').length;
-    const inactive = data.filter((i) => i.status === 'INACTIVE').length;
-    return { total, idle, running, maintenance, inactive };
-  }, [data]);
-
-  const filteredData = useMemo(() => {
-    return data.filter((item: any) => {
-      // Status Filter
-      if (statusFilter !== 'ALL' && item.status !== statusFilter) return false;
-
-      // Search Query
-      if (searchQuery.trim()) {
-        const query = searchQuery.toLowerCase();
-        const codeVal = (item.workstation_id || '').toString().toLowerCase();
-        const nameVal = (item.machine_name || '').toString().toLowerCase();
-        const classVal = (item.machine_class || '').toString().toLowerCase();
-        return codeVal.includes(query) || nameVal.includes(query) || classVal.includes(query);
-      }
-      return true;
-    });
-  }, [data, statusFilter, searchQuery]);
+  }, [page, pageSize, debouncedSearch, statusFilter]);
 
   const handleDeactivate = async (id: string, name: string, status: string) => {
     if (status === 'RUNNING') {
@@ -115,11 +123,11 @@ export default function MachinesPage() {
             value={statusFilter}
             onChange={setStatusFilter}
             options={[
-              { label: 'All', value: 'ALL', count: counts.total },
-              { label: 'IDLE', value: 'IDLE', count: counts.idle },
-              { label: 'RUNNING', value: 'RUNNING', count: counts.running },
-              { label: 'MAINTENANCE', value: 'MAINTENANCE', count: counts.maintenance },
-              { label: 'INACTIVE', value: 'INACTIVE', count: counts.inactive },
+              { label: 'All', value: 'ALL' },
+              { label: 'IDLE', value: 'IDLE' },
+              { label: 'RUNNING', value: 'RUNNING' },
+              { label: 'MAINTENANCE', value: 'MAINTENANCE' },
+              { label: 'INACTIVE', value: 'INACTIVE' },
             ]}
           />
           <input
@@ -151,7 +159,7 @@ export default function MachinesPage() {
 
       {loading ? (
         <div className="p-8 text-center text-slate-500">Loading machines...</div>
-      ) : filteredData.length === 0 ? (
+      ) : data.length === 0 ? (
         <div className="p-8 text-center bg-white rounded shadow text-slate-500 border border-slate-200">
           No machines found for the selected status/search.
         </div>
@@ -170,7 +178,7 @@ export default function MachinesPage() {
               </tr>
             </thead>
             <tbody className="bg-white divide-y divide-slate-200">
-              {filteredData.map((item: any) => {
+              {data.map((item: any) => {
                 const isInactive = item.status === 'INACTIVE' || !item.is_operational;
                 const statusStyles: Record<string, string> = {
                   IDLE: 'bg-emerald-100 text-emerald-800',
@@ -230,6 +238,17 @@ export default function MachinesPage() {
               })}
             </tbody>
           </table>
+          <Pagination
+            page={page}
+            pageSize={pageSize}
+            total={total}
+            totalPages={totalPages}
+            onPageChange={setPage}
+            onPageSizeChange={(newSize) => {
+              setPageSize(newSize);
+              setPage(1);
+            }}
+          />
         </div>
       )}
     </div>

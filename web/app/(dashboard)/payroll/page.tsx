@@ -3,28 +3,58 @@
 import { useEffect, useState } from 'react';
 import { api } from '@/lib/api';
 import Link from 'next/link';
+import { Pagination } from '@/components/ui/Pagination';
 
 export default function PayrollPage() {
-  const currentMonthStr = new Date().toISOString().substring(0, 7) + '-01'; // YYYY-MM-01 format used in backend for payroll_month
+  const currentMonthStr = new Date().toISOString().substring(0, 7) + '-01';
   const [data, setData] = useState<any[]>([]);
-  const [filteredData, setFilteredData] = useState<any[]>([]);
+  const [total, setTotal] = useState(0);
+  const [totalPages, setTotalPages] = useState(1);
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(25);
+
   const [searchQuery, setSearchQuery] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   
   const [monthFilter, setMonthFilter] = useState(currentMonthStr.substring(0, 7)); // YYYY-MM
   const [statusFilter, setStatusFilter] = useState('');
 
+  // Debounce search
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedSearch(searchQuery);
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [searchQuery]);
+
+  // Reset page to 1 on search or filter change
+  useEffect(() => {
+    setPage(1);
+  }, [debouncedSearch, monthFilter, statusFilter]);
+
   const fetchItems = () => {
     setLoading(true);
-    const params: any = {};
+    const params: any = {
+      page,
+      pageSize,
+      search: debouncedSearch.trim() || undefined,
+    };
     if (monthFilter) params.payroll_month = `${monthFilter}-01`;
     if (statusFilter) params.status = statusFilter;
 
     api.get('/payroll', { params })
       .then((res: any) => {
-        setData(res.data);
-        setFilteredData(res.data);
+        if (res.data && Array.isArray(res.data.data)) {
+          setData(res.data.data);
+          setTotal(res.data.total);
+          setTotalPages(res.data.totalPages);
+        } else if (Array.isArray(res.data)) {
+          setData(res.data);
+          setTotal(res.data.length);
+          setTotalPages(1);
+        }
         setError('');
       })
       .catch((err: any) => {
@@ -35,23 +65,7 @@ export default function PayrollPage() {
 
   useEffect(() => {
     fetchItems();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [monthFilter, statusFilter]);
-
-  useEffect(() => {
-    if (!searchQuery.trim()) {
-      setFilteredData(data);
-    } else {
-      const query = searchQuery.toLowerCase();
-      setFilteredData(
-        data.filter((item: any) => {
-          const empName = (item.employee?.full_name || '').toString().toLowerCase();
-          const empCode = (item.employee?.employee_code || '').toString().toLowerCase();
-          return empName.includes(query) || empCode.includes(query);
-        })
-      );
-    }
-  }, [searchQuery, data]);
+  }, [page, pageSize, debouncedSearch, monthFilter, statusFilter]);
 
   return (
     <div className="p-6 max-w-7xl mx-auto">
@@ -103,7 +117,7 @@ export default function PayrollPage() {
 
       {loading ? (
         <div className="p-8 text-center text-slate-500">Loading payroll records...</div>
-      ) : filteredData.length === 0 ? (
+      ) : data.length === 0 ? (
         <div className="p-8 text-center bg-white rounded shadow text-slate-500 border border-slate-200">
           No payroll records found for the selected criteria.
         </div>
@@ -122,7 +136,7 @@ export default function PayrollPage() {
               </tr>
             </thead>
             <tbody className="bg-white divide-y divide-slate-200">
-              {filteredData.map((item: any) => (
+              {data.map((item: any) => (
                 <tr key={item.id} className="text-slate-800">
                   <td className="px-6 py-4 whitespace-nowrap text-sm font-medium">
                     <div>{item.employee?.full_name}</div>
@@ -134,10 +148,10 @@ export default function PayrollPage() {
                   <td className="px-6 py-4 whitespace-nowrap text-sm text-right">
                     {Number(item.gross_salary).toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2})}
                   </td>
-                  <td className="px-6 py-4 whitespace-nowrap text-sm text-right text-red-600">
+                  <td className="px-6 py-4 whitespace-nowrap text-right text-red-600">
                     {Number(item.deductions).toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2})}
                   </td>
-                  <td className="px-6 py-4 whitespace-nowrap text-sm text-right font-bold text-green-700">
+                  <td className="px-6 py-4 whitespace-nowrap text-right font-bold text-green-700">
                     {Number(item.net_salary).toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2})}
                   </td>
                   
@@ -160,6 +174,17 @@ export default function PayrollPage() {
               ))}
             </tbody>
           </table>
+          <Pagination
+            page={page}
+            pageSize={pageSize}
+            total={total}
+            totalPages={totalPages}
+            onPageChange={setPage}
+            onPageSizeChange={(newSize) => {
+              setPageSize(newSize);
+              setPage(1);
+            }}
+          />
         </div>
       )}
     </div>

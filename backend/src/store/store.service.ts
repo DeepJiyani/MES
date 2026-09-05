@@ -1,12 +1,14 @@
 import { Injectable, Inject, NotFoundException, ConflictException, BadRequestException, UnprocessableEntityException } from '@nestjs/common';
 import { DRIZZLE } from '../drizzle/drizzle.module';
 import { PostgresJsDatabase } from 'drizzle-orm/postgres-js';
-import { eq, and, sql } from 'drizzle-orm';
+import { eq, and, sql, desc } from 'drizzle-orm';
 import { AuditService } from '../audit/audit.service';
 import { PlanningGateway } from '../notifications/planning.gateway';
 import * as chemicalsSchema from '../drizzle/schema/chemicals.schema';
 import * as executionSchema from '../drizzle/schema/execution.schema';
 import { RequestChemicalDto, FulfillChemicalDto } from './dto/store.dto';
+import { StoreTransactionsQueryDto } from './dto/store-transactions-query.dto';
+import { getPaginationParams, buildPaginatedResult } from '../common/utils/pagination.util';
 
 type Schema = typeof chemicalsSchema & typeof executionSchema;
 
@@ -155,7 +157,53 @@ export class StoreService {
     return res;
   }
 
-  async getTransactions() {
-    return await this.db.select().from(chemicalsSchema.chemical_transactions);
+  async getTransactions(query?: StoreTransactionsQueryDto) {
+    if (query?.all === 'true' || query?.all === true) {
+      const conditions: any[] = [];
+      if (query.chemical_id) conditions.push(eq(chemicalsSchema.chemical_transactions.chemical_id, query.chemical_id));
+      if (query.transaction_type && query.transaction_type !== 'ALL') conditions.push(eq(chemicalsSchema.chemical_transactions.transaction_type, query.transaction_type));
+      const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
+      return await this.db.select().from(chemicalsSchema.chemical_transactions).where(whereClause).orderBy(desc(chemicalsSchema.chemical_transactions.created_at));
+    }
+
+    const { page, pageSize, offset } = getPaginationParams(query);
+    const conditions: any[] = [];
+
+    if (query?.chemical_id) {
+      conditions.push(eq(chemicalsSchema.chemical_transactions.chemical_id, query.chemical_id));
+    }
+    if (query?.transaction_type && query.transaction_type !== 'ALL') {
+      conditions.push(eq(chemicalsSchema.chemical_transactions.transaction_type, query.transaction_type));
+    }
+    if (query?.search && query.search.trim()) {
+      const s = `%${query.search.trim().toLowerCase()}%`;
+      conditions.push(
+        sql`(
+          LOWER(${chemicalsSchema.chemical_transactions.transaction_type}) LIKE ${s} OR
+          LOWER(${chemicalsSchema.chemical_transactions.unit}) LIKE ${s} OR
+          ${chemicalsSchema.chemical_transactions.chemical_id} IN (
+            SELECT id FROM chemicals WHERE LOWER(chemical_name) LIKE ${s} OR LOWER(chemical_code) LIKE ${s}
+          )
+        )`
+      );
+    }
+
+    const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
+
+    const [countRes] = await this.db
+      .select({ count: sql<number>`count(*)::int` })
+      .from(chemicalsSchema.chemical_transactions)
+      .where(whereClause);
+    const total = Number(countRes?.count || 0);
+
+    const rows = await this.db
+      .select()
+      .from(chemicalsSchema.chemical_transactions)
+      .where(whereClause)
+      .orderBy(desc(chemicalsSchema.chemical_transactions.created_at), desc(chemicalsSchema.chemical_transactions.id))
+      .limit(pageSize)
+      .offset(offset);
+
+    return buildPaginatedResult(rows, total, page, pageSize);
   }
 }

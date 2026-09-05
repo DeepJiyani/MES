@@ -3,12 +3,13 @@ import * as XLSX from 'xlsx';
 export function generateInwardExcelTemplate() {
   const dataRows = [
     {
+      'Lot Import Date': '11/08/2026',
+      'Group Code': 'VJS',
       'Customer': 'Apex Textiles',
       'Weaver': 'Metro Weaving',
       'Quality': 'Cotton 40s Twill',
       'GSM': 180,
       'GLM': 270,
-      'Color': 'Navy Blue',
       'Challan Number': 'CH-2026-101',
       'Lot Number': 'LOT-A1',
       'Received Meters': 1200,
@@ -17,12 +18,13 @@ export function generateInwardExcelTemplate() {
       'Description': 'First consignment',
     },
     {
+      'Lot Import Date': '11/08/2026',
+      'Group Code': 'VJS',
       'Customer': 'Apex Textiles',
       'Weaver': 'Metro Weaving',
       'Quality': 'Poly Satin 60s',
       'GSM': 140,
       'GLM': 210,
-      'Color': 'Royal Blue',
       'Challan Number': 'CH-2026-101',
       'Lot Number': 'LOT-A2',
       'Received Meters': 800,
@@ -33,6 +35,16 @@ export function generateInwardExcelTemplate() {
   ];
 
   const instructionRows = [
+    {
+      'Field Name': 'Lot Import Date',
+      'Required?': 'OPTIONAL',
+      'Description': 'Lot arrival or import date (DD/MM/YYYY or YYYY-MM-DD). If blank/omitted, automatically defaults to the current date.',
+    },
+    {
+      'Field Name': 'Group Code',
+      'Required?': 'OPTIONAL',
+      'Description': 'Short customer/group identifier from physical Inward Book (e.g. ARH, VJS, VRST, MSV, KLD, JP, SCP, SBL, KNK, PNK).',
+    },
     {
       'Field Name': 'Customer',
       'Required?': 'YES',
@@ -57,11 +69,6 @@ export function generateInwardExcelTemplate() {
       'Field Name': 'GLM',
       'Required?': 'OPTIONAL',
       'Description': 'Grams per Linear Meter for this specific fabric lot. Stored directly on the Inward Lot.',
-    },
-    {
-      'Field Name': 'Color',
-      'Required?': 'OPTIONAL',
-      'Description': 'Color name or color code. Must exist in Color Master if provided. Stored as known color on the Inward Lot.',
     },
     {
       'Field Name': 'Challan Number',
@@ -99,12 +106,13 @@ export function generateInwardExcelTemplate() {
 
   const dataSheet = XLSX.utils.json_to_sheet(dataRows);
   dataSheet['!cols'] = [
+    { wch: 16 }, // Lot Import Date
+    { wch: 14 }, // Group Code
     { wch: 22 }, // Customer
     { wch: 20 }, // Weaver
     { wch: 24 }, // Quality
     { wch: 10 }, // GSM
     { wch: 10 }, // GLM
-    { wch: 16 }, // Color
     { wch: 18 }, // Challan Number
     { wch: 16 }, // Lot Number
     { wch: 16 }, // Received Meters

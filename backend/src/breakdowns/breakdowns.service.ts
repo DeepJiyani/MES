@@ -1,7 +1,7 @@
 import { Injectable, Inject, NotFoundException, ConflictException, ForbiddenException, BadRequestException } from '@nestjs/common';
 import { DRIZZLE } from '../drizzle/drizzle.module';
 import { PostgresJsDatabase } from 'drizzle-orm/postgres-js';
-import { eq, and, inArray } from 'drizzle-orm';
+import { eq, and, inArray, sql, desc } from 'drizzle-orm';
 import { AuditService } from '../audit/audit.service';
 import { PlanningGateway } from '../notifications/planning.gateway';
 import * as programsSchema from '../drizzle/schema/programs.schema';
@@ -12,6 +12,8 @@ import * as recipesSchema from '../drizzle/schema/recipes.schema';
 import * as inwardSchema from '../drizzle/schema/inward.schema';
 import * as labSchema from '../drizzle/schema/lab.schema';
 import { ReportBreakdownDto, RerouteDto } from './dto/breakdowns.dto';
+import { BreakdownsQueryDto } from './dto/breakdowns-query.dto';
+import { getPaginationParams, buildPaginatedResult } from '../common/utils/pagination.util';
 
 type Schema = typeof programsSchema & typeof qcSchema & typeof mastersSchema & typeof executionSchema & typeof recipesSchema & typeof inwardSchema & typeof labSchema;
 
@@ -375,15 +377,55 @@ export class BreakdownsService {
     });
   }
 
-  async listBreakdowns(filters?: { machine_id?: string; status?: string }) {
+  async listBreakdowns(filters?: BreakdownsQueryDto) {
+    if (filters?.all === 'true' || filters?.all === true) {
+      const conditions: any[] = [];
+      if (filters?.machine_id) {
+        conditions.push(eq(qcSchema.machine_breakdowns.machine_id, filters.machine_id));
+      }
+      if (filters?.status && filters.status !== 'ALL') {
+        conditions.push(eq(qcSchema.machine_breakdowns.status, filters.status));
+      }
+      const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
+      return this.db.select().from(qcSchema.machine_breakdowns).where(whereClause).orderBy(desc(qcSchema.machine_breakdowns.started_at));
+    }
+
+    const { page, pageSize, offset } = getPaginationParams(filters);
     const conditions: any[] = [];
+
     if (filters?.machine_id) {
       conditions.push(eq(qcSchema.machine_breakdowns.machine_id, filters.machine_id));
     }
-    if (filters?.status) {
+    if (filters?.status && filters.status !== 'ALL') {
       conditions.push(eq(qcSchema.machine_breakdowns.status, filters.status));
     }
+    if (filters?.search && filters.search.trim()) {
+      const s = `%${filters.search.trim().toLowerCase()}%`;
+      conditions.push(
+        sql`(
+          LOWER(${qcSchema.machine_breakdowns.breakdown_type}) LIKE ${s} OR
+          LOWER(COALESCE(${qcSchema.machine_breakdowns.description}, '')) LIKE ${s} OR
+          ${qcSchema.machine_breakdowns.id}::text LIKE ${s}
+        )`
+      );
+    }
+
     const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
-    return this.db.select().from(qcSchema.machine_breakdowns).where(whereClause);
+
+    const [countRes] = await this.db
+      .select({ count: sql<number>`count(*)::int` })
+      .from(qcSchema.machine_breakdowns)
+      .where(whereClause);
+    const total = Number(countRes?.count || 0);
+
+    const rows = await this.db
+      .select()
+      .from(qcSchema.machine_breakdowns)
+      .where(whereClause)
+      .orderBy(desc(qcSchema.machine_breakdowns.started_at), desc(qcSchema.machine_breakdowns.id))
+      .limit(pageSize)
+      .offset(offset);
+
+    return buildPaginatedResult(rows, total, page, pageSize);
   }
 }

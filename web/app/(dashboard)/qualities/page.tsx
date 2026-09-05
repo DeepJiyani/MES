@@ -1,24 +1,58 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 "use client";
 
-import { useEffect, useState, useMemo } from 'react';
+import { useEffect, useState } from 'react';
 import { api } from '@/lib/api';
 import Link from 'next/link';
 import { StatusFilter } from '@/components/ui/StatusFilter';
+import { Pagination } from '@/components/ui/Pagination';
 
 export default function QualitiesPage() {
   const [data, setData] = useState<any[]>([]);
+  const [total, setTotal] = useState(0);
+  const [totalPages, setTotalPages] = useState(1);
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(25);
   const [statusFilter, setStatusFilter] = useState('ACTIVE');
   const [searchQuery, setSearchQuery] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [actionSuccess, setActionSuccess] = useState('');
 
+  // Debounce search
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedSearch(searchQuery);
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [searchQuery]);
+
+  // Reset page to 1 on search or filter change
+  useEffect(() => {
+    setPage(1);
+  }, [debouncedSearch, statusFilter]);
+
   const fetchItems = () => {
     setLoading(true);
-    api.get('/qualities')
+    api.get('/qualities', {
+      params: {
+        page,
+        pageSize,
+        search: debouncedSearch.trim() || undefined,
+        status: statusFilter !== 'ALL' ? statusFilter : undefined,
+      },
+    })
       .then((res: any) => {
-        setData(res.data);
+        if (res.data && Array.isArray(res.data.data)) {
+          setData(res.data.data);
+          setTotal(res.data.total);
+          setTotalPages(res.data.totalPages);
+        } else if (Array.isArray(res.data)) {
+          setData(res.data);
+          setTotal(res.data.length);
+          setTotalPages(1);
+        }
         setError('');
       })
       .catch((err: any) => {
@@ -29,33 +63,7 @@ export default function QualitiesPage() {
 
   useEffect(() => {
     fetchItems();
-  }, []);
-
-  const counts = useMemo(() => {
-    const total = data.length;
-    const active = data.filter((i) => i.is_active !== false).length;
-    const deactivated = data.filter((i) => i.is_active === false).length;
-    return { total, active, deactivated };
-  }, [data]);
-
-  const filteredData = useMemo(() => {
-    return data.filter((item: any) => {
-      // Status Filter
-      if (statusFilter === 'ACTIVE' && item.is_active === false) return false;
-      if (statusFilter === 'DEACTIVATED' && item.is_active !== false) return false;
-
-      // Search Query
-      if (searchQuery.trim()) {
-        const query = searchQuery.toLowerCase();
-        const codeVal = (item.quality_code || '').toString().toLowerCase();
-        const nameVal = (item.quality_name || '').toString().toLowerCase();
-        const fiberVal = (item.fiber_type || '').toString().toLowerCase();
-        const constrVal = (item.construction || '').toString().toLowerCase();
-        return codeVal.includes(query) || nameVal.includes(query) || fiberVal.includes(query) || constrVal.includes(query);
-      }
-      return true;
-    });
-  }, [data, statusFilter, searchQuery]);
+  }, [page, pageSize, debouncedSearch, statusFilter]);
 
   const handleDeactivate = async (id: string, name: string) => {
     if (!confirm(`Deactivate Quality "${name}"?\n\nDeactivated records cannot be selected for new transactions. Existing historical records will remain unchanged.`)) {
@@ -111,14 +119,14 @@ export default function QualitiesPage() {
             value={statusFilter}
             onChange={setStatusFilter}
             options={[
-              { label: 'All', value: 'ALL', count: counts.total },
-              { label: 'Active', value: 'ACTIVE', count: counts.active },
-              { label: 'Deactivated', value: 'DEACTIVATED', count: counts.deactivated },
+              { label: 'All', value: 'ALL' },
+              { label: 'Active', value: 'ACTIVE' },
+              { label: 'Deactivated', value: 'DEACTIVATED' },
             ]}
           />
           <input
             type="text"
-            placeholder="Search code or name..."
+            placeholder="Search code, name, fiber..."
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             className="border border-slate-300 text-slate-900 bg-white rounded px-3 py-1.5 text-sm w-full sm:w-64 focus:ring-blue-500 focus:border-blue-500 shadow-sm"
@@ -145,9 +153,9 @@ export default function QualitiesPage() {
 
       {loading ? (
         <div className="p-8 text-center text-slate-500">Loading qualities...</div>
-      ) : filteredData.length === 0 ? (
+      ) : data.length === 0 ? (
         <div className="p-8 text-center bg-white rounded shadow text-slate-500 border border-slate-200">
-          No qualities found for the selected status/search.
+          No fabric qualities found for the selected status/search.
         </div>
       ) : (
         <div className="overflow-x-auto bg-white rounded shadow border border-slate-200">
@@ -156,15 +164,19 @@ export default function QualitiesPage() {
               <tr>
                 <th className="px-6 py-3 text-left text-xs font-semibold text-slate-700 uppercase tracking-wider">Quality Code</th>
                 <th className="px-6 py-3 text-left text-xs font-semibold text-slate-700 uppercase tracking-wider">Quality Name</th>
-                <th className="px-6 py-3 text-left text-xs font-semibold text-slate-700 uppercase tracking-wider">Fiber / Fabric Type</th>
+                <th className="px-6 py-3 text-left text-xs font-semibold text-slate-700 uppercase tracking-wider">Fiber Type</th>
+                <th className="px-6 py-3 text-left text-xs font-semibold text-slate-700 uppercase tracking-wider">Scope / Customers</th>
                 <th className="px-6 py-3 text-left text-xs font-semibold text-slate-700 uppercase tracking-wider">Construction</th>
                 <th className="px-6 py-3 text-left text-xs font-semibold text-slate-700 uppercase tracking-wider">Status</th>
                 <th className="px-6 py-3 text-right text-xs font-semibold text-slate-700 uppercase tracking-wider">Actions</th>
               </tr>
             </thead>
             <tbody className="bg-white divide-y divide-slate-200">
-              {filteredData.map((item: any) => {
+              {data.map((item: any) => {
                 const isActive = item.is_active !== false;
+                const isCustomerSpecific = item.customer_scope === 'CUSTOMER_SPECIFIC';
+                const assignedCustomers = Array.isArray(item.customers) ? item.customers : [];
+
                 return (
                   <tr key={item.id} className={!isActive ? 'bg-slate-50 text-slate-400' : 'text-slate-800'}>
                     <td className="px-6 py-4 whitespace-nowrap text-sm text-slate-800 font-medium">
@@ -172,6 +184,27 @@ export default function QualitiesPage() {
                     </td>
                     <td className="px-6 py-4 whitespace-nowrap text-sm text-slate-800 font-medium">{item.quality_name}</td>
                     <td className="px-6 py-4 whitespace-nowrap text-sm text-slate-800 font-medium">{item.fiber_type || '—'}</td>
+                    <td className="px-6 py-4 whitespace-nowrap text-sm">
+                      {isCustomerSpecific ? (
+                        <div className="flex flex-col gap-0.5">
+                          <span
+                            className="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-amber-100 text-amber-800 border border-amber-200 w-fit"
+                            title={assignedCustomers.map((c: any) => c.company_name).join(', ')}
+                          >
+                            Customer Specific ({assignedCustomers.length})
+                          </span>
+                          {assignedCustomers.length > 0 && (
+                            <span className="text-[11px] text-slate-500 max-w-xs truncate" title={assignedCustomers.map((c: any) => c.company_name).join(', ')}>
+                              {assignedCustomers.map((c: any) => c.company_name).join(', ')}
+                            </span>
+                          )}
+                        </div>
+                      ) : (
+                        <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-slate-100 text-slate-700 border border-slate-200 w-fit">
+                          Global
+                        </span>
+                      )}
+                    </td>
                     <td className="px-6 py-4 whitespace-nowrap text-sm text-slate-800 font-medium">{item.construction || '—'}</td>
                     <td className="px-6 py-4 whitespace-nowrap text-sm">
                       <span className={`px-2.5 py-1 text-xs rounded-full font-semibold ${isActive ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200 text-slate-700'}`}>
@@ -214,6 +247,17 @@ export default function QualitiesPage() {
               })}
             </tbody>
           </table>
+          <Pagination
+            page={page}
+            pageSize={pageSize}
+            total={total}
+            totalPages={totalPages}
+            onPageChange={setPage}
+            onPageSizeChange={(newSize) => {
+              setPageSize(newSize);
+              setPage(1);
+            }}
+          />
         </div>
       )}
     </div>

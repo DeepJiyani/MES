@@ -2,6 +2,7 @@ import { Controller, Get, Post, Body, Param, Query, Delete, UseGuards, ParseUUID
 import { ProgramsService } from './programs.service';
 import { CreateProgramDto } from './dto/create-program.dto';
 import { CreateProgramDirectDto } from './dto/create-program-direct.dto';
+import { ProgramsQueryDto } from './dto/programs-query.dto';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
 import { Roles } from '../common/decorators/roles.decorator';
@@ -26,8 +27,15 @@ export class ProgramsController {
 
   @Get()
   @Roles('MILL_MASTER', 'PRODUCTION_PLANNER', 'LAB_ASSISTANT', 'GATE_CLERK', 'MACHINE_OPERATOR', 'DISPATCH_BILLING')
-  findAll(@Query('status') status?: string, @Query('lot_id') lotId?: string, @Query('shade_split_id') shadeSplitId?: string) {
-    return this.programsService.findAll({ status, lot_id: lotId, shade_split_id: shadeSplitId });
+  findAll(@Query() query: ProgramsQueryDto) {
+    if (query.all === 'true' || query.all === (true as any)) {
+      return this.programsService.findAll(query);
+    }
+    return this.programsService.findAll({
+      page: query.page || 1,
+      pageSize: query.pageSize || 25,
+      ...query,
+    });
   }
 
   @Get(':id')

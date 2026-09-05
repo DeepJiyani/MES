@@ -46,14 +46,15 @@ function NewOutwardBillContent() {
   });
 
   useEffect(() => {
+    const getList = (r: any) => (Array.isArray(r?.data) ? r.data : (r?.data?.data || []));
     Promise.all([
-      api.get('/customers'),
-      api.get('/inward'),
-      api.get('/programs?status=FINAL_INSPECTION')
+      api.get('/customers?all=true'),
+      api.get('/inward?all=true'),
+      api.get('/programs?status=FINAL_INSPECTION&all=true')
     ]).then(([cRes, lRes, pRes]) => {
-      setCustomers(cRes.data);
-      setLots(lRes.data);
-      setPrograms(pRes.data);
+      setCustomers(getList(cRes));
+      setLots(getList(lRes));
+      setPrograms(getList(pRes));
     }).catch(err => {
       console.error('Failed to load initial data', err);
     });

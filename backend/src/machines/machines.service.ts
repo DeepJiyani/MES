@@ -2,14 +2,15 @@ import { Injectable, Inject, NotFoundException, ConflictException, BadRequestExc
 import { DRIZZLE } from '../drizzle/drizzle.module';
 import { PostgresJsDatabase } from 'drizzle-orm/postgres-js';
 import * as schema from '../drizzle/schema/masters.schema';
-import { eq, and, sql } from 'drizzle-orm';
+import { eq, and, sql, desc, or } from 'drizzle-orm';
 import { CreateMachineDto } from './dto/create-machine.dto';
 import { UpdateMachineDto } from './dto/update-machine.dto';
 import { AuditService } from '../audit/audit.service';
+import { PaginationQueryDto } from '../common/dto/pagination.dto';
+import { getPaginationParams, buildPaginatedResult } from '../common/utils/pagination.util';
 
 import * as executionSchema from '../drizzle/schema/execution.schema';
 import * as qcSchema from '../drizzle/schema/qc.schema';
-import { or } from 'drizzle-orm';
 
 @Injectable()
 export class MachinesService implements OnModuleInit {
@@ -151,6 +152,8 @@ export class MachinesService implements OnModuleInit {
         const payload = {
           ...createDto,
           workstation_id: generatedCode,
+          status: createDto.status || 'IDLE',
+          kanban_column_order: createDto.kanban_column_order !== undefined ? createDto.kanban_column_order : 0,
         };
 
         const result = await tx.insert(schema.machines).values(payload as any).returning();
@@ -171,8 +174,46 @@ export class MachinesService implements OnModuleInit {
     });
   }
 
-  async findAll() {
-    return this.db.select().from(schema.machines);
+  async findAll(query?: PaginationQueryDto) {
+    if (query?.all === 'true' || query?.all === true) {
+      return this.db.select().from(schema.machines).orderBy(schema.machines.machine_name);
+    }
+
+    const { page, pageSize, offset } = getPaginationParams(query);
+    const conditions: any[] = [];
+
+    if (query?.status && query.status !== 'ALL') {
+      conditions.push(eq(schema.machines.status, query.status));
+    }
+
+    if (query?.search && query.search.trim()) {
+      const s = `%${query.search.trim().toLowerCase()}%`;
+      conditions.push(
+        sql`(
+          LOWER(${schema.machines.workstation_id}) LIKE ${s} OR
+          LOWER(${schema.machines.machine_name}) LIKE ${s} OR
+          LOWER(${schema.machines.machine_class}) LIKE ${s}
+        )`
+      );
+    }
+
+    const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
+
+    const [countRes] = await this.db
+      .select({ count: sql<number>`count(*)::int` })
+      .from(schema.machines)
+      .where(whereClause);
+    const total = Number(countRes?.count || 0);
+
+    const rows = await this.db
+      .select()
+      .from(schema.machines)
+      .where(whereClause)
+      .orderBy(desc(schema.machines.created_at), desc(schema.machines.id))
+      .limit(pageSize)
+      .offset(offset);
+
+    return buildPaginatedResult(rows, total, page, pageSize);
   }
 
   async findOne(id: string) {

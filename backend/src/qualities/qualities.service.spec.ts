@@ -79,5 +79,45 @@ describe('QualitysService - Fabric Types Master Data', () => {
   it('should reject empty fabric type name with BadRequestException', async () => {
     await expect(service.createFabricType('   ')).rejects.toThrow(BadRequestException);
   });
+
+  describe('Customer Scoping', () => {
+    it('should create a Global fabric quality by default', async () => {
+      const res = await service.create(
+        {
+          quality_name: 'Global Cambric 60s',
+          fiber_type: 'Cotton',
+        },
+        'user-1'
+      );
+      expect(res.customer_ids).toEqual([]);
+      expect(mockAuditService.logTx).toHaveBeenCalled();
+    });
+
+    it('should create a Customer Specific quality with assigned customer ids', async () => {
+      const res = await service.create(
+        {
+          quality_name: 'Custom Fabric for Acme',
+          fiber_type: 'Viscose',
+          customer_scope: 'CUSTOMER_SPECIFIC',
+          customer_ids: ['cust-1', 'cust-2'],
+        },
+        'user-1'
+      );
+      expect(res.customer_ids).toEqual(['cust-1', 'cust-2']);
+    });
+
+    it('should throw BadRequestException if Customer Specific quality has no customers', async () => {
+      await expect(
+        service.create(
+          {
+            quality_name: 'Custom Fabric with no customer',
+            customer_scope: 'CUSTOMER_SPECIFIC',
+            customer_ids: [],
+          },
+          'user-1'
+        )
+      ).rejects.toThrow(BadRequestException);
+    });
+  });
 });
 

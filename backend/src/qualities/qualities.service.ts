@@ -2,10 +2,12 @@ import { Injectable, Inject, NotFoundException, ConflictException, BadRequestExc
 import { DRIZZLE } from '../drizzle/drizzle.module';
 import { PostgresJsDatabase } from 'drizzle-orm/postgres-js';
 import * as schema from '../drizzle/schema/masters.schema';
-import { eq, sql } from 'drizzle-orm';
+import { eq, sql, inArray, and, desc } from 'drizzle-orm';
 import { CreateQualityDto } from './dto/create-quality.dto';
 import { UpdateQualityDto } from './dto/update-quality.dto';
+import { QualitiesQueryDto } from './dto/qualities-query.dto';
 import { AuditService } from '../audit/audit.service';
+import { getPaginationParams, buildPaginatedResult } from '../common/utils/pagination.util';
 
 import * as inwardSchema from '../drizzle/schema/inward.schema';
 import * as recipesSchema from '../drizzle/schema/recipes.schema';
@@ -45,26 +47,94 @@ export class QualitysService implements OnModuleInit {
     }
   }
 
+  private async enrichQualitiesWithCustomers(qualityList: any[]) {
+    if (qualityList.length === 0) return [];
+    const qualityIds = qualityList.map((q) => q.id);
+
+    const assignments = await this.db
+      .select({
+        quality_id: schema.quality_customers.quality_id,
+        customer_id: schema.quality_customers.customer_id,
+        customer: {
+          id: schema.customers.id,
+          customer_code: schema.customers.customer_code,
+          company_name: schema.customers.company_name,
+        },
+      })
+      .from(schema.quality_customers)
+      .innerJoin(schema.customers, eq(schema.quality_customers.customer_id, schema.customers.id))
+      .where(inArray(schema.quality_customers.quality_id, qualityIds));
+
+    const map = new Map<string, { customer_ids: string[]; customers: any[] }>();
+    for (const a of assignments) {
+      if (!map.has(a.quality_id)) {
+        map.set(a.quality_id, { customer_ids: [], customers: [] });
+      }
+      const entry = map.get(a.quality_id)!;
+      entry.customer_ids.push(a.customer_id);
+      entry.customers.push(a.customer);
+    }
+
+    return qualityList.map((q) => {
+      const assigned = map.get(q.id) || { customer_ids: [], customers: [] };
+      return {
+        ...q,
+        customer_scope: q.customer_scope || 'GLOBAL',
+        customer_ids: assigned.customer_ids,
+        customers: assigned.customers,
+      };
+    });
+  }
+
   async create(createDto: CreateQualityDto, userId: string) {
+    const customerScope = createDto.customer_scope || 'GLOBAL';
+    const rawCustomerIds = createDto.customer_ids || [];
+    const customerIds = Array.from(new Set(rawCustomerIds.filter(Boolean)));
+
+    if (customerScope === 'CUSTOMER_SPECIFIC' && customerIds.length === 0) {
+      throw new BadRequestException('At least one customer must be selected for customer-specific fabric quality.');
+    }
+
     return await this.db.transaction(async (tx) => {
       try {
         const seqResult = await tx.execute(sql`SELECT 'QLT-' || lpad(nextval('quality_code_seq')::text, 6, '0') as code`);
         const generatedCode = (seqResult[0] as any).code as string;
 
+        const { customer_ids, ...dataFields } = createDto;
+
         const payload = {
-          ...createDto,
+          ...dataFields,
+          customer_scope: customerScope,
           quality_code: generatedCode,
         };
 
         const result = await tx.insert(schema.qualities).values(payload as any).returning();
+        const createdQuality = result[0];
+
+        if (customerScope === 'CUSTOMER_SPECIFIC' && customerIds.length > 0) {
+          for (const cId of customerIds) {
+            await tx.insert(schema.quality_customers).values({
+              quality_id: createdQuality.id,
+              customer_id: cId,
+            });
+          }
+        }
+
         await this.auditService.logTx(tx, {
           userId,
           action: 'CREATE_QUALITY',
           entityType: 'qualities',
-          entityId: result[0].id,
-          newData: result[0],
+          entityId: createdQuality.id,
+          newData: {
+            ...createdQuality,
+            customer_ids: customerScope === 'CUSTOMER_SPECIFIC' ? customerIds : [],
+          },
         });
-        return result[0];
+
+        return {
+          ...createdQuality,
+          customer_ids: customerScope === 'CUSTOMER_SPECIFIC' ? customerIds : [],
+        };
       } catch (error: any) {
         if (error.code === '23505') {
           throw new ConflictException('Quality code/id already exists');
@@ -74,14 +144,84 @@ export class QualitysService implements OnModuleInit {
     });
   }
 
-  async findAll() {
-    return this.db.select().from(schema.qualities);
+  async findAll(queryOrCustomerId?: QualitiesQueryDto | string) {
+    const query: QualitiesQueryDto = typeof queryOrCustomerId === 'string'
+      ? { customer_id: queryOrCustomerId, all: 'true' }
+      : queryOrCustomerId || {};
+
+    if (query?.all === 'true' || query?.all === true) {
+      const records = await this.db.select().from(schema.qualities).orderBy(schema.qualities.quality_name);
+      const enriched = await this.enrichQualitiesWithCustomers(records);
+      if (!query.customer_id) {
+        return enriched;
+      }
+      return enriched.filter((q) => {
+        if (q.customer_scope === 'GLOBAL') return true;
+        return q.customer_ids?.includes(query.customer_id as string);
+      });
+    }
+
+    const { page, pageSize, offset } = getPaginationParams(query);
+    const conditions: any[] = [];
+
+    if (query?.status === 'ACTIVE') {
+      conditions.push(eq(schema.qualities.is_active, true));
+    } else if (query?.status === 'DEACTIVATED') {
+      conditions.push(eq(schema.qualities.is_active, false));
+    }
+
+    if (query?.customer_id) {
+      conditions.push(
+        sql`(${schema.qualities.customer_scope} = 'GLOBAL' OR ${schema.qualities.id} IN (
+          SELECT quality_id FROM quality_customers WHERE customer_id = ${query.customer_id}
+        ))`
+      );
+    }
+
+    if (query?.search && query.search.trim()) {
+      const s = `%${query.search.trim().toLowerCase()}%`;
+      conditions.push(
+        sql`(
+          LOWER(${schema.qualities.quality_code}) LIKE ${s} OR
+          LOWER(${schema.qualities.quality_name}) LIKE ${s} OR
+          LOWER(COALESCE(${schema.qualities.fiber_type}, '')) LIKE ${s} OR
+          LOWER(COALESCE(${schema.qualities.construction}, '')) LIKE ${s} OR
+          LOWER(COALESCE(${schema.qualities.customer_scope}, '')) LIKE ${s} OR
+          ${schema.qualities.id} IN (
+            SELECT qc.quality_id FROM quality_customers qc
+            JOIN customers c ON qc.customer_id = c.id
+            WHERE LOWER(c.company_name) LIKE ${s}
+          )
+        )`
+      );
+    }
+
+    const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
+
+    const [countRes] = await this.db
+      .select({ count: sql<number>`count(*)::int` })
+      .from(schema.qualities)
+      .where(whereClause);
+    const total = Number(countRes?.count || 0);
+
+    const rows = await this.db
+      .select()
+      .from(schema.qualities)
+      .where(whereClause)
+      .orderBy(desc(schema.qualities.id))
+      .limit(pageSize)
+      .offset(offset);
+
+    const enrichedRows = await this.enrichQualitiesWithCustomers(rows);
+
+    return buildPaginatedResult(enrichedRows, total, page, pageSize);
   }
 
   async findOne(id: string) {
     const result = await this.db.select().from(schema.qualities).where(eq(schema.qualities.id, id));
     if (result.length === 0) throw new NotFoundException('Quality not found');
-    return result[0];
+    const enriched = await this.enrichQualitiesWithCustomers(result);
+    return enriched[0];
   }
 
   async update(id: string, updateDto: UpdateQualityDto, userId: string) {
@@ -89,7 +229,29 @@ export class QualitysService implements OnModuleInit {
       const existing = await tx.select().from(schema.qualities).where(eq(schema.qualities.id, id));
       if (existing.length === 0) throw new NotFoundException('Quality not found');
 
-      const updateData: any = { ...updateDto };
+      const existingRecord = existing[0];
+      const targetScope = updateDto.customer_scope !== undefined ? updateDto.customer_scope : (existingRecord.customer_scope || 'GLOBAL');
+
+      let targetCustomerIds: string[] | undefined = undefined;
+      if (updateDto.customer_ids !== undefined) {
+        targetCustomerIds = Array.from(new Set(updateDto.customer_ids.filter(Boolean)));
+      } else if (targetScope === 'CUSTOMER_SPECIFIC') {
+        const existingAssignments = await tx
+          .select({ customer_id: schema.quality_customers.customer_id })
+          .from(schema.quality_customers)
+          .where(eq(schema.quality_customers.quality_id, id));
+        targetCustomerIds = existingAssignments.map((a) => a.customer_id);
+      }
+
+      if (targetScope === 'CUSTOMER_SPECIFIC' && (!targetCustomerIds || targetCustomerIds.length === 0)) {
+        throw new BadRequestException('At least one customer must be selected for customer-specific fabric quality.');
+      }
+
+      const { customer_ids, ...dataFields } = updateDto;
+      const updateData: any = {
+        ...dataFields,
+        customer_scope: targetScope,
+      };
 
       try {
         const result = await tx.update(schema.qualities)
@@ -97,16 +259,38 @@ export class QualitysService implements OnModuleInit {
           .where(eq(schema.qualities.id, id))
           .returning();
 
+        if (targetScope === 'GLOBAL') {
+          // Remove customer assignments when switching to Global
+          await tx.delete(schema.quality_customers).where(eq(schema.quality_customers.quality_id, id));
+        } else if (targetScope === 'CUSTOMER_SPECIFIC' && targetCustomerIds !== undefined) {
+          // Replace assignments
+          await tx.delete(schema.quality_customers).where(eq(schema.quality_customers.quality_id, id));
+          for (const cId of targetCustomerIds) {
+            await tx.insert(schema.quality_customers).values({
+              quality_id: id,
+              customer_id: cId,
+            });
+          }
+        }
+
+        const updatedQuality = result[0];
+
         await this.auditService.logTx(tx, {
           userId,
           action: 'UPDATE_QUALITY',
           entityType: 'qualities',
           entityId: id,
-          oldData: existing[0],
-          newData: result[0],
+          oldData: existingRecord,
+          newData: {
+            ...updatedQuality,
+            customer_ids: targetScope === 'CUSTOMER_SPECIFIC' ? targetCustomerIds : [],
+          },
         });
 
-        return result[0];
+        return {
+          ...updatedQuality,
+          customer_ids: targetScope === 'CUSTOMER_SPECIFIC' ? (targetCustomerIds || []) : [],
+        };
       } catch (error: any) {
         if (error.code === '23505') {
           throw new ConflictException('Quality code/id already exists');

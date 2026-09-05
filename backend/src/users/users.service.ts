@@ -3,12 +3,14 @@ import { DRIZZLE } from '../drizzle/drizzle.module';
 import { PostgresJsDatabase } from 'drizzle-orm/postgres-js';
 import * as securitySchema from '../drizzle/schema/security.schema';
 import * as hrSchema from '../drizzle/schema/hr.schema';
-import { eq, ne, and, sql, inArray } from 'drizzle-orm';
+import { eq, ne, and, sql, inArray, desc } from 'drizzle-orm';
 import * as argon2 from 'argon2';
 import { CreateUserDto } from './dto/create-user.dto';
 import { UpdateUserDto } from './dto/update-user.dto';
 import { UpdateProfileDto } from './dto/update-profile.dto';
 import { AuditService } from '../audit/audit.service';
+import { PaginationQueryDto } from '../common/dto/pagination.dto';
+import { getPaginationParams, buildPaginatedResult } from '../common/utils/pagination.util';
 
 type Schema = typeof securitySchema & typeof hrSchema;
 
@@ -349,22 +351,75 @@ export class UsersService implements OnModuleInit {
     }
   }
 
-  async findAll() {
-    const allUsers = await this.db.select({
-      id: securitySchema.users.id,
-      username: securitySchema.users.username,
-      email: securitySchema.users.email,
-      phone: securitySchema.users.phone,
-      is_active: securitySchema.users.is_active,
-      employee_id: securitySchema.users.employee_id,
-      role: securitySchema.roles.code,
-      role_id: securitySchema.roles.id,
-    })
-    .from(securitySchema.users)
-    .leftJoin(hrSchema.employees, eq(securitySchema.users.employee_id, hrSchema.employees.id))
-    .leftJoin(securitySchema.roles, eq(hrSchema.employees.role_id, securitySchema.roles.id));
+  async findAll(query?: PaginationQueryDto) {
+    if (query?.all === 'true' || query?.all === true) {
+      return this.db.select({
+        id: securitySchema.users.id,
+        username: securitySchema.users.username,
+        email: securitySchema.users.email,
+        phone: securitySchema.users.phone,
+        is_active: securitySchema.users.is_active,
+        employee_id: securitySchema.users.employee_id,
+        role: securitySchema.roles.code,
+        role_id: securitySchema.roles.id,
+      })
+      .from(securitySchema.users)
+      .leftJoin(hrSchema.employees, eq(securitySchema.users.employee_id, hrSchema.employees.id))
+      .leftJoin(securitySchema.roles, eq(hrSchema.employees.role_id, securitySchema.roles.id))
+      .orderBy(securitySchema.users.username);
+    }
 
-    return allUsers;
+    const { page, pageSize, offset } = getPaginationParams(query);
+    const conditions: any[] = [];
+
+    if (query?.status === 'ACTIVE') {
+      conditions.push(eq(securitySchema.users.is_active, true));
+    } else if (query?.status === 'INACTIVE' || query?.status === 'DEACTIVATED') {
+      conditions.push(eq(securitySchema.users.is_active, false));
+    }
+
+    if (query?.search && query.search.trim()) {
+      const s = `%${query.search.trim().toLowerCase()}%`;
+      conditions.push(
+        sql`(
+          LOWER(${securitySchema.users.username}) LIKE ${s} OR
+          LOWER(COALESCE(${securitySchema.users.email}, '')) LIKE ${s} OR
+          LOWER(COALESCE(${securitySchema.users.phone}, '')) LIKE ${s} OR
+          LOWER(COALESCE(${securitySchema.roles.code}, '')) LIKE ${s}
+        )`
+      );
+    }
+
+    const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
+
+    const [countRes] = await this.db
+      .select({ count: sql<number>`count(*)::int` })
+      .from(securitySchema.users)
+      .leftJoin(hrSchema.employees, eq(securitySchema.users.employee_id, hrSchema.employees.id))
+      .leftJoin(securitySchema.roles, eq(hrSchema.employees.role_id, securitySchema.roles.id))
+      .where(whereClause);
+    const total = Number(countRes?.count || 0);
+
+    const rows = await this.db
+      .select({
+        id: securitySchema.users.id,
+        username: securitySchema.users.username,
+        email: securitySchema.users.email,
+        phone: securitySchema.users.phone,
+        is_active: securitySchema.users.is_active,
+        employee_id: securitySchema.users.employee_id,
+        role: securitySchema.roles.code,
+        role_id: securitySchema.roles.id,
+      })
+      .from(securitySchema.users)
+      .leftJoin(hrSchema.employees, eq(securitySchema.users.employee_id, hrSchema.employees.id))
+      .leftJoin(securitySchema.roles, eq(hrSchema.employees.role_id, securitySchema.roles.id))
+      .where(whereClause)
+      .orderBy(desc(securitySchema.users.created_at), desc(securitySchema.users.id))
+      .limit(pageSize)
+      .offset(offset);
+
+    return buildPaginatedResult(rows, total, page, pageSize);
   }
 
   async findOne(id: string) {

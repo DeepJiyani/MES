@@ -80,13 +80,12 @@ function NewCustomerContent() {
           />
         </div>
         <div>
-          <label className="block text-sm font-medium text-slate-700 mb-1 capitalize">billing address *</label>
+          <label className="block text-sm font-medium text-slate-700 mb-1 capitalize">billing address</label>
           <input
             type="text"
             name="billing_address"
             onChange={handleChange}
             className="w-full border border-slate-300 text-slate-900 bg-white rounded p-2 focus:ring-blue-500 focus:border-blue-500"
-            required
           />
         </div>
         <div>

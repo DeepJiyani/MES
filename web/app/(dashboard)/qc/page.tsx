@@ -178,23 +178,24 @@ export default function QCPage() {
   const fetchQCData = useCallback(async () => {
     try {
       const [pendingFinalRes, pendingQcRes, holdRes, procRes, allQcRes, allReworkRes] = await Promise.all([
-        api.get('/programs?status=FINAL_INSPECTION').catch(() => ({ data: [] })),
-        api.get('/programs?status=PENDING_QC').catch(() => ({ data: [] })),
-        api.get('/programs?status=QC_HOLD').catch(() => ({ data: [] })),
-        api.get('/processes').catch(() => ({ data: [] })),
-        api.get('/qc').catch(() => ({ data: [] })),
+        api.get('/programs?status=FINAL_INSPECTION&all=true').catch(() => ({ data: [] })),
+        api.get('/programs?status=PENDING_QC&all=true').catch(() => ({ data: [] })),
+        api.get('/programs?status=QC_HOLD&all=true').catch(() => ({ data: [] })),
+        api.get('/processes?all=true').catch(() => ({ data: [] })),
+        api.get('/qc?all=true').catch(() => ({ data: [] })),
         api.get('/rework').catch(() => ({ data: [] })),
       ]);
 
-      const combinedPending = [...(pendingFinalRes.data || []), ...(pendingQcRes.data || [])];
+      const getItems = (r: any) => (Array.isArray(r?.data) ? r.data : (r?.data?.data || []));
+      const combinedPending = [...getItems(pendingFinalRes), ...getItems(pendingQcRes)];
       const uniquePending = Array.from(new Map(combinedPending.map((item: any) => [item.id, item])).values());
       setPendingPrograms(uniquePending as any);
 
       // Enrich held programs with their latest QC record and pending rework request
-      const qcRecords = allQcRes.data || [];
-      const reworkRequests = allReworkRes.data || [];
+      const qcRecords = getItems(allQcRes);
+      const reworkRequests = getItems(allReworkRes);
 
-      const enrichedHeld = (holdRes.data || []).map((prog: ProgramItem) => {
+      const enrichedHeld = getItems(holdRes).map((prog: ProgramItem) => {
         const matchingQc = qcRecords.filter((q: any) => q.program_id === prog.id).pop();
         const matchingRework = reworkRequests.filter((r: any) => r.program_id === prog.id).pop();
         return {
@@ -205,7 +206,7 @@ export default function QCPage() {
       });
 
       setHeldPrograms(enrichedHeld);
-      setProcesses((procRes.data || []).filter((p: ProcessItem) => p.is_active));
+      setProcesses(getItems(procRes).filter((p: ProcessItem) => p.is_active));
     } catch (err: any) {
       console.error('Failed to load QC data', err);
       setMessage({ type: 'error', text: err.response?.data?.message || 'Failed to load QC data' });

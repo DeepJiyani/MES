@@ -1,0 +1,1 @@
+ALTER TABLE "program_steps" ALTER COLUMN "required_machine_class" DROP NOT NULL;

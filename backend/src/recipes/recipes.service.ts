@@ -13,6 +13,8 @@ import { RejectTrialDto } from './dto/reject-trial.dto';
 import { DuplicateRecipeDto } from './dto/duplicate-recipe.dto';
 import { AuditService } from '../audit/audit.service';
 import { PlanningGateway } from '../notifications/planning.gateway';
+import { PaginationQueryDto } from '../common/dto/pagination.dto';
+import { getPaginationParams, buildPaginatedResult } from '../common/utils/pagination.util';
 
 @Injectable()
 export class RecipesService implements OnModuleInit {
@@ -176,6 +178,7 @@ export class RecipesService implements OnModuleInit {
           temperature_target: step.temperature_target,
           ramp_rate: step.ramp_rate,
           dwell_time: step.dwell_time,
+          technical_parameters: step.technical_parameters || [],
           lab_trial_id: null, // Keep cloned steps attached to recipe_id only
         };
 
@@ -212,6 +215,40 @@ export class RecipesService implements OnModuleInit {
             unit: col.unit,
           };
           await tx.insert(recipesSchema.recipe_colors).values(colPayload as any);
+        }
+
+        // Fetch and clone sub-processes for original step
+        const originalSubProcs = await tx
+          .select()
+          .from(recipesSchema.recipe_step_sub_processes)
+          .where(eq(recipesSchema.recipe_step_sub_processes.recipe_step_id, step.id))
+          .orderBy(sql`${recipesSchema.recipe_step_sub_processes.sequence_no} ASC`);
+
+        for (const sp of (originalSubProcs || [])) {
+          const spPayload = {
+            recipe_step_id: clonedStep.id,
+            sub_process_id: sp.sub_process_id || null,
+            sub_process_name: sp.sub_process_name,
+            sequence_no: sp.sequence_no,
+            temperature_target: sp.temperature_target,
+            dwell_time: sp.dwell_time,
+          };
+          const clonedSpRes = await tx.insert(recipesSchema.recipe_step_sub_processes).values(spPayload as any).returning();
+          const clonedSp = clonedSpRes[0];
+
+          const originalSpChems = await tx
+            .select()
+            .from(recipesSchema.recipe_step_sub_process_chemicals)
+            .where(eq(recipesSchema.recipe_step_sub_process_chemicals.sub_process_step_id, sp.id));
+
+          for (const spc of (originalSpChems || [])) {
+            await tx.insert(recipesSchema.recipe_step_sub_process_chemicals).values({
+              sub_process_step_id: clonedSp.id,
+              chemical_id: spc.chemical_id,
+              dosage: spc.dosage,
+              unit: spc.unit,
+            } as any);
+          }
         }
       }
 
@@ -500,7 +537,7 @@ export class RecipesService implements OnModuleInit {
     });
   }
 
-  async findAllRecipes() {
+  async findAllRecipes(query?: PaginationQueryDto) {
     const allRecipes = await this.db
       .select({
         id: recipesSchema.recipes.id,
@@ -585,14 +622,38 @@ export class RecipesService implements OnModuleInit {
       }
     }
 
-    const unifiedList = Array.from(itemsMap.values());
+    let unifiedList = Array.from(itemsMap.values());
     unifiedList.sort((a, b) => {
       const dateA = a.created_at ? new Date(a.created_at).getTime() : 0;
       const dateB = b.created_at ? new Date(b.created_at).getTime() : 0;
       return dateB - dateA;
     });
 
-    return unifiedList;
+    if (!query || query?.all === 'true' || query?.all === true) {
+      return unifiedList;
+    }
+
+    if (query?.status && query.status !== 'ALL') {
+      unifiedList = unifiedList.filter((item) => item.status === query.status);
+    }
+
+    if (query?.search && query.search.trim()) {
+      const s = query.search.trim().toLowerCase();
+      unifiedList = unifiedList.filter((item) => {
+        const recipeVal = (item.recipe_id || '').toLowerCase();
+        const custVal = (item.customer_name || item.customer_code || '').toLowerCase();
+        const qualVal = (item.quality_name || item.quality_code || '').toLowerCase();
+        const colorVal = (item.color_name || '').toLowerCase();
+        const weaverVal = (item.weaver_name || item.weaver_code || '').toLowerCase();
+        return recipeVal.includes(s) || custVal.includes(s) || qualVal.includes(s) || colorVal.includes(s) || weaverVal.includes(s);
+      });
+    }
+
+    const total = unifiedList.length;
+    const { page, pageSize, offset } = getPaginationParams(query);
+    const rows = unifiedList.slice(offset, offset + pageSize);
+
+    return buildPaginatedResult(rows, total, page, pageSize);
   }
 
   async findOneRecipe(id: string) {
@@ -667,6 +728,19 @@ export class RecipesService implements OnModuleInit {
       isLabTrial = true;
     }
 
+    return { ...recipeRecord, is_lab_trial: isLabTrial };
+  }
+
+  async findStepsForRecipe(id: string) {
+    const isLabTrial = await this.db
+      .select({ id: labSchema.lab_trials.id })
+      .from(labSchema.lab_trials)
+      .where(eq(labSchema.lab_trials.id, id))
+      .then((rows) => rows.length > 0);
+
+    const recipeRecord = await this.findOneRecipe(id);
+
+
     const steps = await this.db
       .select({
         id: recipesSchema.recipe_steps.id,
@@ -678,6 +752,7 @@ export class RecipesService implements OnModuleInit {
         temperature_target: recipesSchema.recipe_steps.temperature_target,
         ramp_rate: recipesSchema.recipe_steps.ramp_rate,
         dwell_time: recipesSchema.recipe_steps.dwell_time,
+        technical_parameters: recipesSchema.recipe_steps.technical_parameters,
         process_name: mastersSchema.processes.process_name,
         process_code: mastersSchema.processes.process_code,
         visual_icon: mastersSchema.processes.visual_icon,
@@ -701,7 +776,7 @@ export class RecipesService implements OnModuleInit {
     }
 
     const stepIds = steps.map((s) => s.id);
-    const [chemicals, colors] = await Promise.all([
+    const [chemicals, colors, subProcesses] = await Promise.all([
       this.db
         .select({
           id: recipesSchema.recipe_chemicals.id,
@@ -728,18 +803,76 @@ export class RecipesService implements OnModuleInit {
         .from(recipesSchema.recipe_colors)
         .leftJoin(mastersSchema.colors, eq(recipesSchema.recipe_colors.color_id, mastersSchema.colors.id))
         .where(inArray(recipesSchema.recipe_colors.recipe_step_id, stepIds)),
+      this.db
+        .select({
+          id: recipesSchema.recipe_step_sub_processes.id,
+          recipe_step_id: recipesSchema.recipe_step_sub_processes.recipe_step_id,
+          sub_process_id: recipesSchema.recipe_step_sub_processes.sub_process_id,
+          sub_process_name: recipesSchema.recipe_step_sub_processes.sub_process_name,
+          sequence_no: recipesSchema.recipe_step_sub_processes.sequence_no,
+          temperature_target: recipesSchema.recipe_step_sub_processes.temperature_target,
+          dwell_time: recipesSchema.recipe_step_sub_processes.dwell_time,
+          created_at: recipesSchema.recipe_step_sub_processes.created_at,
+        })
+        .from(recipesSchema.recipe_step_sub_processes)
+        .where(inArray(recipesSchema.recipe_step_sub_processes.recipe_step_id, stepIds))
+        .orderBy(sql`${recipesSchema.recipe_step_sub_processes.sequence_no} ASC`),
     ]);
 
     const safeChems = Array.isArray(chemicals) ? chemicals : [];
     const safeColors = Array.isArray(colors) ? colors : [];
+    const safeSubProcs = Array.isArray(subProcesses) ? subProcesses : [];
+
+    let subProcChems: any[] = [];
+    if (safeSubProcs.length > 0) {
+      const subProcIds = safeSubProcs.map((sp) => sp.id);
+      subProcChems = await this.db
+        .select({
+          id: recipesSchema.recipe_step_sub_process_chemicals.id,
+          sub_process_step_id: recipesSchema.recipe_step_sub_process_chemicals.sub_process_step_id,
+          chemical_id: recipesSchema.recipe_step_sub_process_chemicals.chemical_id,
+          dosage: recipesSchema.recipe_step_sub_process_chemicals.dosage,
+          unit: recipesSchema.recipe_step_sub_process_chemicals.unit,
+          chemical_name: chemicalsSchema.chemicals.chemical_name,
+          chemical_code: chemicalsSchema.chemicals.chemical_code,
+        })
+        .from(recipesSchema.recipe_step_sub_process_chemicals)
+        .leftJoin(chemicalsSchema.chemicals, eq(recipesSchema.recipe_step_sub_process_chemicals.chemical_id, chemicalsSchema.chemicals.id))
+        .where(inArray(recipesSchema.recipe_step_sub_process_chemicals.sub_process_step_id, subProcIds));
+    }
+
+    const safeSpChems = Array.isArray(subProcChems) ? subProcChems : [];
 
     return {
       ...recipeRecord,
-      steps: steps.map((step) => ({
-        ...step,
-        chemicals: safeChems.filter((c) => c.recipe_step_id === step.id),
-        colors: safeColors.filter((c) => c.recipe_step_id === step.id),
-      })),
+      steps: steps.map((step) => {
+        const stepSubProcs = safeSubProcs
+          .filter((sp) => sp.recipe_step_id === step.id)
+          .map((sp) => ({
+            ...sp,
+            chemicals: safeSpChems.filter((c) => c.sub_process_step_id === sp.id),
+          }));
+
+        const rawTechParams = step.technical_parameters;
+        const hasTechParams = Array.isArray(rawTechParams) && rawTechParams.length > 0;
+        const technicalParameters = hasTechParams
+          ? rawTechParams
+          : (step.temperature_target || step.ramp_rate || step.dwell_time)
+            ? [{
+                ...(step.temperature_target ? { TEMP_TARGET: String(step.temperature_target) } : {}),
+                ...(step.ramp_rate ? { RAMP_RATE: String(step.ramp_rate) } : {}),
+                ...(step.dwell_time ? { DWELL_TIME: String(step.dwell_time) } : {}),
+              }]
+            : [];
+
+        return {
+          ...step,
+          technical_parameters: technicalParameters,
+          chemicals: safeChems.filter((c) => c.recipe_step_id === step.id),
+          colors: safeColors.filter((c) => c.recipe_step_id === step.id),
+          sub_processes: stepSubProcs,
+        };
+      }),
     };
   }
 

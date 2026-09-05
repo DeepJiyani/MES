@@ -1,40 +1,59 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 "use client";
 
-import { useEffect, useState, useMemo } from 'react';
+import { useEffect, useState } from 'react';
 import { api } from '@/lib/api';
 import Link from 'next/link';
 import { StatusFilter } from '@/components/ui/StatusFilter';
-import { Thermometer, Flame, RotateCw, Droplets, FlaskConical, Palette, Feather, Sparkles, Layers, Zap, Wind } from 'lucide-react';
+import { Pagination } from '@/components/ui/Pagination';
 import { PARAMETER_MAP } from '@/lib/process-parameters.catalog';
-
-const ICON_MAP: Record<string, any> = {
-  'thermometer': Thermometer,
-  'flame': Flame,
-  'rotate-cw': RotateCw,
-  'droplets': Droplets,
-  'flask-conical': FlaskConical,
-  'palette': Palette,
-  'feather': Feather,
-  'sparkles': Sparkles,
-  'layers': Layers,
-  'zap': Zap,
-  'wind': Wind,
-};
 
 export default function ProcessesPage() {
   const [data, setData] = useState<any[]>([]);
+  const [total, setTotal] = useState(0);
+  const [totalPages, setTotalPages] = useState(1);
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(25);
   const [statusFilter, setStatusFilter] = useState('ACTIVE');
   const [searchQuery, setSearchQuery] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [actionSuccess, setActionSuccess] = useState('');
 
+  // Debounce search
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedSearch(searchQuery);
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [searchQuery]);
+
+  // Reset page to 1 on search or filter change
+  useEffect(() => {
+    setPage(1);
+  }, [debouncedSearch, statusFilter]);
+
   const fetchItems = () => {
     setLoading(true);
-    api.get('/processes')
+    api.get('/processes', {
+      params: {
+        page,
+        pageSize,
+        search: debouncedSearch.trim() || undefined,
+        status: statusFilter !== 'ALL' ? statusFilter : undefined,
+      },
+    })
       .then((res: any) => {
-        setData(res.data);
+        if (res.data && Array.isArray(res.data.data)) {
+          setData(res.data.data);
+          setTotal(res.data.total);
+          setTotalPages(res.data.totalPages);
+        } else if (Array.isArray(res.data)) {
+          setData(res.data);
+          setTotal(res.data.length);
+          setTotalPages(1);
+        }
         setError('');
       })
       .catch((err: any) => {
@@ -45,32 +64,7 @@ export default function ProcessesPage() {
 
   useEffect(() => {
     fetchItems();
-  }, []);
-
-  const counts = useMemo(() => {
-    const total = data.length;
-    const active = data.filter((i) => i.is_active !== false).length;
-    const deactivated = data.filter((i) => i.is_active === false).length;
-    return { total, active, deactivated };
-  }, [data]);
-
-  const filteredData = useMemo(() => {
-    return data.filter((item: any) => {
-      // Status Filter
-      if (statusFilter === 'ACTIVE' && item.is_active === false) return false;
-      if (statusFilter === 'DEACTIVATED' && item.is_active !== false) return false;
-
-      // Search Query
-      if (searchQuery.trim()) {
-        const query = searchQuery.toLowerCase();
-        const codeVal = (item.process_code || '').toString().toLowerCase();
-        const nameVal = (item.process_name || '').toString().toLowerCase();
-        const machineClassVal = (item.required_machine_class || '').toString().toLowerCase();
-        return codeVal.includes(query) || nameVal.includes(query) || machineClassVal.includes(query);
-      }
-      return true;
-    });
-  }, [data, statusFilter, searchQuery]);
+  }, [page, pageSize, debouncedSearch, statusFilter]);
 
   const handleDeactivate = async (id: string, name: string) => {
     if (!confirm(`Deactivate Process "${name}"?\n\nDeactivated records cannot be selected for new transactions. Existing historical records will remain unchanged.`)) {
@@ -126,14 +120,14 @@ export default function ProcessesPage() {
             value={statusFilter}
             onChange={setStatusFilter}
             options={[
-              { label: 'All', value: 'ALL', count: counts.total },
-              { label: 'Active', value: 'ACTIVE', count: counts.active },
-              { label: 'Deactivated', value: 'DEACTIVATED', count: counts.deactivated },
+              { label: 'All', value: 'ALL' },
+              { label: 'Active', value: 'ACTIVE' },
+              { label: 'Deactivated', value: 'DEACTIVATED' },
             ]}
           />
           <input
             type="text"
-            placeholder="Search code or name..."
+            placeholder="Search code, name, machine..."
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             className="border border-slate-300 text-slate-900 bg-white rounded px-3 py-1.5 text-sm w-full sm:w-64 focus:ring-blue-500 focus:border-blue-500 shadow-sm"
@@ -160,7 +154,7 @@ export default function ProcessesPage() {
 
       {loading ? (
         <div className="p-8 text-center text-slate-500">Loading processes...</div>
-      ) : filteredData.length === 0 ? (
+      ) : data.length === 0 ? (
         <div className="p-8 text-center bg-white rounded shadow text-slate-500 border border-slate-200">
           No processes found for the selected status/search.
         </div>
@@ -171,15 +165,14 @@ export default function ProcessesPage() {
               <tr>
                 <th className="px-6 py-3 text-left text-xs font-semibold text-slate-700 uppercase tracking-wider">Process Code</th>
                 <th className="px-6 py-3 text-left text-xs font-semibold text-slate-700 uppercase tracking-wider">Process Name</th>
-                <th className="px-6 py-3 text-left text-xs font-semibold text-slate-700 uppercase tracking-wider">Machine Class</th>
-                <th className="px-6 py-3 text-left text-xs font-semibold text-slate-700 uppercase tracking-wider">Visual Icon</th>
-                <th className="px-6 py-3 text-left text-xs font-semibold text-slate-700 uppercase tracking-wider">Configured Parameters</th>
+                <th className="px-6 py-3 text-left text-xs font-semibold text-slate-700 uppercase tracking-wider">Required Machine Class</th>
+                <th className="px-6 py-3 text-left text-xs font-semibold text-slate-700 uppercase tracking-wider">Parameters</th>
                 <th className="px-6 py-3 text-left text-xs font-semibold text-slate-700 uppercase tracking-wider">Status</th>
                 <th className="px-6 py-3 text-right text-xs font-semibold text-slate-700 uppercase tracking-wider">Actions</th>
               </tr>
             </thead>
             <tbody className="bg-white divide-y divide-slate-200">
-              {filteredData.map((item: any) => {
+              {data.map((item: any) => {
                 const isActive = item.is_active !== false;
                 return (
                   <tr key={item.id} className={!isActive ? 'bg-slate-50 text-slate-400' : 'text-slate-800'}>
@@ -187,23 +180,10 @@ export default function ProcessesPage() {
                       <span className="font-mono text-blue-700 font-bold">{item.process_code}</span>
                     </td>
                     <td className="px-6 py-4 whitespace-nowrap text-sm text-slate-800 font-medium">{item.process_name}</td>
-                    <td className="px-6 py-4 whitespace-nowrap text-sm text-slate-800 font-medium">{item.required_machine_class}</td>
-                    <td className="px-6 py-4 whitespace-nowrap text-sm text-slate-800 font-medium">
-                      {(() => {
-                        const IconComp = ICON_MAP[item.visual_icon];
-                        return IconComp ? (
-                          <span className="inline-flex items-center gap-2 bg-slate-100 px-2.5 py-1 rounded text-slate-700 font-semibold border border-slate-200">
-                            <IconComp className="w-4 h-4 text-blue-600" />
-                            <span className="capitalize">{item.visual_icon}</span>
-                          </span>
-                        ) : (
-                          item.visual_icon || '—'
-                        );
-                      })()}
-                    </td>
-                    <td className="px-6 py-4 text-sm text-slate-800 font-medium">
+                    <td className="px-6 py-4 whitespace-nowrap text-sm text-slate-800 font-medium">{item.required_machine_class || '—'}</td>
+                    <td className="px-6 py-4 whitespace-nowrap text-sm text-slate-800">
                       {Array.isArray(item.applicable_parameters) && item.applicable_parameters.length > 0 ? (
-                        <div className="flex flex-wrap gap-1 max-w-xs">
+                        <div className="flex flex-wrap gap-1">
                           {item.applicable_parameters.slice(0, 3).map((pId: string) => {
                             const pDef = PARAMETER_MAP[pId];
                             return (
@@ -267,6 +247,17 @@ export default function ProcessesPage() {
               })}
             </tbody>
           </table>
+          <Pagination
+            page={page}
+            pageSize={pageSize}
+            total={total}
+            totalPages={totalPages}
+            onPageChange={setPage}
+            onPageSizeChange={(newSize) => {
+              setPageSize(newSize);
+              setPage(1);
+            }}
+          />
         </div>
       )}
     </div>

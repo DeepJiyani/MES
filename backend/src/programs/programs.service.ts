@@ -17,6 +17,8 @@ import * as hrSchema from '../drizzle/schema/hr.schema';
 import * as labSchema from '../drizzle/schema/lab.schema';
 import { CreateProgramDto } from './dto/create-program.dto';
 import { CreateProgramDirectDto } from './dto/create-program-direct.dto';
+import { ProgramsQueryDto } from './dto/programs-query.dto';
+import { getPaginationParams, buildPaginatedResult } from '../common/utils/pagination.util';
 
 type Schema = typeof inwardSchema & typeof recipesSchema & typeof mastersSchema & typeof programsSchema & typeof executionSchema & typeof qcSchema & typeof outwardSchema & typeof auditSchema & typeof securitySchema & typeof hrSchema & typeof labSchema;
 
@@ -106,6 +108,30 @@ export class ProgramsService implements OnModuleInit {
         recipe.color_id !== shadeSplit.color_id
       ) {
         throw new ConflictException('INCOMPATIBLE_RECIPE');
+      }
+
+      // 6b. Validate customer scope of fabric quality
+      const programQualityId = inwardLot.quality_id || recipe.quality_id;
+      const programCustomerId = inwardLot.customer_id || recipe.customer_id;
+      if (programQualityId && programCustomerId) {
+        const qualityRows = await tx
+          .select()
+          .from(mastersSchema.qualities)
+          .where(eq(mastersSchema.qualities.id, programQualityId));
+        if (qualityRows.length > 0 && qualityRows[0].customer_scope === 'CUSTOMER_SPECIFIC') {
+          const assignment = await tx
+            .select()
+            .from(mastersSchema.quality_customers)
+            .where(
+              and(
+                eq(mastersSchema.quality_customers.quality_id, programQualityId),
+                eq(mastersSchema.quality_customers.customer_id, programCustomerId)
+              )
+            );
+          if (assignment.length === 0) {
+            throw new ConflictException(`Fabric quality "${qualityRows[0].quality_name}" is customer-specific and not assigned to this customer.`);
+          }
+        }
       }
 
       // 7. Get recipe steps
@@ -308,6 +334,30 @@ export class ProgramsService implements OnModuleInit {
         throw new ConflictException('INCOMPATIBLE_LOT');
       }
 
+      // 4b. Validate customer scope of fabric quality
+      const targetQualityId = dto.quality_id || inwardLot.quality_id || recipe.quality_id;
+      const targetCustomerId = dto.customer_id || lotCustomerId || recipe.customer_id;
+      if (targetQualityId && targetCustomerId) {
+        const qualityRows = await tx
+          .select()
+          .from(mastersSchema.qualities)
+          .where(eq(mastersSchema.qualities.id, targetQualityId));
+        if (qualityRows.length > 0 && qualityRows[0].customer_scope === 'CUSTOMER_SPECIFIC') {
+          const assignment = await tx
+            .select()
+            .from(mastersSchema.quality_customers)
+            .where(
+              and(
+                eq(mastersSchema.quality_customers.quality_id, targetQualityId),
+                eq(mastersSchema.quality_customers.customer_id, targetCustomerId)
+              )
+            );
+          if (assignment.length === 0) {
+            throw new ConflictException(`Fabric quality "${qualityRows[0].quality_name}" is customer-specific and not assigned to this customer.`);
+          }
+        }
+      }
+
       // 5. Get recipe steps
       const steps = await tx
         .select({
@@ -451,15 +501,51 @@ export class ProgramsService implements OnModuleInit {
     });
   }
 
-  async findAll(filters?: { status?: string; lot_id?: string; shade_split_id?: string }) {
+  async findAll(filters?: ProgramsQueryDto) {
+    if (filters?.all === 'true' || filters?.all === true || (!filters?.page && !filters?.pageSize)) {
+      let conditions: any[] = [];
+      if (filters?.status && filters.status !== 'ALL') conditions.push(eq(programsSchema.programs.status, filters.status));
+      if (filters?.lot_id) conditions.push(eq(programsSchema.programs.lot_id, filters.lot_id));
+      if (filters?.shade_split_id) conditions.push(eq(programsSchema.programs.shade_split_id, filters.shade_split_id));
+      const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
+      return this.db.select().from(programsSchema.programs).where(whereClause).orderBy(desc(programsSchema.programs.created_at));
+    }
+
+    const { page, pageSize, offset } = getPaginationParams(filters);
     let conditions: any[] = [];
-    if (filters?.status) conditions.push(eq(programsSchema.programs.status, filters.status));
+
+    if (filters?.status && filters.status !== 'ALL') conditions.push(eq(programsSchema.programs.status, filters.status));
     if (filters?.lot_id) conditions.push(eq(programsSchema.programs.lot_id, filters.lot_id));
     if (filters?.shade_split_id) conditions.push(eq(programsSchema.programs.shade_split_id, filters.shade_split_id));
+    if (filters?.search && filters.search.trim()) {
+      const s = `%${filters.search.trim().toLowerCase()}%`;
+      conditions.push(
+        sql`(
+          LOWER(${programsSchema.programs.program_id}) LIKE ${s} OR
+          ${programsSchema.programs.lot_id} IN (
+            SELECT id FROM inward_lots WHERE LOWER(lot_id) LIKE ${s} OR LOWER(COALESCE(lot_number, '')) LIKE ${s}
+          )
+        )`
+      );
+    }
 
     const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
 
-    return this.db.select().from(programsSchema.programs).where(whereClause).orderBy(desc(programsSchema.programs.created_at));
+    const [countRes] = await this.db
+      .select({ count: sql<number>`count(*)::int` })
+      .from(programsSchema.programs)
+      .where(whereClause);
+    const total = Number(countRes?.count || 0);
+
+    const rows = await this.db
+      .select()
+      .from(programsSchema.programs)
+      .where(whereClause)
+      .orderBy(desc(programsSchema.programs.created_at), desc(programsSchema.programs.id))
+      .limit(pageSize)
+      .offset(offset);
+
+    return buildPaginatedResult(rows, total, page, pageSize);
   }
 
   async findOne(id: string) {

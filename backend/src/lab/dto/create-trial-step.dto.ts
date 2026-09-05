@@ -2,6 +2,7 @@ import { IsString, IsNotEmpty, IsNumber, IsOptional, IsUUID, IsArray, ValidateNe
 import { Type } from 'class-transformer';
 import { CreateStepChemicalDto } from './create-step-chemical.dto';
 import { CreateStepColorDto } from './create-step-color.dto';
+import { CreateStepSubProcessDto } from './create-step-sub-process.dto';
 
 export class CreateTrialStepDto {
   @IsNotEmpty()
@@ -43,4 +44,16 @@ export class CreateTrialStepDto {
   @ValidateNested({ each: true })
   @Type(() => CreateStepColorDto)
   colors?: CreateStepColorDto[];
+
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => CreateStepSubProcessDto)
+  sub_processes?: CreateStepSubProcessDto[];
+
+  @IsOptional()
+  @IsArray()
+  technical_parameters?: Record<string, string>[];
 }
+
+

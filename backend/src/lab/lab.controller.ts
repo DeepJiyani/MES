@@ -1,4 +1,4 @@
-import { Controller, Get, Post, Put, Delete, Body, Param, UseGuards } from '@nestjs/common';
+import { Controller, Get, Post, Put, Delete, Body, Param, Query, UseGuards } from '@nestjs/common';
 import { LabService } from './lab.service';
 import { CreateLabTrialDto } from './dto/create-lab-trial.dto';
 import { UpdateLabTrialDto } from './dto/update-lab-trial.dto';
@@ -11,6 +11,7 @@ import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
 import { Roles } from '../common/decorators/roles.decorator';
 import { CurrentUser } from '../auth/current-user.decorator';
+import { PaginationQueryDto } from '../common/dto/pagination.dto';
 
 @UseGuards(JwtAuthGuard, RolesGuard)
 @Controller('lab-trials')
@@ -25,8 +26,8 @@ export class LabController {
 
   @Get()
   @Roles('MILL_MASTER', 'LAB_ASSISTANT', 'PRODUCTION_PLANNER')
-  findAllTrials() {
-    return this.service.findAllTrials();
+  findAllTrials(@Query() query: PaginationQueryDto) {
+    return this.service.findAllTrials(query);
   }
 
   @Get(':id')

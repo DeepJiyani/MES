@@ -1,7 +1,7 @@
 import { Injectable, Inject, NotFoundException, ConflictException, BadRequestException, UnprocessableEntityException } from '@nestjs/common';
 import { DRIZZLE } from '../drizzle/drizzle.module';
 import { PostgresJsDatabase } from 'drizzle-orm/postgres-js';
-import { eq, and, gt, sql } from 'drizzle-orm';
+import { eq, and, gt, sql, desc } from 'drizzle-orm';
 import { AuditService } from '../audit/audit.service';
 import { PlanningGateway } from '../notifications/planning.gateway';
 import * as programsSchema from '../drizzle/schema/programs.schema';
@@ -9,6 +9,8 @@ import * as executionSchema from '../drizzle/schema/execution.schema';
 import * as qcSchema from '../drizzle/schema/qc.schema';
 import * as mastersSchema from '../drizzle/schema/masters.schema';
 import { CreateQcDto, QcStatus } from './dto/create-qc.dto';
+import { QcQueryDto } from './dto/qc-query.dto';
+import { getPaginationParams, buildPaginatedResult } from '../common/utils/pagination.util';
 
 type Schema = typeof programsSchema & typeof executionSchema & typeof qcSchema & typeof mastersSchema;
 
@@ -353,16 +355,56 @@ export class QcService {
     });
   }
 
-  async listQcRecords(filters?: { program_id?: string; status?: string }) {
+  async listQcRecords(filters?: QcQueryDto) {
+    if (filters?.all === 'true' || filters?.all === true) {
+      const conditions: any[] = [];
+      if (filters?.program_id) {
+        conditions.push(eq(qcSchema.qc_records.program_id, filters.program_id));
+      }
+      if (filters?.status && filters.status !== 'ALL') {
+        conditions.push(eq(qcSchema.qc_records.status, filters.status));
+      }
+      const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
+      return this.db.select().from(qcSchema.qc_records).where(whereClause).orderBy(desc(qcSchema.qc_records.created_at));
+    }
+
+    const { page, pageSize, offset } = getPaginationParams(filters);
     const conditions: any[] = [];
+
     if (filters?.program_id) {
       conditions.push(eq(qcSchema.qc_records.program_id, filters.program_id));
     }
-    if (filters?.status) {
+    if (filters?.status && filters.status !== 'ALL') {
       conditions.push(eq(qcSchema.qc_records.status, filters.status));
     }
+    if (filters?.search && filters.search.trim()) {
+      const s = `%${filters.search.trim().toLowerCase()}%`;
+      conditions.push(
+        sql`(
+          LOWER(COALESCE(${qcSchema.qc_records.defect_type}, '')) LIKE ${s} OR
+          LOWER(COALESCE(${qcSchema.qc_records.remarks}, '')) LIKE ${s} OR
+          ${qcSchema.qc_records.id}::text LIKE ${s}
+        )`
+      );
+    }
+
     const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
-    return this.db.select().from(qcSchema.qc_records).where(whereClause);
+
+    const [countRes] = await this.db
+      .select({ count: sql<number>`count(*)::int` })
+      .from(qcSchema.qc_records)
+      .where(whereClause);
+    const total = Number(countRes?.count || 0);
+
+    const rows = await this.db
+      .select()
+      .from(qcSchema.qc_records)
+      .where(whereClause)
+      .orderBy(desc(qcSchema.qc_records.created_at), desc(qcSchema.qc_records.id))
+      .limit(pageSize)
+      .offset(offset);
+
+    return buildPaginatedResult(rows, total, page, pageSize);
   }
 
   async getQcRecord(id: string) {

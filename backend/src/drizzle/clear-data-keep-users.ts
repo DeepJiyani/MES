@@ -63,6 +63,21 @@ async function clearDataKeepUsers() {
     `);
     console.log('✅ All sequence counters restarted at 1.');
 
+    // 2b. Re-seed default fabric types
+    try {
+      const defaultFabricTypes = ['Polyester', 'Cotton', 'Viscose', 'Nylon', 'Silk', 'Blend', 'Acrylic'];
+      for (const ft of defaultFabricTypes) {
+        await queryClient`
+          INSERT INTO fabric_types (type_name)
+          VALUES (${ft})
+          ON CONFLICT (type_name) DO NOTHING;
+        `;
+      }
+      console.log('✅ Re-seeded default fabric types.');
+    } catch {
+      // ignore if table does not exist
+    }
+
     // 3. Verify preserved users and roles
     const usersCount = await queryClient`SELECT count(*) as count FROM public.users`;
     const rolesCount = await queryClient`SELECT count(*) as count FROM public.roles`;

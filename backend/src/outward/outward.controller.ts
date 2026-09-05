@@ -5,6 +5,7 @@ import { RolesGuard } from '../common/guards/roles.guard';
 import { Roles } from '../common/decorators/roles.decorator';
 import { CurrentUser } from '../auth/current-user.decorator';
 import { CreateOutwardBillDto } from './dto/outward.dto';
+import { OutwardQueryDto } from './dto/outward-query.dto';
 
 @Controller('outward')
 @UseGuards(JwtAuthGuard, RolesGuard)
@@ -22,12 +23,8 @@ export class OutwardController {
 
   @Get()
   @Roles('MILL_MASTER', 'DISPATCH_BILLING', 'HR_ADMIN', 'PRODUCTION_PLANNER', 'GATE_CLERK')
-  async getOutwardBills(
-    @Query('lot_id') lotId?: string,
-    @Query('customer_id') customerId?: string,
-    @Query('dispatch_date') dispatchDate?: string,
-  ) {
-    return this.outwardService.getOutwardBills(lotId, customerId, dispatchDate);
+  async getOutwardBills(@Query() query: OutwardQueryDto) {
+    return this.outwardService.getOutwardBills(query);
   }
 
   @Get(':id')

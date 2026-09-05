@@ -1,23 +1,57 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 "use client";
 
-import { useEffect, useState, useMemo } from 'react';
+import { useEffect, useState } from 'react';
 import { api } from '@/lib/api';
 import Link from 'next/link';
 import { StatusFilter } from '@/components/ui/StatusFilter';
+import { Pagination } from '@/components/ui/Pagination';
 
 export default function HRPage() {
   const [data, setData] = useState<any[]>([]);
+  const [total, setTotal] = useState(0);
+  const [totalPages, setTotalPages] = useState(1);
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(25);
   const [statusFilter, setStatusFilter] = useState('ACTIVE');
   const [searchQuery, setSearchQuery] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
+  // Debounce search
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedSearch(searchQuery);
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [searchQuery]);
+
+  // Reset page to 1 on search or filter change
+  useEffect(() => {
+    setPage(1);
+  }, [debouncedSearch, statusFilter]);
+
   const fetchItems = () => {
     setLoading(true);
-    api.get('/hr/employees')
+    api.get('/hr/employees', {
+      params: {
+        page,
+        pageSize,
+        search: debouncedSearch.trim() || undefined,
+        status: statusFilter !== 'ALL' ? statusFilter : undefined,
+      },
+    })
       .then((res: any) => {
-        setData(res.data);
+        if (res.data && Array.isArray(res.data.data)) {
+          setData(res.data.data);
+          setTotal(res.data.total);
+          setTotalPages(res.data.totalPages);
+        } else if (Array.isArray(res.data)) {
+          setData(res.data);
+          setTotal(res.data.length);
+          setTotalPages(1);
+        }
         setError('');
       })
       .catch((err: any) => {
@@ -28,33 +62,7 @@ export default function HRPage() {
 
   useEffect(() => {
     fetchItems();
-  }, []);
-
-  const counts = useMemo(() => {
-    const total = data.length;
-    const active = data.filter((i) => i.status === 'ACTIVE').length;
-    const inactive = data.filter((i) => i.status === 'INACTIVE').length;
-    const terminated = data.filter((i) => i.status === 'TERMINATED').length;
-    return { total, active, inactive, terminated };
-  }, [data]);
-
-  const filteredData = useMemo(() => {
-    return data.filter((item: any) => {
-      // Status Filter
-      if (statusFilter !== 'ALL' && item.status !== statusFilter) return false;
-
-      // Search Query
-      if (searchQuery.trim()) {
-        const query = searchQuery.toLowerCase();
-        const codeVal = (item.employee_code || '').toString().toLowerCase();
-        const nameVal = (item.full_name || '').toString().toLowerCase();
-        const emailVal = (item.email || '').toString().toLowerCase();
-        const phoneVal = (item.phone || '').toString().toLowerCase();
-        return codeVal.includes(query) || nameVal.includes(query) || emailVal.includes(query) || phoneVal.includes(query);
-      }
-      return true;
-    });
-  }, [data, statusFilter, searchQuery]);
+  }, [page, pageSize, debouncedSearch, statusFilter]);
 
   return (
     <div className="p-6">
@@ -65,10 +73,10 @@ export default function HRPage() {
             value={statusFilter}
             onChange={setStatusFilter}
             options={[
-              { label: 'All', value: 'ALL', count: counts.total },
-              { label: 'Active', value: 'ACTIVE', count: counts.active },
-              { label: 'Inactive', value: 'INACTIVE', count: counts.inactive },
-              { label: 'Terminated', value: 'TERMINATED', count: counts.terminated },
+              { label: 'All', value: 'ALL' },
+              { label: 'Active', value: 'ACTIVE' },
+              { label: 'Inactive', value: 'INACTIVE' },
+              { label: 'Terminated', value: 'TERMINATED' },
             ]}
           />
           <input
@@ -88,7 +96,7 @@ export default function HRPage() {
 
       {loading ? (
         <div className="p-8 text-center text-slate-500">Loading employees...</div>
-      ) : filteredData.length === 0 ? (
+      ) : data.length === 0 ? (
         <div className="p-8 text-center bg-white rounded shadow text-slate-500 border border-slate-200">
           No employees found for the selected status/search.
         </div>
@@ -107,7 +115,7 @@ export default function HRPage() {
               </tr>
             </thead>
             <tbody className="bg-white divide-y divide-slate-200">
-              {filteredData.map((item: any) => {
+              {data.map((item: any) => {
                 const badgeStyle = 
                   item.status === 'ACTIVE' ? 'bg-emerald-100 text-emerald-800' :
                   item.status === 'INACTIVE' ? 'bg-slate-200 text-slate-700' :
@@ -143,6 +151,17 @@ export default function HRPage() {
               })}
             </tbody>
           </table>
+          <Pagination
+            page={page}
+            pageSize={pageSize}
+            total={total}
+            totalPages={totalPages}
+            onPageChange={setPage}
+            onPageSizeChange={(newSize) => {
+              setPageSize(newSize);
+              setPage(1);
+            }}
+          />
         </div>
       )}
     </div>

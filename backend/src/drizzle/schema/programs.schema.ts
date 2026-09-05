@@ -29,7 +29,7 @@ export const program_steps = pgTable('program_steps', {
   process_id: uuid('process_id').references(() => processes.id),
   recipe_revision_no: integer('recipe_revision_no').notNull(),
   status: varchar('status', { length: 32 }).notNull(),
-  required_machine_class: varchar('required_machine_class', { length: 64 }).notNull(),
+  required_machine_class: varchar('required_machine_class', { length: 64 }),
   started_at: timestamp('started_at', { withTimezone: true }),
   completed_at: timestamp('completed_at', { withTimezone: true }),
 });

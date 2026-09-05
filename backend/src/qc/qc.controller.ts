@@ -5,6 +5,7 @@ import { RolesGuard } from '../common/guards/roles.guard';
 import { Roles } from '../common/decorators/roles.decorator';
 import { CurrentUser } from '../auth/current-user.decorator';
 import { CreateQcDto } from './dto/create-qc.dto';
+import { QcQueryDto } from './dto/qc-query.dto';
 
 @Controller('qc')
 @UseGuards(JwtAuthGuard, RolesGuard)
@@ -31,11 +32,8 @@ export class QcController {
 
   @Get()
   @Roles('MILL_MASTER', 'PRODUCTION_PLANNER', 'MACHINE_OPERATOR', 'LAB_ASSISTANT', 'DISPATCH_BILLING')
-  async listQcRecords(
-    @Query('program_id') program_id?: string,
-    @Query('status') status?: string,
-  ) {
-    return this.qcService.listQcRecords({ program_id, status });
+  async listQcRecords(@Query() query: QcQueryDto) {
+    return this.qcService.listQcRecords(query);
   }
 
   @Get('defect-types')

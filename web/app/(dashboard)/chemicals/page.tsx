@@ -1,24 +1,58 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 "use client";
 
-import { useEffect, useState, useMemo } from 'react';
+import { useEffect, useState } from 'react';
 import { api } from '@/lib/api';
 import Link from 'next/link';
 import { StatusFilter } from '@/components/ui/StatusFilter';
+import { Pagination } from '@/components/ui/Pagination';
 
 export default function ChemicalsPage() {
   const [data, setData] = useState<any[]>([]);
+  const [total, setTotal] = useState(0);
+  const [totalPages, setTotalPages] = useState(1);
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(25);
   const [statusFilter, setStatusFilter] = useState('ACTIVE');
   const [searchQuery, setSearchQuery] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [actionSuccess, setActionSuccess] = useState('');
 
+  // Debounce search
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedSearch(searchQuery);
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [searchQuery]);
+
+  // Reset page to 1 on search or filter change
+  useEffect(() => {
+    setPage(1);
+  }, [debouncedSearch, statusFilter]);
+
   const fetchItems = () => {
     setLoading(true);
-    api.get('/chemicals')
+    api.get('/chemicals', {
+      params: {
+        page,
+        pageSize,
+        search: debouncedSearch.trim() || undefined,
+        status: statusFilter !== 'ALL' ? statusFilter : undefined,
+      },
+    })
       .then((res: any) => {
-        setData(res.data);
+        if (res.data && Array.isArray(res.data.data)) {
+          setData(res.data.data);
+          setTotal(res.data.total);
+          setTotalPages(res.data.totalPages);
+        } else if (Array.isArray(res.data)) {
+          setData(res.data);
+          setTotal(res.data.length);
+          setTotalPages(1);
+        }
         setError('');
       })
       .catch((err: any) => {
@@ -29,32 +63,7 @@ export default function ChemicalsPage() {
 
   useEffect(() => {
     fetchItems();
-  }, []);
-
-  const counts = useMemo(() => {
-    const total = data.length;
-    const active = data.filter((i) => i.is_active !== false).length;
-    const deactivated = data.filter((i) => i.is_active === false).length;
-    return { total, active, deactivated };
-  }, [data]);
-
-  const filteredData = useMemo(() => {
-    return data.filter((item: any) => {
-      // Status Filter
-      if (statusFilter === 'ACTIVE' && item.is_active === false) return false;
-      if (statusFilter === 'DEACTIVATED' && item.is_active !== false) return false;
-
-      // Search Query
-      if (searchQuery.trim()) {
-        const query = searchQuery.toLowerCase();
-        const codeVal = (item.chemical_code || '').toString().toLowerCase();
-        const nameVal = (item.chemical_name || '').toString().toLowerCase();
-        const unitVal = (item.unit || '').toString().toLowerCase();
-        return codeVal.includes(query) || nameVal.includes(query) || unitVal.includes(query);
-      }
-      return true;
-    });
-  }, [data, statusFilter, searchQuery]);
+  }, [page, pageSize, debouncedSearch, statusFilter]);
 
   const handleDeactivate = async (id: string, name: string) => {
     if (!confirm(`Deactivate Chemical "${name}"?\n\nDeactivated records cannot be selected for new transactions. Existing historical records will remain unchanged.`)) {
@@ -110,14 +119,14 @@ export default function ChemicalsPage() {
             value={statusFilter}
             onChange={setStatusFilter}
             options={[
-              { label: 'All', value: 'ALL', count: counts.total },
-              { label: 'Active', value: 'ACTIVE', count: counts.active },
-              { label: 'Deactivated', value: 'DEACTIVATED', count: counts.deactivated },
+              { label: 'All', value: 'ALL' },
+              { label: 'Active', value: 'ACTIVE' },
+              { label: 'Deactivated', value: 'DEACTIVATED' },
             ]}
           />
           <input
             type="text"
-            placeholder="Search code or name..."
+            placeholder="Search code, name, or group..."
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             className="border border-slate-300 text-slate-900 bg-white rounded px-3 py-1.5 text-sm w-full sm:w-64 focus:ring-blue-500 focus:border-blue-500 shadow-sm"
@@ -144,7 +153,7 @@ export default function ChemicalsPage() {
 
       {loading ? (
         <div className="p-8 text-center text-slate-500">Loading chemicals...</div>
-      ) : filteredData.length === 0 ? (
+      ) : data.length === 0 ? (
         <div className="p-8 text-center bg-white rounded shadow text-slate-500 border border-slate-200">
           No chemicals found for the selected status/search.
         </div>
@@ -153,34 +162,45 @@ export default function ChemicalsPage() {
           <table className="min-w-full divide-y divide-slate-200">
             <thead className="bg-slate-100">
               <tr>
-                <th className="px-6 py-3 text-left text-xs font-semibold text-slate-700 uppercase tracking-wider">Chemical Code</th>
                 <th className="px-6 py-3 text-left text-xs font-semibold text-slate-700 uppercase tracking-wider">Chemical Name</th>
+                <th className="px-6 py-3 text-left text-xs font-semibold text-slate-700 uppercase tracking-wider">Chemical Code</th>
+                <th className="px-6 py-3 text-left text-xs font-semibold text-slate-700 uppercase tracking-wider">Chemical Group</th>
                 <th className="px-6 py-3 text-left text-xs font-semibold text-slate-700 uppercase tracking-wider">Unit</th>
                 <th className="px-6 py-3 text-left text-xs font-semibold text-slate-700 uppercase tracking-wider">Status</th>
                 <th className="px-6 py-3 text-right text-xs font-semibold text-slate-700 uppercase tracking-wider">Actions</th>
               </tr>
             </thead>
             <tbody className="bg-white divide-y divide-slate-200">
-              {filteredData.map((item: any) => {
+              {data.map((item: any) => {
                 const isActive = item.is_active !== false;
+                const groups = item.chemical_group
+                  ? item.chemical_group.split(',').map((g: string) => g.trim()).filter(Boolean)
+                  : [];
                 return (
                   <tr key={item.id} className={!isActive ? 'bg-slate-50 text-slate-400' : 'text-slate-800'}>
+                    <td className="px-6 py-4 whitespace-nowrap text-sm text-slate-900 font-medium">
+                      {item.chemical_name}
+                    </td>
                     <td className="px-6 py-4 whitespace-nowrap text-sm text-slate-800 font-medium">
                       <span className="font-mono text-blue-700 font-bold">{item.chemical_code}</span>
                     </td>
-                    <td className="px-6 py-4 whitespace-nowrap text-sm text-slate-800 font-medium">
-                      <div className="flex items-center gap-2">
-                        {item.color_code && (
-                          <span
-                            className="w-3.5 h-3.5 rounded-full border border-slate-300 flex-shrink-0 shadow-xs"
-                            style={{ backgroundColor: item.color_code }}
-                            title={item.color_tag ? `${item.color_tag} (${item.color_code})` : item.color_code}
-                          />
-                        )}
-                        <span>{item.chemical_name}</span>
-                      </div>
+                    <td className="px-6 py-4 whitespace-nowrap text-sm text-slate-800">
+                      {groups.length === 0 ? (
+                        <span className="text-slate-400">—</span>
+                      ) : (
+                        <div className="flex flex-wrap gap-1">
+                          {groups.map((g: string) => (
+                            <span
+                              key={g}
+                              className="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-blue-50 text-blue-800 border border-blue-200"
+                            >
+                              {g}
+                            </span>
+                          ))}
+                        </div>
+                      )}
                     </td>
-                    <td className="px-6 py-4 whitespace-nowrap text-sm text-slate-800 font-medium">{item.unit}</td>
+                    <td className="px-6 py-4 whitespace-nowrap text-sm text-slate-800 font-medium">{item.unit || 'KG'}</td>
                     <td className="px-6 py-4 whitespace-nowrap text-sm">
                       <span className={`px-2.5 py-1 text-xs rounded-full font-semibold ${isActive ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200 text-slate-700'}`}>
                         {isActive ? 'Active' : 'Deactivated'}
@@ -222,6 +242,17 @@ export default function ChemicalsPage() {
               })}
             </tbody>
           </table>
+          <Pagination
+            page={page}
+            pageSize={pageSize}
+            total={total}
+            totalPages={totalPages}
+            onPageChange={setPage}
+            onPageSizeChange={(newSize) => {
+              setPageSize(newSize);
+              setPage(1);
+            }}
+          />
         </div>
       )}
     </div>

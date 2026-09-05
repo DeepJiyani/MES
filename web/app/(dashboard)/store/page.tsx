@@ -8,6 +8,7 @@ import { planningSocket } from '@/lib/websocket/planning-socket';
 import { Package, FlaskConical, RefreshCw, CheckCircle2, AlertTriangle, ArrowDownRight, ArrowUpRight, Plus, Check } from 'lucide-react';
 import { AddNewButton } from '@/components/ui/AddNewButton';
 import { useFormStatePreservation } from '@/lib/hooks/useFormStatePreservation';
+import { Pagination } from '@/components/ui/Pagination';
 
 interface PendingRequestItem {
   id: string;
@@ -46,6 +47,11 @@ function StoreContent() {
   const { user } = useAuth();
   const [pendingRequests, setPendingRequests] = useState<PendingRequestItem[]>([]);
   const [transactions, setTransactions] = useState<TransactionItem[]>([]);
+  const [txPage, setTxPage] = useState(1);
+  const [txPageSize, setTxPageSize] = useState(25);
+  const [txTotal, setTxTotal] = useState(0);
+  const [txTotalPages, setTxTotalPages] = useState(1);
+
   const [chemicals, setChemicals] = useState<ChemicalMaster[]>([]);
   const [activeExecutions, setActiveExecutions] = useState<any[]>([]);
   const [activeTab, setActiveTab] = useState<'pending' | 'transactions'>('pending');
@@ -85,14 +91,23 @@ function StoreContent() {
     try {
       const [pendingRes, txRes, chemRes, kanbanRes] = await Promise.all([
         api.get('/store/pending'),
-        api.get('/store/transactions'),
-        api.get('/chemicals').catch(() => ({ data: [] })),
+        api.get('/store/transactions', { params: { page: txPage, pageSize: txPageSize } }),
+        api.get('/chemicals?all=true').catch(() => ({ data: [] })),
         api.get('/planning/kanban').catch(() => ({ data: { machines: [] } })),
       ]);
 
       setPendingRequests(pendingRes.data || []);
-      setTransactions((txRes.data || []).reverse()); // latest first
-      const activeChems = (chemRes.data || []).filter((c: ChemicalMaster) => c.is_active);
+      if (txRes.data && Array.isArray(txRes.data.data)) {
+        setTransactions(txRes.data.data);
+        setTxTotal(txRes.data.total);
+        setTxTotalPages(txRes.data.totalPages);
+      } else if (Array.isArray(txRes.data)) {
+        setTransactions(txRes.data);
+        setTxTotal(txRes.data.length);
+        setTxTotalPages(1);
+      }
+      const rawChems = Array.isArray(chemRes.data) ? chemRes.data : (chemRes.data?.data || []);
+      const activeChems = rawChems.filter((c: ChemicalMaster) => c.is_active);
       setChemicals(activeChems);
 
       // Collect active in-progress executions for the request modal
@@ -132,7 +147,7 @@ function StoreContent() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [txPage, txPageSize]);
 
   useEffect(() => {
     fetchStoreData();
@@ -424,6 +439,17 @@ function StoreContent() {
               </tbody>
             </table>
           </div>
+          <Pagination
+            page={txPage}
+            pageSize={txPageSize}
+            total={txTotal}
+            totalPages={txTotalPages}
+            onPageChange={setTxPage}
+            onPageSizeChange={(newSize) => {
+              setTxPageSize(newSize);
+              setTxPage(1);
+            }}
+          />
         </div>
       )}
 

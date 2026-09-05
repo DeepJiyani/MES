@@ -2,12 +2,15 @@ import { Injectable, Inject, NotFoundException, ConflictException, BadRequestExc
 import { DRIZZLE } from '../drizzle/drizzle.module';
 import { PostgresJsDatabase } from 'drizzle-orm/postgres-js';
 import * as schema from '../drizzle/schema/masters.schema';
-import { eq, sql } from 'drizzle-orm';
+import { eq, sql, and, desc } from 'drizzle-orm';
 import { CreateProcessDto } from './dto/create-process.dto';
 import { UpdateProcessDto } from './dto/update-process.dto';
 import { CreateParameterDto } from './dto/create-parameter.dto';
+import { CreateSubProcessDto } from './dto/create-sub-process.dto';
 import { AuditService } from '../audit/audit.service';
 import { PROCESS_PARAMETER_CATALOG } from './process-parameters.catalog';
+import { PaginationQueryDto } from '../common/dto/pagination.dto';
+import { getPaginationParams, buildPaginatedResult } from '../common/utils/pagination.util';
 
 import * as recipesSchema from '../drizzle/schema/recipes.schema';
 import * as programsSchema from '../drizzle/schema/programs.schema';
@@ -22,6 +25,7 @@ export class ProcesssService implements OnModuleInit {
   async onModuleInit() {
     try {
       await this.db.execute(sql`CREATE SEQUENCE IF NOT EXISTS process_code_seq START WITH 1 INCREMENT BY 1;`);
+      await this.db.execute(sql`CREATE SEQUENCE IF NOT EXISTS sub_process_code_seq START WITH 1 INCREMENT BY 1;`);
       await this.db.execute(sql`ALTER TABLE "processes" ADD COLUMN IF NOT EXISTS "applicable_parameters" jsonb DEFAULT '[]'::jsonb;`);
       await this.db.execute(sql`
         CREATE TABLE IF NOT EXISTS technical_parameters (
@@ -37,6 +41,43 @@ export class ProcesssService implements OnModuleInit {
         );
       `);
 
+      await this.db.execute(sql`
+        CREATE TABLE IF NOT EXISTS sub_processes (
+          id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+          sub_process_code varchar(32) NOT NULL UNIQUE,
+          sub_process_name varchar(128) NOT NULL UNIQUE,
+          description text,
+          is_active boolean DEFAULT true,
+          created_at timestamptz NOT NULL DEFAULT now(),
+          updated_at timestamptz NOT NULL DEFAULT now()
+        );
+      `);
+
+      await this.db.execute(sql`
+        CREATE TABLE IF NOT EXISTS recipe_step_sub_processes (
+          id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+          recipe_step_id uuid NOT NULL REFERENCES recipe_steps(id) ON DELETE CASCADE,
+          sub_process_id uuid REFERENCES sub_processes(id),
+          sub_process_name varchar(128) NOT NULL,
+          sequence_no integer NOT NULL,
+          temperature_target numeric(8, 2),
+          dwell_time numeric(10, 2),
+          created_at timestamptz NOT NULL DEFAULT now(),
+          updated_at timestamptz NOT NULL DEFAULT now()
+        );
+      `);
+
+      await this.db.execute(sql`
+        CREATE TABLE IF NOT EXISTS recipe_step_sub_process_chemicals (
+          id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+          sub_process_step_id uuid NOT NULL REFERENCES recipe_step_sub_processes(id) ON DELETE CASCADE,
+          chemical_id uuid NOT NULL REFERENCES chemicals(id) ON DELETE CASCADE,
+          dosage numeric(12, 3) NOT NULL,
+          unit varchar(32) NOT NULL,
+          created_at timestamptz NOT NULL DEFAULT now()
+        );
+      `);
+
       for (const p of PROCESS_PARAMETER_CATALOG) {
         await this.db.execute(sql`
           INSERT INTO technical_parameters (id, name, unit, data_type, category, description, is_custom)
@@ -44,8 +85,19 @@ export class ProcesssService implements OnModuleInit {
           ON CONFLICT (id) DO NOTHING;
         `);
       }
+
+      const defaultSubProcesses = ['Cold Wash', 'Hot Wash', 'Neutralization'];
+      for (const spName of defaultSubProcesses) {
+        const seqResult = await this.db.execute(sql`SELECT 'SP-' || lpad(nextval('sub_process_code_seq')::text, 4, '0') as code`);
+        const code = (seqResult && seqResult[0] && (seqResult[0] as any).code) || `SP-${Date.now()}`;
+        await this.db.execute(sql`
+          INSERT INTO sub_processes (sub_process_code, sub_process_name, description, is_active)
+          VALUES (${code}, ${spName}, ${'Standard ' + spName}, true)
+          ON CONFLICT (sub_process_name) DO NOTHING;
+        `);
+      }
     } catch (err) {
-      console.error('Failed to initialize process_code_seq / applicable_parameters / technical_parameters:', err);
+      console.error('Failed to initialize processes / sub_processes / technical_parameters:', err);
     }
   }
 
@@ -178,8 +230,48 @@ export class ProcesssService implements OnModuleInit {
     });
   }
 
-  async findAll() {
-    return this.db.select().from(schema.processes);
+  async findAll(query?: PaginationQueryDto) {
+    if (query?.all === 'true' || query?.all === true) {
+      return this.db.select().from(schema.processes).orderBy(schema.processes.process_name);
+    }
+
+    const { page, pageSize, offset } = getPaginationParams(query);
+    const conditions: any[] = [];
+
+    if (query?.status === 'ACTIVE') {
+      conditions.push(eq(schema.processes.is_active, true));
+    } else if (query?.status === 'DEACTIVATED') {
+      conditions.push(eq(schema.processes.is_active, false));
+    }
+
+    if (query?.search && query.search.trim()) {
+      const s = `%${query.search.trim().toLowerCase()}%`;
+      conditions.push(
+        sql`(
+          LOWER(${schema.processes.process_code}) LIKE ${s} OR
+          LOWER(${schema.processes.process_name}) LIKE ${s} OR
+          LOWER(COALESCE(${schema.processes.required_machine_class}, '')) LIKE ${s}
+        )`
+      );
+    }
+
+    const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
+
+    const [countRes] = await this.db
+      .select({ count: sql<number>`count(*)::int` })
+      .from(schema.processes)
+      .where(whereClause);
+    const total = Number(countRes?.count || 0);
+
+    const rows = await this.db
+      .select()
+      .from(schema.processes)
+      .where(whereClause)
+      .orderBy(desc(schema.processes.id))
+      .limit(pageSize)
+      .offset(offset);
+
+    return buildPaginatedResult(rows, total, page, pageSize);
   }
 
   async findOne(id: string) {
@@ -305,4 +397,103 @@ export class ProcesssService implements OnModuleInit {
       return { success: true, message: 'Process deleted successfully', deleted: result[0] };
     });
   }
+
+  async findAllSubProcesses(query?: PaginationQueryDto) {
+    try {
+      if (query?.all === 'true' || query?.all === true) {
+        return await this.db
+          .select()
+          .from(schema.sub_processes)
+          .where(eq(schema.sub_processes.is_active, true))
+          .orderBy(schema.sub_processes.sub_process_name);
+      }
+
+      const { page, pageSize, offset } = getPaginationParams(query);
+      const conditions: any[] = [eq(schema.sub_processes.is_active, true)];
+
+      if (query?.search && query.search.trim()) {
+        const s = `%${query.search.trim().toLowerCase()}%`;
+        conditions.push(sql`LOWER(${schema.sub_processes.sub_process_name}) LIKE ${s}`);
+      }
+
+      const whereClause = and(...conditions);
+
+      const [countRes] = await this.db
+        .select({ count: sql<number>`count(*)::int` })
+        .from(schema.sub_processes)
+        .where(whereClause);
+      const total = Number(countRes?.count || 0);
+
+      const items = await this.db
+        .select()
+        .from(schema.sub_processes)
+        .where(whereClause)
+        .orderBy(desc(schema.sub_processes.created_at), desc(schema.sub_processes.id))
+        .limit(pageSize)
+        .offset(offset);
+
+      return buildPaginatedResult(items, total, page, pageSize);
+    } catch (err) {
+      console.error('Failed to fetch sub_processes:', err);
+      return query?.all === 'true' || query?.all === true
+        ? []
+        : buildPaginatedResult([], 0, 1, 25);
+    }
+  }
+
+  async createSubProcess(dto: CreateSubProcessDto, userId?: string) {
+    const name = (dto.sub_process_name || '').trim();
+    if (!name) {
+      throw new BadRequestException('Sub-process name cannot be empty');
+    }
+
+    try {
+      const existing = await this.db
+        .select()
+        .from(schema.sub_processes)
+        .where(sql`LOWER(${schema.sub_processes.sub_process_name}) = LOWER(${name})`);
+
+      if (existing.length > 0) {
+        throw new ConflictException(`Sub-process "${name}" already exists`);
+      }
+
+      const seqResult = await this.db.execute(sql`SELECT 'SP-' || lpad(nextval('sub_process_code_seq')::text, 4, '0') as code`);
+      const code = (seqResult && seqResult[0] && (seqResult[0] as any).code) || `SP-${Date.now()}`;
+
+      const result = await this.db
+        .insert(schema.sub_processes)
+        .values({
+          sub_process_code: code,
+          sub_process_name: name,
+          description: dto.description?.trim() || `Standard ${name}`,
+          is_active: true,
+        })
+        .returning();
+
+      const created = result[0];
+
+      if (userId) {
+        try {
+          await this.auditService.logTx(this.db as any, {
+            userId,
+            action: 'CREATE_SUB_PROCESS',
+            entityType: 'sub_processes',
+            entityId: created.id,
+            newData: created,
+          });
+        } catch {}
+      }
+
+      return created;
+    } catch (error: any) {
+      if (error instanceof ConflictException || error instanceof BadRequestException) {
+        throw error;
+      }
+      if (error.code === '23505') {
+        throw new ConflictException(`Sub-process "${name}" already exists`);
+      }
+      throw error;
+    }
+  }
 }
+

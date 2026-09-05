@@ -6,28 +6,28 @@ export class CreateMachineDto {
   @IsString()
   machine_name: string;
 
-  @IsNotEmpty()
+  @IsOptional()
   @IsString()
-  machine_class: string;
+  machine_class?: string;
 
-  @IsNotEmpty()
+  @IsOptional()
   @IsString()
-  min_capacity_kg: string;
+  min_capacity_kg?: string;
 
-  @IsNotEmpty()
+  @IsOptional()
   @IsString()
-  max_capacity_kg: string;
+  max_capacity_kg?: string;
 
-  @IsNotEmpty()
+  @IsOptional()
   @IsNumber()
-  kanban_column_order: number;
+  kanban_column_order?: number;
 
   @IsOptional()
   @IsBoolean()
   is_operational?: boolean;
 
-  @IsNotEmpty()
+  @IsOptional()
   @IsString()
-  status: string;
+  status?: string;
 
 }

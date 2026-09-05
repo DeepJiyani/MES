@@ -1,11 +1,13 @@
 import { Injectable, Inject, NotFoundException, ConflictException } from '@nestjs/common';
 import { DRIZZLE } from '../drizzle/drizzle.module';
 import { PostgresJsDatabase } from 'drizzle-orm/postgres-js';
-import { eq, and, sql } from 'drizzle-orm';
+import { eq, and, sql, desc } from 'drizzle-orm';
 import { AuditService } from '../audit/audit.service';
 import * as hrSchema from '../drizzle/schema/hr.schema';
 import * as securitySchema from '../drizzle/schema/security.schema';
 import { CreateEmployeeDto, UpdateEmployeeDto, BatchAttendanceDto } from './dto/hr.dto';
+import { PaginationQueryDto } from '../common/dto/pagination.dto';
+import { getPaginationParams, buildPaginatedResult } from '../common/utils/pagination.util';
 
 type Schema = typeof hrSchema & typeof securitySchema;
 
@@ -99,11 +101,54 @@ export class HrService {
     });
   }
 
-  async getEmployees(status?: string) {
-    if (status) {
-      return this.db.select().from(hrSchema.employees).where(eq(hrSchema.employees.status, status));
+  async getEmployees(queryOrStatus?: PaginationQueryDto | string) {
+    const query: PaginationQueryDto = typeof queryOrStatus === 'string'
+      ? { status: queryOrStatus, all: 'true' }
+      : queryOrStatus || {};
+
+    if (query?.all === 'true' || query?.all === true) {
+      if (query?.status && query.status !== 'ALL') {
+        return this.db.select().from(hrSchema.employees).where(eq(hrSchema.employees.status, query.status)).orderBy(hrSchema.employees.full_name);
+      }
+      return this.db.select().from(hrSchema.employees).orderBy(hrSchema.employees.full_name);
     }
-    return this.db.select().from(hrSchema.employees);
+
+    const { page, pageSize, offset } = getPaginationParams(query);
+    const conditions: any[] = [];
+
+    if (query?.status && query.status !== 'ALL') {
+      conditions.push(eq(hrSchema.employees.status, query.status));
+    }
+
+    if (query?.search && query.search.trim()) {
+      const s = `%${query.search.trim().toLowerCase()}%`;
+      conditions.push(
+        sql`(
+          LOWER(${hrSchema.employees.employee_code}) LIKE ${s} OR
+          LOWER(${hrSchema.employees.full_name}) LIKE ${s} OR
+          LOWER(COALESCE(${hrSchema.employees.phone}, '')) LIKE ${s} OR
+          LOWER(COALESCE(${hrSchema.employees.email}, '')) LIKE ${s}
+        )`
+      );
+    }
+
+    const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
+
+    const [countRes] = await this.db
+      .select({ count: sql<number>`count(*)::int` })
+      .from(hrSchema.employees)
+      .where(whereClause);
+    const total = Number(countRes?.count || 0);
+
+    const rows = await this.db
+      .select()
+      .from(hrSchema.employees)
+      .where(whereClause)
+      .orderBy(desc(hrSchema.employees.created_at), desc(hrSchema.employees.id))
+      .limit(pageSize)
+      .offset(offset);
+
+    return buildPaginatedResult(rows, total, page, pageSize);
   }
 
   async getEmployeeById(id: string) {

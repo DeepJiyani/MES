@@ -1,17 +1,23 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 "use client";
 
-import { useEffect, useState, useMemo } from 'react';
+import { useEffect, useState } from 'react';
 import { api } from '@/lib/api';
 import Link from 'next/link';
 import { useAuth } from '@/lib/auth/AuthContext';
 import { StatusFilter } from '@/components/ui/StatusFilter';
+import { Pagination } from '@/components/ui/Pagination';
 import { Copy } from 'lucide-react';
 
 export default function LabPage() {
   const { user } = useAuth();
   const [data, setData] = useState<any[]>([]);
+  const [total, setTotal] = useState(0);
+  const [totalPages, setTotalPages] = useState(1);
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(25);
   const [searchQuery, setSearchQuery] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -19,11 +25,39 @@ export default function LabPage() {
 
   const canManage = user && ['MILL_MASTER', 'LAB_ASSISTANT'].includes(user.role);
 
+  // Debounce search
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedSearch(searchQuery);
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [searchQuery]);
+
+  // Reset page to 1 on search or filter change
+  useEffect(() => {
+    setPage(1);
+  }, [debouncedSearch, statusFilter]);
+
   const fetchItems = () => {
     setLoading(true);
-    api.get('/lab-trials')
+    api.get('/lab-trials', {
+      params: {
+        page,
+        pageSize,
+        search: debouncedSearch.trim() || undefined,
+        status: statusFilter !== 'ALL' ? statusFilter : undefined,
+      },
+    })
       .then((res: any) => {
-        setData(res.data);
+        if (res.data && Array.isArray(res.data.data)) {
+          setData(res.data.data);
+          setTotal(res.data.total);
+          setTotalPages(res.data.totalPages);
+        } else if (Array.isArray(res.data)) {
+          setData(res.data);
+          setTotal(res.data.length);
+          setTotalPages(1);
+        }
         setError('');
       })
       .catch((err: any) => {
@@ -34,32 +68,7 @@ export default function LabPage() {
 
   useEffect(() => {
     fetchItems();
-  }, []);
-
-  const counts = useMemo(() => {
-    const total = data.length;
-    const draft = data.filter((i) => i.status === 'DRAFT').length;
-    const pending = data.filter((i) => i.status === 'PENDING').length;
-    const approved = data.filter((i) => i.status === 'APPROVED').length;
-    const rejected = data.filter((i) => i.status === 'REJECTED').length;
-    return { total, draft, pending, approved, rejected };
-  }, [data]);
-
-  const filteredData = useMemo(() => {
-    return data.filter((item: any) => {
-      // Status filter
-      if (statusFilter !== 'ALL' && item.status !== statusFilter) return false;
-
-      // Search Query
-      if (searchQuery.trim()) {
-        const query = searchQuery.toLowerCase();
-        const idVal = (item.lab_process_id || '').toString().toLowerCase();
-        const targetVal = (item.target_color || '').toString().toLowerCase();
-        return idVal.includes(query) || targetVal.includes(query);
-      }
-      return true;
-    });
-  }, [data, statusFilter, searchQuery]);
+  }, [page, pageSize, debouncedSearch, statusFilter]);
 
   const handleDelete = async (id: string, code: string) => {
     if (!confirm(`Permanently delete Lab Trial "${code}"?\n\nDraft trials in DRAFT, PENDING, or REJECTED status with zero production references can be deleted.`)) {
@@ -102,11 +111,11 @@ export default function LabPage() {
             value={statusFilter}
             onChange={setStatusFilter}
             options={[
-              { label: 'All', value: 'ALL', count: counts.total },
-              { label: 'Draft', value: 'DRAFT', count: counts.draft },
-              { label: 'Pending', value: 'PENDING', count: counts.pending },
-              { label: 'Approved', value: 'APPROVED', count: counts.approved },
-              { label: 'Rejected', value: 'REJECTED', count: counts.rejected },
+              { label: 'All', value: 'ALL' },
+              { label: 'Draft', value: 'DRAFT' },
+              { label: 'Pending', value: 'PENDING' },
+              { label: 'Approved', value: 'APPROVED' },
+              { label: 'Rejected', value: 'REJECTED' },
             ]}
           />
 
@@ -164,14 +173,14 @@ export default function LabPage() {
                   <td className="px-6 py-4 text-right"><div className="h-5 bg-slate-200 rounded w-16 ml-auto"></div></td>
                 </tr>
               ))
-            ) : filteredData.length === 0 ? (
+            ) : data.length === 0 ? (
               <tr>
                 <td colSpan={6} className="px-6 py-8 text-center text-slate-500">
                   No lab trials found matching the selected filters.
                 </td>
               </tr>
             ) : (
-              filteredData.map((item: any) => (
+              data.map((item: any) => (
                 <tr key={item.id} className="hover:bg-slate-50 text-slate-800">
                   <td className="px-6 py-4 whitespace-nowrap text-sm font-medium">
                     <span className="font-mono text-purple-700 font-bold bg-purple-50 px-2 py-1 rounded">{item.lab_process_id}</span>
@@ -229,6 +238,17 @@ export default function LabPage() {
             )}
           </tbody>
         </table>
+        <Pagination
+          page={page}
+          pageSize={pageSize}
+          total={total}
+          totalPages={totalPages}
+          onPageChange={setPage}
+          onPageSizeChange={(newSize) => {
+            setPageSize(newSize);
+            setPage(1);
+          }}
+        />
       </div>
     </div>
   );

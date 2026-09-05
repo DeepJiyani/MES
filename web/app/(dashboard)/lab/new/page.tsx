@@ -177,8 +177,20 @@ interface ProcessStepDraft {
   gsm?: string | null;
   glm?: string | null;
   parameters?: Record<string, string>;
+  technical_parameters?: Record<string, string>[];
   chemicals?: any[];
   colors?: any[];
+  sub_processes?: SubProcessDraft[];
+}
+
+export interface SubProcessDraft {
+  id?: string;
+  sub_process_id?: string;
+  sub_process_name: string;
+  sequence_no: number;
+  temperature_target?: string | null;
+  dwell_time?: string | null;
+  chemicals?: { chemical_id: string; dosage: string; unit: string }[];
 }
 
 interface LabTrialFormState {
@@ -196,10 +208,12 @@ interface LabTrialFormState {
   editingStepIndex?: number | null;
   selectedProcessId?: string;
   stepParams?: Record<string, string>;
+  stepParamRows?: Record<string, string>[];
   stepChemicals?: { chemical_id: string; dosage: string; unit: string }[];
   stepColors?: { color_id: string; dosage: string; unit: string }[];
   stepGsm?: string | null;
   stepGlm?: string | null;
+  stepSubProcesses?: SubProcessDraft[];
   targetChemRowIndex?: number | null;
   targetColorRowIndex?: number | null;
   targetUnitRowType?: 'CHEMICAL' | 'COLOR';
@@ -249,6 +263,11 @@ function NewLabTrialContent() {
   const [chemicals, setChemicals] = useState<any[]>([]);
   const [chemicalUnits, setChemicalUnits] = useState<string[]>(DEFAULT_CHEMICAL_DOSING_UNITS);
   const [processes, setProcesses] = useState<any[]>([]);
+  const [subProcessesMaster, setSubProcessesMaster] = useState<any[]>([
+    { id: '1', sub_process_name: 'Cold Wash' },
+    { id: '2', sub_process_name: 'Hot Wash' },
+    { id: '3', sub_process_name: 'Neutralization' },
+  ]);
   const [paramMap, setParamMap] = useState<Record<string, any>>(PARAMETER_MAP);
 
   // Step modal state
@@ -256,16 +275,27 @@ function NewLabTrialContent() {
   const [editingStepIndex, setEditingStepIndex] = useState<number | null>(null);
   const [selectedProcessId, setSelectedProcessId] = useState('');
   const [stepParams, setStepParams] = useState<Record<string, string>>({});
+  const [stepParamRows, setStepParamRows] = useState<Record<string, string>[]>([{}]);
   const [stepChemicals, setStepChemicals] = useState<{ chemical_id: string; dosage: string; unit: string }[]>([]);
   const [stepColors, setStepColors] = useState<{ color_id: string; dosage: string; unit: string }[]>([]);
   const [stepGsm, setStepGsm] = useState<string | null>(null);
   const [stepGlm, setStepGlm] = useState<string | null>(null);
+  const [stepSubProcesses, setStepSubProcesses] = useState<SubProcessDraft[]>([]);
   const [stepModalError, setStepModalError] = useState('');
+
+  // Add New Master Sub-Process Modal State
+  const [showAddSubProcessModal, setShowAddSubProcessModal] = useState(false);
+  const [newSubProcessName, setNewSubProcessName] = useState('');
+  const [newSubProcessDesc, setNewSubProcessDesc] = useState('');
+  const [addSubProcessError, setAddSubProcessError] = useState('');
+  const [savingSubProcess, setSavingSubProcess] = useState(false);
 
   // Add New Unit Modal State
   const [showAddUnitModal, setShowAddUnitModal] = useState(false);
   const [targetUnitRowType, setTargetUnitRowType] = useState<'CHEMICAL' | 'COLOR'>('CHEMICAL');
   const [targetUnitRowIndex, setTargetUnitRowIndex] = useState<number | null>(null);
+  const [targetSubProcessIndex, setTargetSubProcessIndex] = useState<number | null>(null);
+  const [targetSubProcessChemIndex, setTargetSubProcessChemIndex] = useState<number | null>(null);
   const [newUnitName, setNewUnitName] = useState('');
   const [newUnitDesc, setNewUnitDesc] = useState('');
   const [addUnitError, setAddUnitError] = useState('');
@@ -277,22 +307,24 @@ function NewLabTrialContent() {
 
   const fetchMasters = useCallback(() => {
     return Promise.all([
-      api.get('/customers'),
-      api.get('/weavers'),
-      api.get('/qualities'),
-      api.get('/colors'),
-      api.get('/processes').catch(() => ({ data: [] })),
+      api.get('/customers?all=true'),
+      api.get('/weavers?all=true'),
+      api.get('/qualities?all=true'),
+      api.get('/colors?all=true'),
+      api.get('/processes?all=true').catch(() => ({ data: [] })),
+      api.get('/processes/sub-processes').catch(() => ({ data: [] })),
       api.get('/processes/parameter-catalog').catch(() => ({ data: [] })),
-      api.get('/chemicals').catch(() => ({ data: [] })),
+      api.get('/chemicals?all=true').catch(() => ({ data: [] })),
       api.get('/chemicals/units').catch(() => ({ data: [] })),
     ])
-      .then(([cRes, wRes, qRes, colRes, pRes, paramRes, chemRes, unitRes]: any) => {
-        const activeCustomers = cRes.data.filter((i: any) => i.is_active !== false);
-        const activeWeavers = wRes.data.filter((i: any) => i.is_active !== false);
-        const activeQualities = qRes.data.filter((i: any) => i.is_active !== false);
-        const activeColors = colRes.data.filter((i: any) => i.is_active !== false);
-        const activeProcesses = pRes.data.filter((i: any) => i.is_active !== false);
-        const activeChemicals = Array.isArray(chemRes?.data) ? chemRes.data.filter((i: any) => i.is_active !== false) : [];
+      .then(([cRes, wRes, qRes, colRes, pRes, spRes, paramRes, chemRes, unitRes]: any) => {
+        const getList = (r: any) => (Array.isArray(r?.data) ? r.data : (r?.data?.data || []));
+        const activeCustomers = getList(cRes).filter((i: any) => i.is_active !== false);
+        const activeWeavers = getList(wRes).filter((i: any) => i.is_active !== false);
+        const activeQualities = getList(qRes).filter((i: any) => i.is_active !== false);
+        const activeColors = getList(colRes).filter((i: any) => i.is_active !== false);
+        const activeProcesses = getList(pRes).filter((i: any) => i.is_active !== false);
+        const activeChemicals = getList(chemRes).filter((i: any) => i.is_active !== false);
 
         setCustomers(activeCustomers);
         setWeavers(activeWeavers);
@@ -300,6 +332,10 @@ function NewLabTrialContent() {
         setColors(activeColors);
         setProcesses(activeProcesses);
         setChemicals(activeChemicals);
+
+        if (Array.isArray(spRes?.data) && spRes.data.length > 0) {
+          setSubProcessesMaster(spRes.data);
+        }
 
         if (Array.isArray(unitRes?.data) && unitRes.data.length > 0) {
           const unitNames = unitRes.data.map((u: any) => u.unit_name || u.name || u).filter(Boolean);
@@ -320,6 +356,7 @@ function NewLabTrialContent() {
       .finally(() => setLoadingMasters(false));
   }, []);
 
+
   const handleSaveNewUnit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newUnitName.trim()) {
@@ -337,7 +374,13 @@ function NewLabTrialContent() {
       const createdUnitName = res.data?.unit_name || newUnitName.trim();
       setChemicalUnits((prev) => Array.from(new Set([...prev, createdUnitName])));
 
-      if (targetUnitRowType === 'CHEMICAL' && targetUnitRowIndex !== null && targetUnitRowIndex >= 0) {
+      if (targetSubProcessIndex !== null && targetSubProcessChemIndex !== null) {
+        const updated = [...stepSubProcesses];
+        if (updated[targetSubProcessIndex]?.chemicals?.[targetSubProcessChemIndex]) {
+          updated[targetSubProcessIndex].chemicals![targetSubProcessChemIndex].unit = createdUnitName;
+          setStepSubProcesses(updated);
+        }
+      } else if (targetUnitRowType === 'CHEMICAL' && targetUnitRowIndex !== null && targetUnitRowIndex >= 0) {
         const updated = [...stepChemicals];
         if (updated[targetUnitRowIndex]) {
           updated[targetUnitRowIndex].unit = createdUnitName;
@@ -355,6 +398,8 @@ function NewLabTrialContent() {
       setNewUnitName('');
       setNewUnitDesc('');
       setTargetUnitRowIndex(null);
+      setTargetSubProcessIndex(null);
+      setTargetSubProcessChemIndex(null);
     } catch (err: any) {
       if (err.response?.status === 409) {
         setAddUnitError(err.response.data?.message || `Unit "${newUnitName.trim()}" already exists.`);
@@ -366,6 +411,36 @@ function NewLabTrialContent() {
       }
     } finally {
       setSavingUnit(false);
+    }
+  };
+
+  const handleSaveNewSubProcess = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newSubProcessName.trim()) {
+      setAddSubProcessError('Sub-process name cannot be empty.');
+      return;
+    }
+    setSavingSubProcess(true);
+    setAddSubProcessError('');
+
+    try {
+      const res = await api.post('/processes/sub-processes', {
+        sub_process_name: newSubProcessName.trim(),
+        description: newSubProcessDesc.trim() || undefined,
+      });
+      const created = res.data;
+      setSubProcessesMaster((prev) => [...prev, created]);
+      setShowAddSubProcessModal(false);
+      setNewSubProcessName('');
+      setNewSubProcessDesc('');
+    } catch (err: any) {
+      if (err.response?.status === 409) {
+        setAddSubProcessError(err.response.data?.message || `Sub-process "${newSubProcessName.trim()}" already exists.`);
+      } else {
+        setAddSubProcessError(err.response?.data?.message || 'Failed to save sub-process.');
+      }
+    } finally {
+      setSavingSubProcess(false);
     }
   };
 
@@ -410,6 +485,7 @@ function NewLabTrialContent() {
                 parameters: pParams,
                 chemicals: s.chemicals || [],
                 colors: s.colors || [],
+                sub_processes: s.sub_processes || [],
               };
             });
             setSteps(mappedSteps);
@@ -455,8 +531,10 @@ function NewLabTrialContent() {
                 gsm: s.gsm ? String(s.gsm) : null,
                 glm: s.glm ? String(s.glm) : null,
                 parameters: pParams,
+                technical_parameters: s.technical_parameters || [],
                 chemicals: s.chemicals || [],
                 colors: s.colors || [],
+                sub_processes: s.sub_processes || [],
               };
             });
             setSteps(mappedSteps);
@@ -487,6 +565,9 @@ function NewLabTrialContent() {
       if (restored.editingStepIndex !== undefined) setEditingStepIndex(restored.editingStepIndex);
       if (restored.selectedProcessId !== undefined) setSelectedProcessId(restored.selectedProcessId);
       if (restored.stepParams !== undefined) setStepParams(restored.stepParams);
+      if (restored.stepParamRows !== undefined && Array.isArray(restored.stepParamRows)) {
+        setStepParamRows(restored.stepParamRows);
+      }
       if (restored.stepGsm !== undefined) setStepGsm(restored.stepGsm);
       if (restored.stepGlm !== undefined) setStepGlm(restored.stepGlm);
       if (restored.stepChemicals !== undefined && Array.isArray(restored.stepChemicals)) {
@@ -494,6 +575,9 @@ function NewLabTrialContent() {
       }
       if (restored.stepColors !== undefined && Array.isArray(restored.stepColors)) {
         setStepColors(restored.stepColors);
+      }
+      if (restored.stepSubProcesses !== undefined && Array.isArray(restored.stepSubProcesses)) {
+        setStepSubProcesses(restored.stepSubProcesses);
       }
     }
   }, [fetchMasters]);
@@ -522,6 +606,7 @@ function NewLabTrialContent() {
     stepColors,
     stepGsm,
     stepGlm,
+    stepSubProcesses,
     ...extraState,
   });
 
@@ -531,8 +616,10 @@ function NewLabTrialContent() {
     const initialProcId = processes[0]?.id || '';
     setSelectedProcessId(initialProcId);
     setStepParams({});
+    setStepParamRows([{}]);
     setStepChemicals([]);
     setStepColors([]);
+    setStepSubProcesses([]);
     setStepGsm(null);
     setStepGlm(null);
     setStepModalError('');
@@ -550,7 +637,22 @@ function NewLabTrialContent() {
     if (s.ramp_rate) initialParams['RAMP_RATE'] = String(s.ramp_rate);
     if (s.dwell_time) initialParams['DWELL_TIME'] = String(s.dwell_time);
 
+    let initialRows: Record<string, string>[] = [];
+    if (s.technical_parameters && Array.isArray(s.technical_parameters) && s.technical_parameters.length > 0) {
+      initialRows = s.technical_parameters.map((r) => ({ ...r }));
+    } else if (s.temperature_target || s.ramp_rate || s.dwell_time || (s.parameters && Object.keys(s.parameters).length > 0)) {
+      initialRows = [{
+        ...(s.temperature_target ? { TEMP_TARGET: String(s.temperature_target) } : {}),
+        ...(s.ramp_rate ? { RAMP_RATE: String(s.ramp_rate) } : {}),
+        ...(s.dwell_time ? { DWELL_TIME: String(s.dwell_time) } : {}),
+        ...(s.parameters || {}),
+      }];
+    } else {
+      initialRows = [{}];
+    }
+
     setStepParams(initialParams);
+    setStepParamRows(initialRows);
     setStepGsm(s.gsm || null);
     setStepGlm(s.glm || null);
 
@@ -574,8 +676,83 @@ function NewLabTrialContent() {
         : []
     );
 
+    setStepSubProcesses(
+      s.sub_processes && Array.isArray(s.sub_processes)
+        ? s.sub_processes.map((sp: any, spIdx: number) => ({
+            id: sp.id,
+            sub_process_id: sp.sub_process_id || undefined,
+            sub_process_name: sp.sub_process_name,
+            sequence_no: sp.sequence_no || spIdx + 1,
+            temperature_target: sp.temperature_target ? String(sp.temperature_target) : '',
+            dwell_time: sp.dwell_time ? String(sp.dwell_time) : '',
+            chemicals: sp.chemicals && Array.isArray(sp.chemicals)
+              ? sp.chemicals.map((c: any) => ({
+                  chemical_id: c.chemical_id,
+                  dosage: String(c.dosage || ''),
+                  unit: c.unit || 'g/L',
+                }))
+              : [],
+          }))
+        : []
+    );
+
     setStepModalError('');
     setIsStepModalOpen(true);
+  };
+
+  const handleAddSubProcessTop = (e?: React.MouseEvent) => {
+    if (e) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+    const defaultMaster = subProcessesMaster && subProcessesMaster.length > 0 ? subProcessesMaster[0] : null;
+    const defaultName = defaultMaster?.sub_process_name || 'Cold Wash';
+    const defaultId = defaultMaster?.id || undefined;
+
+    const newSp: SubProcessDraft = {
+      id: `sp-${Date.now()}-${Math.random().toString(36).substring(2, 9)}`,
+      sub_process_name: defaultName,
+      sub_process_id: defaultId,
+      sequence_no: 1,
+      temperature_target: '',
+      dwell_time: '',
+      chemicals: [],
+    };
+
+    setStepSubProcesses((prev) => {
+      const currentList = Array.isArray(prev) ? prev : [];
+      return [newSp, ...currentList].map((item, idx) => ({
+        ...item,
+        sequence_no: idx + 1,
+      }));
+    });
+  };
+
+  const handleAddSubProcessBottom = (e?: React.MouseEvent) => {
+    if (e) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+    const defaultMaster = subProcessesMaster && subProcessesMaster.length > 0 ? subProcessesMaster[0] : null;
+    const defaultName = defaultMaster?.sub_process_name || 'Cold Wash';
+    const defaultId = defaultMaster?.id || undefined;
+
+    setStepSubProcesses((prev) => {
+      const currentList = Array.isArray(prev) ? prev : [];
+      const newSp: SubProcessDraft = {
+        id: `sp-${Date.now()}-${Math.random().toString(36).substring(2, 9)}`,
+        sub_process_name: defaultName,
+        sub_process_id: defaultId,
+        sequence_no: currentList.length + 1,
+        temperature_target: '',
+        dwell_time: '',
+        chemicals: [],
+      };
+      return [...currentList, newSp].map((item, idx) => ({
+        ...item,
+        sequence_no: idx + 1,
+      }));
+    });
   };
 
   // Step Modal save
@@ -677,15 +854,62 @@ function NewLabTrialContent() {
       }
     }
 
-    const tempTarget = applicableParamIds.includes('TEMP_TARGET')
-      ? filteredParams['TEMP_TARGET'] || null
-      : null;
-    const rampRate = applicableParamIds.includes('RAMP_RATE')
-      ? filteredParams['RAMP_RATE'] || null
-      : null;
-    const dwellTime = applicableParamIds.includes('DWELL_TIME')
-      ? filteredParams['DWELL_TIME'] || null
-      : null;
+    // Validate Sub-Processes if any rows added
+    const validatedSubProcesses: SubProcessDraft[] = [];
+    if (stepSubProcesses.length > 0) {
+      for (let i = 0; i < stepSubProcesses.length; i++) {
+        const sp = stepSubProcesses[i];
+        if (!sp.sub_process_name || !sp.sub_process_name.trim()) {
+          setStepModalError(`Please enter or select a name for sub-process #${i + 1}.`);
+          return;
+        }
+
+        const spChems: { chemical_id: string; dosage: string; unit: string }[] = [];
+        if (sp.chemicals && Array.isArray(sp.chemicals)) {
+          for (let j = 0; j < sp.chemicals.length; j++) {
+            const chem = sp.chemicals[j];
+            if (!chem.chemical_id) {
+              setStepModalError(`Please select a chemical for sub-process #${i + 1} (${sp.sub_process_name}) row #${j + 1}.`);
+              return;
+            }
+            const dosageVal = parseFloat(chem.dosage);
+            if (isNaN(dosageVal) || dosageVal <= 0) {
+              setStepModalError(`Chemical dosage in sub-process #${i + 1} (${sp.sub_process_name}) row #${j + 1} must be greater than zero.`);
+              return;
+            }
+            if (!chem.unit || !chem.unit.trim()) {
+              setStepModalError(`Please select a unit for sub-process #${i + 1} (${sp.sub_process_name}) chemical row #${j + 1}.`);
+              return;
+            }
+            spChems.push({
+              chemical_id: chem.chemical_id,
+              dosage: String(dosageVal),
+              unit: chem.unit.trim(),
+            });
+          }
+        }
+
+        validatedSubProcesses.push({
+          id: sp.id,
+          sub_process_id: sp.sub_process_id || undefined,
+          sub_process_name: sp.sub_process_name.trim(),
+          sequence_no: i + 1,
+          temperature_target: sp.temperature_target ? String(sp.temperature_target) : null,
+          dwell_time: sp.dwell_time ? String(sp.dwell_time) : null,
+          chemicals: spChems,
+        });
+      }
+    }
+
+    const cleanedParamRows = stepParamRows.filter((row) =>
+      Object.values(row).some((v) => v !== undefined && String(v).trim() !== '')
+    );
+    const finalParamRows = cleanedParamRows.length > 0 ? cleanedParamRows : [{}];
+
+    const existingStep = editingStepIndex !== null ? steps[editingStepIndex] : null;
+    const tempTarget = existingStep?.temperature_target ?? (finalParamRows[0]?.['TEMP_TARGET'] || filteredParams['TEMP_TARGET'] || null);
+    const rampRate = existingStep?.ramp_rate ?? (finalParamRows[0]?.['RAMP_RATE'] || filteredParams['RAMP_RATE'] || null);
+    const dwellTime = existingStep?.dwell_time ?? (finalParamRows[0]?.['DWELL_TIME'] || filteredParams['DWELL_TIME'] || null);
 
     if (editingStepIndex !== null) {
       // Edit existing step
@@ -703,8 +927,10 @@ function NewLabTrialContent() {
         gsm: validatedGsm,
         glm: validatedGlm,
         parameters: filteredParams,
+        technical_parameters: finalParamRows,
         chemicals: validatedChemicals,
         colors: validatedColors,
+        sub_processes: validatedSubProcesses,
       };
       setSteps(updated);
     } else {
@@ -723,8 +949,10 @@ function NewLabTrialContent() {
         gsm: validatedGsm,
         glm: validatedGlm,
         parameters: filteredParams,
+        technical_parameters: finalParamRows,
         chemicals: validatedChemicals,
         colors: validatedColors,
+        sub_processes: validatedSubProcesses,
       };
       setSteps([...steps, newStepDraft]);
     }
@@ -811,6 +1039,9 @@ function NewLabTrialContent() {
         dwell_time: s.dwell_time || undefined,
         gsm: s.gsm || undefined,
         glm: s.glm || undefined,
+        technical_parameters: s.technical_parameters && Array.isArray(s.technical_parameters) && s.technical_parameters.length > 0
+          ? s.technical_parameters
+          : undefined,
         chemicals: s.chemicals && Array.isArray(s.chemicals) && s.chemicals.length > 0
           ? s.chemicals.map((c: any) => ({
               chemical_id: c.chemical_id,
@@ -823,6 +1054,22 @@ function NewLabTrialContent() {
               color_id: col.color_id,
               dosage: String(col.dosage),
               unit: col.unit,
+            }))
+          : undefined,
+        sub_processes: s.sub_processes && Array.isArray(s.sub_processes) && s.sub_processes.length > 0
+          ? s.sub_processes.map((sp: any, spIdx: number) => ({
+              sub_process_id: sp.sub_process_id || undefined,
+              sub_process_name: sp.sub_process_name.trim(),
+              sequence_no: sp.sequence_no || (spIdx + 1),
+              temperature_target: sp.temperature_target || undefined,
+              dwell_time: sp.dwell_time || undefined,
+              chemicals: sp.chemicals && Array.isArray(sp.chemicals) && sp.chemicals.length > 0
+                ? sp.chemicals.map((c: any) => ({
+                    chemical_id: c.chemical_id,
+                    dosage: String(c.dosage),
+                    unit: c.unit,
+                  }))
+                : undefined,
             }))
           : undefined,
       }));
@@ -1259,34 +1506,60 @@ function NewLabTrialContent() {
                       </div>
                     </div>
 
-                    {/* Dynamic Step Parameters Rendered */}
-                    <div className="p-2.5 bg-white rounded border border-slate-200 text-xs space-y-2">
-                      {configuredScalars.length > 0 ? (
-                        <div className="flex flex-wrap gap-2">
-                          {configuredScalars.map((pId) => {
-                            const def = paramMap[pId] || PARAMETER_MAP[pId] || { name: pId.replace(/_/g, ' '), unit: '' };
-                            const val =
-                              pId === 'TEMP_TARGET'
-                                ? step.temperature_target || step.parameters?.[pId]
-                                : pId === 'RAMP_RATE'
-                                ? step.ramp_rate || step.parameters?.[pId]
-                                : pId === 'DWELL_TIME'
-                                ? step.dwell_time || step.parameters?.[pId]
-                                : step.parameters?.[pId];
-                            return (
-                              <span
-                                key={pId}
-                                className="px-2 py-0.5 rounded bg-slate-50 text-slate-800 border border-slate-200 font-medium text-[11px]"
-                              >
-                                {def.name}: <strong className="text-slate-900">{val}</strong>
-                                {def.unit ? ` ${def.unit}` : ''}
-                              </span>
-                            );
-                          })}
+                    {/* Technical Parameters Table Rendered */}
+                    {(() => {
+                      const stepRows: Record<string, string>[] =
+                        step.technical_parameters && Array.isArray(step.technical_parameters) && step.technical_parameters.length > 0
+                          ? step.technical_parameters
+                          : (step.temperature_target || step.ramp_rate || step.dwell_time || (step.parameters && Object.keys(step.parameters).length > 0))
+                          ? [{
+                              ...(step.temperature_target ? { TEMP_TARGET: String(step.temperature_target) } : {}),
+                              ...(step.ramp_rate ? { RAMP_RATE: String(step.ramp_rate) } : {}),
+                              ...(step.dwell_time ? { DWELL_TIME: String(step.dwell_time) } : {}),
+                              ...(step.parameters || {}),
+                            }]
+                          : [];
+
+                      const paramCols = configuredScalars.length > 0
+                        ? configuredScalars
+                        : ['TEMP_TARGET', 'RAMP_RATE', 'DWELL_TIME'];
+
+                      return stepRows.length > 0 ? (
+                        <div className="overflow-x-auto rounded border border-slate-200 bg-white shadow-2xs">
+                          <table className="w-full text-xs text-left border-collapse">
+                            <thead className="bg-slate-50 text-slate-700 font-semibold border-b border-slate-200 uppercase text-[10px]">
+                              <tr>
+                                <th className="py-1 px-2 w-8 text-center text-slate-400">#</th>
+                                {paramCols.map((pId) => {
+                                  const def = paramMap[pId] || PARAMETER_MAP[pId] || { name: pId.replace(/_/g, ' '), unit: '' };
+                                  return (
+                                    <th key={pId} className="py-1 px-2">
+                                      {def.name}{def.unit ? ` (${def.unit})` : ''}
+                                    </th>
+                                  );
+                                })}
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-100">
+                              {stepRows.map((r, rIdx) => (
+                                <tr key={rIdx} className="hover:bg-slate-50/50">
+                                  <td className="py-1 px-2 text-center font-bold text-slate-400 text-[10px]">{rIdx + 1}</td>
+                                  {paramCols.map((pId) => (
+                                    <td key={pId} className="py-1 px-2 font-mono font-medium text-slate-900 text-[11px]">
+                                      {r[pId] || '-'}
+                                    </td>
+                                  ))}
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
                         </div>
                       ) : (
-                        <span className="text-slate-400 italic">No parameters configured</span>
-                      )}
+                        <div className="p-2 bg-slate-50 rounded border border-slate-200 text-slate-400 italic text-[11px]">
+                          No technical parameters configured
+                        </div>
+                      );
+                    })()}
 
                       {/* Step Colors Summary */}
                       {step.colors && step.colors.length > 0 && (
@@ -1362,10 +1635,48 @@ function NewLabTrialContent() {
                           </div>
                         </div>
                       )}
+
+                      {/* Step Sub-Processes Summary */}
+                      {step.sub_processes && step.sub_processes.length > 0 && (
+                        <div className="p-2.5 bg-slate-50 border border-slate-200 rounded text-xs space-y-2">
+                          <span className="font-bold text-slate-800 uppercase text-[10px] tracking-wider flex items-center gap-1.5">
+                            <span className="w-2 h-2 rounded-full bg-blue-600 inline-block" />
+                            Ordered Sub-Processes ({step.sub_processes.length}):
+                          </span>
+                          <div className="space-y-1.5 pl-2 border-l-2 border-blue-400">
+                            {step.sub_processes.map((sp: any, spIdx: number) => (
+                              <div key={spIdx} className="bg-white p-2 rounded border border-slate-200 space-y-1">
+                                <div className="flex items-center justify-between">
+                                  <span className="font-semibold text-slate-900 text-[11px]">
+                                    {sp.sequence_no || spIdx + 1}. {sp.sub_process_name}
+                                  </span>
+                                  <div className="flex items-center gap-2 text-[10px] text-slate-600 font-mono">
+                                    {sp.temperature_target && <span className="bg-slate-100 px-1.5 py-0.5 rounded">Temp: {sp.temperature_target} °C</span>}
+                                    {sp.dwell_time && <span className="bg-slate-100 px-1.5 py-0.5 rounded">Time: {sp.dwell_time} min</span>}
+                                  </div>
+                                </div>
+                                {sp.chemicals && sp.chemicals.length > 0 && (
+                                  <div className="flex flex-wrap gap-1 pt-0.5">
+                                    {sp.chemicals.map((ch: any, chI: number) => {
+                                      const cObj = chemicals.find((c) => c.id === ch.chemical_id);
+                                      const name = ch.chemical_name || cObj?.chemical_name || 'Chemical';
+                                      return (
+                                        <span key={chI} className="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200 text-[10px] font-medium">
+                                          {name}: <strong className="font-mono font-bold">{ch.dosage} {ch.unit}</strong>
+                                        </span>
+                                      );
+                                    })}
+                                  </div>
+                                )}
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+
                     </div>
-                  </div>
-                );
-              })}
+                  );
+                })}
             </div>
           )}
 
@@ -1484,59 +1795,103 @@ function NewLabTrialContent() {
                 </select>
               </div>
 
-              {/* Dynamic Parameter Inputs based on Selected Process */}
-              {applicableParamIds.length > 0 && (
-                <div className="space-y-4">
-                  <div className="space-y-2.5">
-                    <div className="flex items-center justify-between border-b border-slate-100 pb-1.5">
-                      <span className="text-xs font-bold text-slate-700 uppercase tracking-wider">
-                        Technical Parameters ({applicableParamIds.length})
-                      </span>
+              {/* Technical Parameters — Excel-Like Table */}
+              {(() => {
+                const paramCols = applicableParamIds.length > 0
+                  ? applicableParamIds.filter((p: string) => p !== 'COLOR_COMPOSITION')
+                  : ['TEMP_TARGET', 'RAMP_RATE', 'DWELL_TIME'];
+
+                return (
+                  <div className="p-3.5 rounded-lg border border-slate-300 bg-slate-50/70 space-y-3">
+                    <div className="flex flex-wrap justify-between items-center gap-2">
+                      <div>
+                        <span className="text-xs font-bold uppercase tracking-wider text-slate-800 flex items-center gap-1.5">
+                          <span className="w-2 h-2 rounded-full bg-indigo-600 inline-block" />
+                          Technical Parameters ({paramCols.length} Column{paramCols.length !== 1 ? 's' : ''}, {stepParamRows.length} Row{stepParamRows.length !== 1 ? 's' : ''})
+                        </span>
+                        <p className="text-[11px] text-slate-600">
+                          Excel-like parameter table. Each row represents a condition / stage (e.g. 50–70 °C, 0.5 °C/min, 20 min).
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setStepParamRows([...stepParamRows, {}])}
+                        className="px-2.5 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-semibold shadow-xs transition flex items-center gap-1 cursor-pointer"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>+ Add Row</span>
+                      </button>
                     </div>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      {applicableParamIds.map((paramId) => {
-                        const def = paramMap[paramId] || PARAMETER_MAP[paramId] || {
-                          id: paramId,
-                          name: paramId.replace(/_/g, ' '),
-                          unit: '',
-                          dataType: 'DECIMAL',
-                          description: '',
-                        };
-                        const val = stepParams[paramId] || '';
-
-                        return (
-                          <div key={paramId} className="bg-slate-50/70 p-2.5 rounded-lg border border-slate-200 space-y-1">
-                            <div className="flex justify-between items-baseline">
-                              <label className="block font-semibold text-slate-700 text-xs truncate" title={def.name}>
-                                {def.name}
-                              </label>
-                              {def.unit && (
-                                <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-white text-slate-600 border border-slate-200">
-                                  {def.unit}
-                                </span>
-                              )}
-                            </div>
-                            <input
-                              type={def.dataType === 'TEXT' ? 'text' : 'number'}
-                              step={def.dataType === 'INTEGER' ? '1' : '0.01'}
-                              placeholder={`e.g. value in ${def.unit || 'units'}`}
-                              value={val}
-                              onChange={(e) => setStepParams((prev) => ({ ...prev, [paramId]: e.target.value }))}
-                              className="w-full border border-slate-300 rounded px-2.5 py-1.5 text-sm text-slate-900 bg-white"
-                            />
-                            {def.description && (
-                              <p className="text-[10px] text-slate-400 truncate" title={def.description}>
-                                {def.description}
-                              </p>
-                            )}
-                          </div>
-                        );
-                      })}
+                    <div className="overflow-x-auto rounded-lg border border-slate-200 bg-white shadow-2xs">
+                      <table className="w-full text-xs text-left border-collapse">
+                        <thead className="bg-slate-100/90 text-slate-700 font-bold border-b border-slate-200 uppercase text-[10px] tracking-wider">
+                          <tr>
+                            <th className="py-2 px-2.5 w-10 text-center text-slate-400">#</th>
+                            {paramCols.map((pId) => {
+                              const def = paramMap[pId] || PARAMETER_MAP[pId] || { name: pId.replace(/_/g, ' '), unit: '' };
+                              return (
+                                <th key={pId} className="py-2 px-2.5 min-w-[130px]">
+                                  <div className="flex items-center gap-1">
+                                    <span>{def.name}</span>
+                                    {def.unit && (
+                                      <span className="text-[10px] font-normal font-mono text-slate-500 lowercase">
+                                        ({def.unit})
+                                      </span>
+                                    )}
+                                  </div>
+                                </th>
+                              );
+                            })}
+                            <th className="py-2 px-2 w-10 text-center"></th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100">
+                          {stepParamRows.map((row, rIdx) => (
+                            <tr key={rIdx} className="hover:bg-slate-50/60 transition">
+                              <td className="py-2 px-2.5 text-center font-bold font-mono text-slate-400 text-[11px]">
+                                {rIdx + 1}
+                              </td>
+                              {paramCols.map((pId) => {
+                                const def = paramMap[pId] || PARAMETER_MAP[pId] || { name: pId.replace(/_/g, ' '), unit: '' };
+                                return (
+                                  <td key={pId} className="py-1.5 px-2">
+                                    <input
+                                      type="text"
+                                      value={row[pId] || ''}
+                                      onChange={(e) => {
+                                        const updated = [...stepParamRows];
+                                        updated[rIdx] = { ...updated[rIdx], [pId]: e.target.value };
+                                        setStepParamRows(updated);
+                                      }}
+                                      placeholder={def.unit ? `e.g. 50–70 (${def.unit})` : 'e.g. 50–70 or value'}
+                                      className="w-full border border-slate-300 rounded px-2.5 py-1 text-xs text-slate-900 bg-white font-mono font-medium focus:ring-1 focus:ring-indigo-500 focus:border-indigo-500"
+                                    />
+                                  </td>
+                                );
+                              })}
+                              <td className="py-1.5 px-2 text-center">
+                                <button
+                                  type="button"
+                                  disabled={stepParamRows.length <= 1}
+                                  onClick={() => {
+                                    if (stepParamRows.length <= 1) return;
+                                    setStepParamRows(stepParamRows.filter((_, i) => i !== rIdx));
+                                  }}
+                                  className="p-1 text-slate-400 hover:text-red-600 disabled:opacity-20 rounded hover:bg-red-50 transition cursor-pointer"
+                                  title={stepParamRows.length <= 1 ? "At least one row required" : "Delete row"}
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
                     </div>
                   </div>
-                </div>
-              )}
+                );
+              })()}
 
               {/* Optional Step Colors Section */}
               <div className="p-3.5 rounded-lg border border-purple-200 bg-purple-50/30 space-y-3">
@@ -1842,96 +2197,280 @@ function NewLabTrialContent() {
                 )}
               </div>
 
-              {/* Optional Step GSM & GLM Section */}
-              <div className="p-3.5 rounded-lg border border-blue-200 bg-blue-50/30 space-y-3">
+              {/* Optional Ordered Sub-Processes Section */}
+              <div className="p-3.5 rounded-lg border border-slate-300 bg-slate-50/70 space-y-3">
                 <div className="flex flex-wrap justify-between items-center gap-2">
                   <div>
-                    <span className="text-xs font-bold uppercase tracking-wider text-blue-900">
-                      Target Fabric Weight (Optional)
+                    <span className="text-xs font-bold uppercase tracking-wider text-slate-800 flex items-center gap-1.5">
+                      <span className="w-2 h-2 rounded-full bg-blue-600 inline-block" />
+                      Ordered Sub-Processes (Optional)
                     </span>
-                    <p className="text-[11px] text-blue-700">
-                      Specify step-specific target GSM (g/m²) or GLM (g/m) for this unit operation.
+                    <p className="text-[11px] text-slate-600">
+                      Sequential sub-processes inside this main step (e.g. Cold Wash → Hot Wash → Neutralization → Cold Wash).
                     </p>
                   </div>
                   <div className="flex items-center gap-2">
-                    {stepGsm === null && (
-                      <button
-                        type="button"
-                        onClick={() => setStepGsm('')}
-                        className="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-semibold shadow-xs transition flex items-center gap-1 cursor-pointer"
-                      >
-                        <Plus className="w-3.5 h-3.5" />
-                        <span>+ Add GSM</span>
-                      </button>
-                    )}
-                    {stepGlm === null && (
-                      <button
-                        type="button"
-                        onClick={() => setStepGlm('')}
-                        className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-semibold shadow-xs transition flex items-center gap-1 cursor-pointer"
-                      >
-                        <Plus className="w-3.5 h-3.5" />
-                        <span>+ Add GLM</span>
-                      </button>
-                    )}
+                    <button
+                      type="button"
+                      onClick={() => setShowAddSubProcessModal(true)}
+                      className="px-2.5 py-1.5 bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 rounded-lg text-xs font-semibold shadow-2xs transition flex items-center gap-1 cursor-pointer"
+                      title="Add a new Sub-Process to Master"
+                    >
+                      <Plus className="w-3.5 h-3.5 text-slate-500" />
+                      <span>+ New Master</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleAddSubProcessTop}
+                      className="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-semibold shadow-xs transition flex items-center gap-1 cursor-pointer"
+                      title="Add a sub-process to the beginning"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>+ Add Sub-Process (Top)</span>
+                    </button>
                   </div>
                 </div>
 
-                {(stepGsm !== null || stepGlm !== null) && (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
-                    {stepGsm !== null && (
-                      <div className="flex items-center gap-2 bg-white p-2.5 rounded border border-blue-200">
-                        <div className="flex-1">
-                          <label className="block text-[10px] font-semibold text-slate-600 mb-0.5">
-                            Step GSM (g/m²)
-                          </label>
-                          <input
-                            type="number"
-                            step="0.01"
-                            min="0"
-                            placeholder="e.g. 220.00"
-                            value={stepGsm}
-                            onChange={(e) => setStepGsm(e.target.value)}
-                            className="w-full border border-slate-300 rounded px-2.5 py-1.5 text-xs text-slate-900 bg-white font-mono font-bold"
-                          />
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => setStepGsm(null)}
-                          className="p-1.5 text-red-500 hover:text-red-700 rounded-lg hover:bg-red-50 transition cursor-pointer mt-4"
-                          title="Remove step GSM"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    )}
+                {stepSubProcesses.length > 0 && (
+                  <div className="space-y-3">
+                    {stepSubProcesses.map((sp, spIdx) => (
+                      <div key={sp.id || spIdx} className="bg-white p-3 rounded-lg border border-slate-200 space-y-2.5 shadow-2xs">
+                        <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-2">
+                          <div className="flex items-center gap-2 flex-1">
+                            <span className="w-5 h-5 bg-blue-600 text-white rounded-full flex items-center justify-center text-[11px] font-bold shrink-0">
+                              {spIdx + 1}
+                            </span>
+                            <div className="flex-1 max-w-xs">
+                              <select
+                                value={sp.sub_process_name}
+                                onChange={(e) => {
+                                  const updated = [...stepSubProcesses];
+                                  const match = subProcessesMaster.find((m) => m.sub_process_name === e.target.value);
+                                  updated[spIdx].sub_process_name = e.target.value;
+                                  updated[spIdx].sub_process_id = match?.id || undefined;
+                                  setStepSubProcesses(updated);
+                                }}
+                                className="w-full border border-slate-300 rounded px-2.5 py-1 text-xs bg-white text-slate-900 font-bold"
+                              >
+                                {subProcessesMaster.map((m) => (
+                                  <option key={m.id || m.sub_process_name} value={m.sub_process_name}>
+                                    {m.sub_process_name}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+                          </div>
 
-                    {stepGlm !== null && (
-                      <div className="flex items-center gap-2 bg-white p-2.5 rounded border border-indigo-200">
-                        <div className="flex-1">
-                          <label className="block text-[10px] font-semibold text-slate-600 mb-0.5">
-                            Step GLM (g/m)
-                          </label>
-                          <input
-                            type="number"
-                            step="0.01"
-                            min="0"
-                            placeholder="e.g. 350.00"
-                            value={stepGlm}
-                            onChange={(e) => setStepGlm(e.target.value)}
-                            className="w-full border border-slate-300 rounded px-2.5 py-1.5 text-xs text-slate-900 bg-white font-mono font-bold"
-                          />
+                          <div className="flex items-center gap-1">
+                            <button
+                              type="button"
+                              disabled={spIdx === 0}
+                              onClick={() => {
+                                if (spIdx === 0) return;
+                                const updated = [...stepSubProcesses];
+                                const [moved] = updated.splice(spIdx, 1);
+                                updated.splice(spIdx - 1, 0, moved);
+                                setStepSubProcesses(updated.map((item, idx) => ({ ...item, sequence_no: idx + 1 })));
+                              }}
+                              className="p-1 text-slate-400 hover:text-slate-700 disabled:opacity-20 rounded hover:bg-slate-100 cursor-pointer"
+                              title="Move Up"
+                            >
+                              <ArrowUp className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={spIdx === stepSubProcesses.length - 1}
+                              onClick={() => {
+                                if (spIdx === stepSubProcesses.length - 1) return;
+                                const updated = [...stepSubProcesses];
+                                const [moved] = updated.splice(spIdx, 1);
+                                updated.splice(spIdx + 1, 0, moved);
+                                setStepSubProcesses(updated.map((item, idx) => ({ ...item, sequence_no: idx + 1 })));
+                              }}
+                              className="p-1 text-slate-400 hover:text-slate-700 disabled:opacity-20 rounded hover:bg-slate-100 cursor-pointer"
+                              title="Move Down"
+                            >
+                              <ArrowDown className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const updated = stepSubProcesses.filter((_, i) => i !== spIdx);
+                                setStepSubProcesses(updated.map((item, idx) => ({ ...item, sequence_no: idx + 1 })));
+                              }}
+                              className="p-1 text-red-500 hover:text-red-700 rounded hover:bg-red-50 ml-1 cursor-pointer"
+                              title="Delete Sub-Process instance"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => setStepGlm(null)}
-                          className="p-1.5 text-red-500 hover:text-red-700 rounded-lg hover:bg-red-50 transition cursor-pointer mt-4"
-                          title="Remove step GLM"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
+
+                        {/* Parameters: Temp & Time */}
+                        <div className="grid grid-cols-2 gap-3">
+                          <div>
+                            <label className="block text-[10px] font-semibold text-slate-600 mb-0.5">
+                              Temperature (°C)
+                            </label>
+                            <input
+                              type="number"
+                              step="0.1"
+                              placeholder="e.g. 50"
+                              value={sp.temperature_target || ''}
+                              onChange={(e) => {
+                                const updated = [...stepSubProcesses];
+                                updated[spIdx].temperature_target = e.target.value;
+                                setStepSubProcesses(updated);
+                              }}
+                              className="w-full border border-slate-300 rounded px-2 py-1 text-xs text-slate-900 bg-white"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[10px] font-semibold text-slate-600 mb-0.5">
+                              Dwell Time (min)
+                            </label>
+                            <input
+                              type="number"
+                              step="0.1"
+                              placeholder="e.g. 15"
+                              value={sp.dwell_time || ''}
+                              onChange={(e) => {
+                                const updated = [...stepSubProcesses];
+                                updated[spIdx].dwell_time = e.target.value;
+                                setStepSubProcesses(updated);
+                              }}
+                              className="w-full border border-slate-300 rounded px-2 py-1 text-xs text-slate-900 bg-white"
+                            />
+                          </div>
+                        </div>
+
+                        {/* Sub-Process Independent Chemicals */}
+                        <div className="pt-1 space-y-1.5">
+                          <div className="flex items-center justify-between">
+                            <span className="text-[11px] font-bold text-emerald-900 uppercase tracking-wide">
+                              Chemicals ({sp.chemicals?.length || 0})
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const updated = [...stepSubProcesses];
+                                const currentChems = updated[spIdx].chemicals || [];
+                                updated[spIdx].chemicals = [
+                                  ...currentChems,
+                                  { chemical_id: chemicals[0]?.id || '', dosage: '', unit: 'g/L' },
+                                ];
+                                setStepSubProcesses(updated);
+                              }}
+                              className="text-[11px] font-semibold text-emerald-700 hover:text-emerald-900 hover:underline flex items-center gap-0.5 cursor-pointer"
+                            >
+                              <Plus className="w-3 h-3" />
+                              <span>+ Add Chemical</span>
+                            </button>
+                          </div>
+
+                          {sp.chemicals && sp.chemicals.length > 0 && (
+                            <div className="space-y-1.5 bg-emerald-50/50 p-2 rounded border border-emerald-100">
+                              {sp.chemicals.map((cRow, cI) => (
+                                <div key={cI} className="flex items-center gap-1.5 bg-white p-1.5 rounded border border-emerald-200">
+                                  <div className="flex-1">
+                                    <select
+                                      value={cRow.chemical_id}
+                                      onChange={(e) => {
+                                        const updated = [...stepSubProcesses];
+                                        updated[spIdx].chemicals![cI].chemical_id = e.target.value;
+                                        setStepSubProcesses(updated);
+                                      }}
+                                      className="w-full border border-slate-300 rounded px-2 py-1 text-xs bg-white text-slate-900 font-medium"
+                                    >
+                                      <option value="">-- Select Chemical --</option>
+                                      {chemicals.map((c) => (
+                                        <option key={c.id} value={c.id}>
+                                          {c.chemical_name} {c.chemical_code ? `(${c.chemical_code})` : ''}
+                                        </option>
+                                      ))}
+                                    </select>
+                                  </div>
+
+                                  <div className="w-20">
+                                    <input
+                                      type="number"
+                                      step="0.001"
+                                      min="0.001"
+                                      placeholder="Dosage"
+                                      value={cRow.dosage}
+                                      onChange={(e) => {
+                                        const updated = [...stepSubProcesses];
+                                        updated[spIdx].chemicals![cI].dosage = e.target.value;
+                                        setStepSubProcesses(updated);
+                                      }}
+                                      className="w-full border border-slate-300 rounded px-2 py-1 text-xs text-slate-900 bg-white font-mono text-right font-bold"
+                                    />
+                                  </div>
+
+                                  <div className="w-24">
+                                    <select
+                                      value={cRow.unit}
+                                      onChange={(e) => {
+                                        if (e.target.value === '__ADD_NEW_UNIT__') {
+                                          setTargetUnitRowType('CHEMICAL');
+                                          setTargetUnitRowIndex(null);
+                                          setTargetSubProcessIndex(spIdx);
+                                          setTargetSubProcessChemIndex(cI);
+                                          setAddUnitError('');
+                                          setNewUnitName('');
+                                          setNewUnitDesc('');
+                                          setShowAddUnitModal(true);
+                                          return;
+                                        }
+                                        const updated = [...stepSubProcesses];
+                                        updated[spIdx].chemicals![cI].unit = e.target.value;
+                                        setStepSubProcesses(updated);
+                                      }}
+                                      className="w-full border border-slate-300 rounded px-1.5 py-1 text-xs bg-white text-slate-900 font-medium"
+                                    >
+                                      {chemicalUnits.map((u) => (
+                                        <option key={u} value={u}>
+                                          {u}
+                                        </option>
+                                      ))}
+                                      <option value="__ADD_NEW_UNIT__" className="text-emerald-700 font-semibold">
+                                        + Add Unit
+                                      </option>
+                                    </select>
+                                  </div>
+
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      const updated = [...stepSubProcesses];
+                                      updated[spIdx].chemicals = updated[spIdx].chemicals!.filter((_, i) => i !== cI);
+                                      setStepSubProcesses(updated);
+                                    }}
+                                    className="p-1 text-red-500 hover:text-red-700 rounded hover:bg-red-50 cursor-pointer"
+                                    title="Remove chemical"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
                       </div>
-                    )}
+                    ))}
+
+                    {/* Bottom Add Sub-Process Button */}
+                    <div className="flex justify-end pt-1">
+                      <button
+                        type="button"
+                        onClick={handleAddSubProcessBottom}
+                        className="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-semibold shadow-xs transition flex items-center gap-1 cursor-pointer"
+                        title="Add a sub-process to the end"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>+ Add Sub-Process</span>
+                      </button>
+                    </div>
                   </div>
                 )}
               </div>
@@ -1973,6 +2512,8 @@ function NewLabTrialContent() {
                   setNewUnitDesc('');
                   setAddUnitError('');
                   setTargetUnitRowIndex(null);
+                  setTargetSubProcessIndex(null);
+                  setTargetSubProcessChemIndex(null);
                 }}
                 className="text-slate-400 hover:text-slate-600 p-1 rounded-lg hover:bg-slate-100 transition"
               >
@@ -2028,6 +2569,8 @@ function NewLabTrialContent() {
                     setNewUnitDesc('');
                     setAddUnitError('');
                     setTargetUnitRowIndex(null);
+                    setTargetSubProcessIndex(null);
+                    setTargetSubProcessChemIndex(null);
                   }}
                   className="px-4 py-2 bg-white hover:bg-slate-50 text-slate-700 font-semibold rounded-lg border border-slate-300 text-xs sm:text-sm transition"
                 >
@@ -2045,6 +2588,92 @@ function NewLabTrialContent() {
           </div>
         </div>
       )}
+
+      {/* Modal: Add New Master Sub-Process */}
+      {showAddSubProcessModal && (
+        <div className="fixed inset-0 z-60 flex items-center justify-center bg-black/50 backdrop-blur-xs p-4 animate-in fade-in duration-150">
+          <div className="bg-white rounded-xl shadow-2xl border border-slate-200 max-w-md w-full p-6 animate-in zoom-in-95 duration-150">
+            <div className="flex justify-between items-center mb-4 border-b pb-3">
+              <h2 className="text-lg font-bold text-slate-900">New Sub-Process Master</h2>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowAddSubProcessModal(false);
+                  setNewSubProcessName('');
+                  setNewSubProcessDesc('');
+                  setAddSubProcessError('');
+                }}
+                className="text-slate-400 hover:text-slate-600 p-1 rounded-lg hover:bg-slate-100 transition"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {addSubProcessError && (
+              <div className="mb-4 p-3 bg-red-50 border border-red-200 text-red-700 text-xs rounded-lg font-medium">
+                {addSubProcessError}
+              </div>
+            )}
+
+            <form onSubmit={handleSaveNewSubProcess} className="space-y-4 text-xs">
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">
+                  Sub-Process Name *
+                </label>
+                <input
+                  type="text"
+                  value={newSubProcessName}
+                  onChange={(e) => setNewSubProcessName(e.target.value)}
+                  placeholder="e.g. Acid Wash, Softening, Bio-Polishing"
+                  autoFocus
+                  required
+                  maxLength={128}
+                  className="w-full border border-slate-300 text-slate-900 bg-white rounded-lg p-2.5 text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 shadow-xs"
+                />
+                <p className="text-[11px] text-slate-500 mt-1">
+                  Adds a reusable sub-process definition selectable in all trials and recipes.
+                </p>
+              </div>
+
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">
+                  Description (Optional)
+                </label>
+                <input
+                  type="text"
+                  value={newSubProcessDesc}
+                  onChange={(e) => setNewSubProcessDesc(e.target.value)}
+                  placeholder="e.g. Standard intermediate acid neutralization wash"
+                  className="w-full border border-slate-300 text-slate-900 bg-white rounded-lg p-2.5 text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 shadow-xs"
+                />
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowAddSubProcessModal(false);
+                    setNewSubProcessName('');
+                    setNewSubProcessDesc('');
+                    setAddSubProcessError('');
+                  }}
+                  className="px-4 py-2 bg-white hover:bg-slate-50 text-slate-700 font-semibold rounded-lg border border-slate-300 text-xs sm:text-sm transition"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingSubProcess || !newSubProcessName.trim()}
+                  className="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-lg text-xs sm:text-sm shadow-xs transition disabled:opacity-50"
+                >
+                  {savingSubProcess ? 'Saving...' : 'Save Sub-Process'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
     </div>
   );
 }

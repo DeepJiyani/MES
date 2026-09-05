@@ -2,10 +2,12 @@ import { Injectable, Inject, NotFoundException, ConflictException, BadRequestExc
 import { DRIZZLE } from '../drizzle/drizzle.module';
 import { PostgresJsDatabase } from 'drizzle-orm/postgres-js';
 import * as schema from '../drizzle/schema/masters.schema';
-import { eq, sql } from 'drizzle-orm';
+import { eq, sql, and, desc } from 'drizzle-orm';
 import { CreateWeaverDto } from './dto/create-weaver.dto';
 import { UpdateWeaverDto } from './dto/update-weaver.dto';
 import { AuditService } from '../audit/audit.service';
+import { PaginationQueryDto } from '../common/dto/pagination.dto';
+import { getPaginationParams, buildPaginatedResult } from '../common/utils/pagination.util';
 
 import * as inwardSchema from '../drizzle/schema/inward.schema';
 import * as recipesSchema from '../drizzle/schema/recipes.schema';
@@ -94,8 +96,49 @@ export class WeaversService implements OnModuleInit {
     });
   }
 
-  async findAll() {
-    return this.db.select().from(schema.weavers);
+  async findAll(query?: PaginationQueryDto) {
+    if (query?.all === 'true' || query?.all === true) {
+      return this.db.select().from(schema.weavers).orderBy(schema.weavers.weaver_name);
+    }
+
+    const { page, pageSize, offset } = getPaginationParams(query);
+    const conditions: any[] = [];
+
+    if (query?.status === 'ACTIVE') {
+      conditions.push(eq(schema.weavers.is_active, true));
+    } else if (query?.status === 'DEACTIVATED') {
+      conditions.push(eq(schema.weavers.is_active, false));
+    }
+
+    if (query?.search && query.search.trim()) {
+      const s = `%${query.search.trim().toLowerCase()}%`;
+      conditions.push(
+        sql`(
+          LOWER(${schema.weavers.weaver_code}) LIKE ${s} OR
+          LOWER(${schema.weavers.weaver_name}) LIKE ${s} OR
+          LOWER(COALESCE(${schema.weavers.city_cluster}, '')) LIKE ${s} OR
+          LOWER(COALESCE(${schema.weavers.loom_type}, '')) LIKE ${s}
+        )`
+      );
+    }
+
+    const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
+
+    const [countRes] = await this.db
+      .select({ count: sql<number>`count(*)::int` })
+      .from(schema.weavers)
+      .where(whereClause);
+    const total = Number(countRes?.count || 0);
+
+    const rows = await this.db
+      .select()
+      .from(schema.weavers)
+      .where(whereClause)
+      .orderBy(desc(schema.weavers.created_at), desc(schema.weavers.id))
+      .limit(pageSize)
+      .offset(offset);
+
+    return buildPaginatedResult(rows, total, page, pageSize);
   }
 
   async findOne(id: string) {

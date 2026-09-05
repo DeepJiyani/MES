@@ -1,10 +1,11 @@
-import { Controller, Post, Body, UseGuards, Get } from '@nestjs/common';
+import { Controller, Post, Body, UseGuards, Get, Query } from '@nestjs/common';
 import { StoreService } from './store.service';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
 import { Roles } from '../common/decorators/roles.decorator';
 import { CurrentUser } from '../auth/current-user.decorator';
 import { RequestChemicalDto, FulfillChemicalDto } from './dto/store.dto';
+import { StoreTransactionsQueryDto } from './dto/store-transactions-query.dto';
 
 @Controller('store')
 @UseGuards(JwtAuthGuard, RolesGuard)
@@ -19,8 +20,8 @@ export class StoreController {
 
   @Get('transactions')
   @Roles('MILL_MASTER', 'PRODUCTION_PLANNER', 'MACHINE_OPERATOR', 'LAB_ASSISTANT', 'GATE_CLERK')
-  async getTransactions() {
-    return this.storeService.getTransactions();
+  async getTransactions(@Query() query: StoreTransactionsQueryDto) {
+    return this.storeService.getTransactions(query);
   }
 
   @Post('request')

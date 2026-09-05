@@ -1,5 +1,6 @@
-import { pgTable, uuid, varchar, integer, numeric, timestamp } from 'drizzle-orm/pg-core';
-import { customers, weavers, qualities, colors, processes } from './masters.schema';
+import { pgTable, uuid, varchar, integer, numeric, timestamp, jsonb } from 'drizzle-orm/pg-core';
+import { sql } from 'drizzle-orm';
+import { customers, weavers, qualities, colors, processes, sub_processes } from './masters.schema';
 import { users } from './security.schema';
 import { lab_trials } from './lab.schema';
 import { chemicals } from './chemicals.schema';
@@ -30,6 +31,7 @@ export const recipe_steps = pgTable('recipe_steps', {
   dwell_time: numeric('dwell_time', { precision: 10, scale: 2 }),
   gsm: numeric('gsm', { precision: 10, scale: 2 }),
   glm: numeric('glm', { precision: 10, scale: 2 }),
+  technical_parameters: jsonb('technical_parameters').$type<Record<string, string>[]>().default(sql`'[]'::jsonb`),
   lab_trial_id: uuid('lab_trial_id').references(() => lab_trials.id),
 });
 
@@ -48,3 +50,28 @@ export const recipe_colors = pgTable('recipe_colors', {
   dosage: numeric('dosage', { precision: 12, scale: 3 }).notNull(),
   unit: varchar('unit', { length: 32 }).notNull(),
 });
+
+export const recipe_step_sub_processes = pgTable('recipe_step_sub_processes', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  recipe_step_id: uuid('recipe_step_id').references(() => recipe_steps.id, { onDelete: 'cascade' }).notNull(),
+  sub_process_id: uuid('sub_process_id').references(() => sub_processes.id),
+  sub_process_name: varchar('sub_process_name', { length: 128 }).notNull(),
+  sequence_no: integer('sequence_no').notNull(),
+  temperature_target: numeric('temperature_target', { precision: 8, scale: 2 }),
+  dwell_time: numeric('dwell_time', { precision: 10, scale: 2 }),
+  created_at: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updated_at: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const recipe_step_sub_process_chemicals = pgTable('recipe_step_sub_process_chemicals', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  sub_process_step_id: uuid('sub_process_step_id').references(() => recipe_step_sub_processes.id, { onDelete: 'cascade' }).notNull(),
+  chemical_id: uuid('chemical_id').references(() => chemicals.id).notNull(),
+  dosage: numeric('dosage', { precision: 12, scale: 3 }).notNull(),
+  unit: varchar('unit', { length: 32 }).notNull(),
+  created_at: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const recipeStepSubProcesses = recipe_step_sub_processes;
+export const recipeStepSubProcessChemicals = recipe_step_sub_process_chemicals;
+

@@ -76,16 +76,17 @@ function NewProgramContent() {
 
   const loadInitialData = useCallback(() => {
     Promise.all([
-      api.get('/customers').catch(() => ({ data: [] })),
-      api.get('/weavers').catch(() => ({ data: [] })),
-      api.get('/qualities').catch(() => ({ data: [] })),
-      api.get('/recipes').catch(() => ({ data: [] })),
+      api.get('/customers?all=true').catch(() => ({ data: [] })),
+      api.get('/weavers?all=true').catch(() => ({ data: [] })),
+      api.get('/qualities?all=true').catch(() => ({ data: [] })),
+      api.get('/recipes?all=true').catch(() => ({ data: [] })),
     ])
       .then(([cRes, wRes, qRes, rRes]: any) => {
-        setCustomers((cRes.data || []).filter((c: any) => c.is_active !== false));
-        setWeavers((wRes.data || []).filter((w: any) => w.is_active !== false));
-        setQualities((qRes.data || []).filter((q: any) => q.is_active !== false));
-        setRecipes(rRes.data || []);
+        const getList = (r: any) => (Array.isArray(r?.data) ? r.data : (r?.data?.data || []));
+        setCustomers(getList(cRes).filter((c: any) => c.is_active !== false));
+        setWeavers(getList(wRes).filter((w: any) => w.is_active !== false));
+        setQualities(getList(qRes).filter((q: any) => q.is_active !== false));
+        setRecipes(getList(rRes));
       })
       .catch(console.error);
   }, []);
@@ -93,6 +94,32 @@ function NewProgramContent() {
   useEffect(() => {
     loadInitialData();
   }, [loadInitialData]);
+
+  // Dynamic Fabric Quality Filtering:
+  // - If Customer is selected: show all GLOBAL qualities + CUSTOMER_SPECIFIC qualities assigned to this customer.
+  // - If no Customer is selected: show only GLOBAL qualities.
+  const filteredQualities = useMemo(() => {
+    return qualities.filter((q: any) => {
+      if (!customerId) {
+        return q.customer_scope !== 'CUSTOMER_SPECIFIC';
+      }
+      if (q.customer_scope === 'CUSTOMER_SPECIFIC') {
+        const assignedIds = Array.isArray(q.customer_ids) ? q.customer_ids : [];
+        return assignedIds.includes(customerId);
+      }
+      return true; // GLOBAL
+    });
+  }, [qualities, customerId]);
+
+  // Clear selected quality if it is no longer available for the newly selected customer
+  useEffect(() => {
+    if (qualityId) {
+      const isValid = filteredQualities.some((q: any) => q.id === qualityId);
+      if (!isValid) {
+        setQualityId('');
+      }
+    }
+  }, [filteredQualities, qualityId]);
 
   // Fetch lots dynamically when Customer + Quality + optional Weaver change
   useEffect(() => {
@@ -110,10 +137,11 @@ function NewProgramContent() {
         customer_id: customerId,
         quality_id: qualityId,
         weaver_id: weaverId || undefined,
+        all: 'true',
       },
     })
       .then((res) => {
-        const rawLots: any[] = res.data || [];
+        const rawLots: any[] = Array.isArray(res.data) ? res.data : (res.data?.data || []);
         const selectableLots: any[] = [];
         for (const lot of rawLots) {
           if (lot.children && lot.children.length > 0) {
@@ -273,7 +301,7 @@ function NewProgramContent() {
 
     const rollsCount = parseInt(formData.number_of_rolls, 10);
     if (isNaN(rollsCount) || rollsCount <= 0) {
-      setError('Please enter a valid positive number of rolls to use.');
+      setError('Please enter a valid positive number of rolls/Takas to use.');
       return;
     }
 
@@ -401,9 +429,9 @@ function NewProgramContent() {
             onChange={(e) => setQualityId(e.target.value)}
           >
             <option value="">Select a fabric quality...</option>
-            {qualities.map((q: any) => (
+            {filteredQualities.map((q: any) => (
               <option key={q.id} value={q.id}>
-                {q.quality_name} ({q.quality_code})
+                {q.quality_name} ({q.quality_code}){q.customer_scope === 'CUSTOMER_SPECIFIC' ? ' [Customer Specific]' : ''}
               </option>
             ))}
           </select>
@@ -418,7 +446,7 @@ function NewProgramContent() {
               allowedRoles={['MILL_MASTER', 'GATE_CLERK']}
             />
           </div>
-          <select 
+          <select
             required
             disabled={!customerId || !qualityId || loadingLots}
             className="w-full border border-slate-300 rounded p-2 text-slate-900 bg-white disabled:opacity-50 disabled:bg-slate-50"
@@ -511,7 +539,7 @@ function NewProgramContent() {
               label="+ Add New (Lab Trial)"
             />
           </div>
-          <select 
+          <select
             required
             disabled={!customerId || !qualityId}
             className="w-full border border-slate-300 rounded p-2 text-slate-900 bg-white disabled:opacity-50 disabled:bg-slate-50"
@@ -544,10 +572,10 @@ function NewProgramContent() {
           ) : null}
         </div>
 
-        {/* Number of Rolls to Use + MAX Button */}
+        {/* Number of Rolls/Takas to Use + MAX Button */}
         <div>
           <div className="flex justify-between items-center mb-1">
-            <label className="block text-sm font-medium text-slate-700">Number of Rolls to Use *</label>
+            <label className="block text-sm font-medium text-slate-700">Number of Rolls/Takas to Use *</label>
             {availableRollsData && (
               <button
                 type="button"
@@ -560,7 +588,7 @@ function NewProgramContent() {
               </button>
             )}
           </div>
-          <input 
+          <input
             type="number"
             step="1"
             min="1"
@@ -586,7 +614,7 @@ function NewProgramContent() {
               </span>
             )}
           </div>
-          <input 
+          <input
             type="number"
             step="0.001"
             min="0.001"
@@ -605,7 +633,7 @@ function NewProgramContent() {
         {/* Expected Completion Date */}
         <div>
           <label className="block text-sm font-medium mb-1 text-slate-700">Expected Completion Date *</label>
-          <input 
+          <input
             type="datetime-local"
             required
             className="w-full border border-slate-300 rounded p-2 text-slate-900 bg-white"
@@ -617,7 +645,7 @@ function NewProgramContent() {
         {/* Priority */}
         <div>
           <label className="block text-sm font-medium mb-1 text-slate-700">Priority (Higher = Sooner)</label>
-          <input 
+          <input
             type="number"
             className="w-full border border-slate-300 rounded p-2 text-slate-900 bg-white"
             value={formData.priority}
@@ -625,7 +653,7 @@ function NewProgramContent() {
           />
         </div>
 
-        <button 
+        <button
           type="submit"
           disabled={submitting || !customerId || !qualityId || !formData.meters_used || (availableRollsData !== null && availableRollsData.available_rolls < 1)}
           className="w-full bg-blue-600 text-white font-bold p-3 rounded hover:bg-blue-700 transition disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"

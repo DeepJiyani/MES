@@ -1,10 +1,12 @@
 import { Injectable, Inject, NotFoundException, ConflictException, UnprocessableEntityException } from '@nestjs/common';
 import { DRIZZLE } from '../drizzle/drizzle.module';
 import { PostgresJsDatabase } from 'drizzle-orm/postgres-js';
-import { eq, and, sql, gte, lte } from 'drizzle-orm';
+import { eq, and, sql, gte, lte, desc } from 'drizzle-orm';
 import { AuditService } from '../audit/audit.service';
 import * as hrSchema from '../drizzle/schema/hr.schema';
 import { CalculatePayrollDto, CalculateAllPayrollDto, UpdatePayrollStatusDto } from './dto/payroll.dto';
+import { PayrollQueryDto } from './dto/payroll-query.dto';
+import { getPaginationParams, buildPaginatedResult } from '../common/utils/pagination.util';
 
 type Schema = typeof hrSchema;
 
@@ -189,13 +191,56 @@ export class PayrollService {
     });
   }
 
-  async getPayrollRecords(payrollMonth?: string, status?: string) {
+  async getPayrollRecords(queryOrMonth?: PayrollQueryDto | string, status?: string) {
+    const query: PayrollQueryDto = typeof queryOrMonth === 'string'
+      ? { payroll_month: queryOrMonth, status, all: 'true' }
+      : queryOrMonth || {};
+
+    if (query?.all === 'true' || query?.all === true) {
+      const conditions: any[] = [];
+      if (query.payroll_month && query.payroll_month !== 'ALL') conditions.push(eq(hrSchema.payroll.payroll_month, query.payroll_month));
+      if (query.status && query.status !== 'ALL') conditions.push(eq(hrSchema.payroll.status, query.status));
+      const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
+      return this.db.select().from(hrSchema.payroll).where(whereClause).orderBy(desc(hrSchema.payroll.created_at));
+    }
+
+    const { page, pageSize, offset } = getPaginationParams(query);
     const conditions: any[] = [];
-    if (payrollMonth) conditions.push(eq(hrSchema.payroll.payroll_month, payrollMonth));
-    if (status) conditions.push(eq(hrSchema.payroll.status, status));
+
+    if (query.payroll_month && query.payroll_month !== 'ALL') {
+      conditions.push(eq(hrSchema.payroll.payroll_month, query.payroll_month));
+    }
+    if (query.status && query.status !== 'ALL') {
+      conditions.push(eq(hrSchema.payroll.status, query.status));
+    }
+    if (query?.search && query.search.trim()) {
+      const s = `%${query.search.trim().toLowerCase()}%`;
+      conditions.push(
+        sql`${hrSchema.payroll.employee_id} IN (
+          SELECT id FROM employees
+          WHERE LOWER(employee_code) LIKE ${s}
+             OR LOWER(full_name) LIKE ${s}
+        )`
+      );
+    }
 
     const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
-    return this.db.select().from(hrSchema.payroll).where(whereClause);
+
+    const [countRes] = await this.db
+      .select({ count: sql<number>`count(*)::int` })
+      .from(hrSchema.payroll)
+      .where(whereClause);
+    const total = Number(countRes?.count || 0);
+
+    const rows = await this.db
+      .select()
+      .from(hrSchema.payroll)
+      .where(whereClause)
+      .orderBy(desc(hrSchema.payroll.created_at), desc(hrSchema.payroll.id))
+      .limit(pageSize)
+      .offset(offset);
+
+    return buildPaginatedResult(rows, total, page, pageSize);
   }
 
   async getPayrollById(id: string) {

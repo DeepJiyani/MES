@@ -1,8 +1,9 @@
-import { Controller, Get, Post, Body, Put, Patch, Delete, Param, UseGuards } from '@nestjs/common';
+import { Controller, Get, Post, Body, Put, Patch, Delete, Param, Query, UseGuards } from '@nestjs/common';
 import { QualitysService } from './qualities.service';
 import { CreateQualityDto } from './dto/create-quality.dto';
 import { UpdateQualityDto } from './dto/update-quality.dto';
 import { CreateFabricTypeDto } from './dto/create-fabric-type.dto';
+import { QualitiesQueryDto } from './dto/qualities-query.dto';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
 import { Roles } from '../common/decorators/roles.decorator';
@@ -33,8 +34,8 @@ export class QualitysController {
 
   @Get('qualities')
   @Roles('MILL_MASTER', 'GATE_CLERK', 'LAB_ASSISTANT', 'PRODUCTION_PLANNER', 'DISPATCH_BILLING', 'HR_ADMIN')
-  findAll() {
-    return this.service.findAll();
+  findAll(@Query() query: QualitiesQueryDto) {
+    return this.service.findAll(query);
   }
 
   @Get('qualities/:id')

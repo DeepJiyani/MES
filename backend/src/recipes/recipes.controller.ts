@@ -1,4 +1,4 @@
-import { Controller, Get, Post, Body, Param, Patch, Delete, UseGuards } from '@nestjs/common';
+import { Controller, Get, Post, Body, Param, Query, Patch, Delete, UseGuards } from '@nestjs/common';
 import { RecipesService } from './recipes.service';
 import { ApproveTrialDto } from './dto/approve-trial.dto';
 import { RejectTrialDto } from './dto/reject-trial.dto';
@@ -7,6 +7,7 @@ import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
 import { Roles } from '../common/decorators/roles.decorator';
 import { CurrentUser } from '../auth/current-user.decorator';
+import { PaginationQueryDto } from '../common/dto/pagination.dto';
 
 @UseGuards(JwtAuthGuard, RolesGuard)
 @Controller()
@@ -27,8 +28,8 @@ export class RecipesController {
 
   @Get('recipes')
   @Roles('MILL_MASTER', 'LAB_ASSISTANT', 'PRODUCTION_PLANNER', 'MACHINE_OPERATOR', 'DISPATCH_BILLING')
-  findAllRecipes() {
-    return this.service.findAllRecipes();
+  findAllRecipes(@Query() query: PaginationQueryDto) {
+    return this.service.findAllRecipes(query);
   }
 
   @Get('recipes/:id')

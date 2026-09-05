@@ -232,7 +232,7 @@ function NewWeaverContent() {
 
         <div>
           <div className="flex justify-between items-center mb-1">
-            <label className="block text-sm font-medium text-slate-700 capitalize">loom type *</label>
+            <label className="block text-sm font-medium text-slate-700 capitalize">loom type</label>
             <AddNewButton
               onAddNew={() => {
                 setNewLoomTypeError('');
@@ -249,7 +249,6 @@ function NewWeaverContent() {
             value={formData.loom_type || ''}
             onChange={handleChange}
             className="w-full border border-slate-300 text-slate-900 bg-white rounded-lg p-2.5 text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
-            required
           >
             <option value="">-- Select loom type --</option>
             {loomTypes.map((lt) => (
@@ -261,7 +260,7 @@ function NewWeaverContent() {
         </div>
 
         <div>
-          <label className="block text-sm font-medium text-slate-700 mb-1 capitalize">city cluster *</label>
+          <label className="block text-sm font-medium text-slate-700 mb-1 capitalize">city cluster</label>
           <input
             type="text"
             name="city_cluster"
@@ -269,7 +268,6 @@ function NewWeaverContent() {
             onChange={handleChange}
             placeholder="e.g. Surat, Bhiwandi, Ichalkaranji"
             className="w-full border border-slate-300 text-slate-900 bg-white rounded-lg p-2.5 text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
-            required
           />
         </div>
 

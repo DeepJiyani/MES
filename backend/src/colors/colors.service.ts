@@ -2,10 +2,12 @@ import { Injectable, Inject, NotFoundException, ConflictException, OnModuleInit 
 import { DRIZZLE } from '../drizzle/drizzle.module';
 import { PostgresJsDatabase } from 'drizzle-orm/postgres-js';
 import * as schema from '../drizzle/schema/masters.schema';
-import { eq, sql } from 'drizzle-orm';
+import { eq, sql, and, desc } from 'drizzle-orm';
 import { CreateColorDto } from './dto/create-color.dto';
 import { UpdateColorDto } from './dto/update-color.dto';
 import { AuditService } from '../audit/audit.service';
+import { PaginationQueryDto } from '../common/dto/pagination.dto';
+import { getPaginationParams, buildPaginatedResult } from '../common/utils/pagination.util';
 
 import * as inwardSchema from '../drizzle/schema/inward.schema';
 import * as recipesSchema from '../drizzle/schema/recipes.schema';
@@ -21,6 +23,8 @@ export class ColorsService implements OnModuleInit {
   async onModuleInit() {
     try {
       await this.db.execute(sql`CREATE SEQUENCE IF NOT EXISTS color_code_seq START WITH 1 INCREMENT BY 1;`);
+      await this.db.execute(sql`ALTER TABLE colors ADD COLUMN IF NOT EXISTS color_group varchar(64);`);
+      await this.db.execute(sql`ALTER TABLE colors ADD COLUMN IF NOT EXISTS unit varchar(32) DEFAULT 'KG';`);
     } catch (err) {
       console.error('Failed to initialize color_code_seq:', err);
     }
@@ -38,6 +42,8 @@ export class ColorsService implements OnModuleInit {
         const payload = {
           ...createDto,
           color_code: code,
+          color_group: createDto.color_group?.trim() || null,
+          unit: createDto.unit?.trim() || 'KG',
         };
 
         const result = await tx.insert(schema.colors).values(payload as any).returning();
@@ -58,8 +64,49 @@ export class ColorsService implements OnModuleInit {
     });
   }
 
-  async findAll() {
-    return this.db.select().from(schema.colors);
+  async findAll(query?: PaginationQueryDto) {
+    if (query?.all === 'true' || query?.all === true) {
+      return this.db.select().from(schema.colors).orderBy(schema.colors.color_name);
+    }
+
+    const { page, pageSize, offset } = getPaginationParams(query);
+    const conditions: any[] = [];
+
+    if (query?.status === 'ACTIVE') {
+      conditions.push(eq(schema.colors.is_active, true));
+    } else if (query?.status === 'DEACTIVATED') {
+      conditions.push(eq(schema.colors.is_active, false));
+    }
+
+    if (query?.search && query.search.trim()) {
+      const s = `%${query.search.trim().toLowerCase()}%`;
+      conditions.push(
+        sql`(
+          LOWER(${schema.colors.color_code}) LIKE ${s} OR
+          LOWER(${schema.colors.color_name}) LIKE ${s} OR
+          LOWER(COALESCE(${schema.colors.color_group}, '')) LIKE ${s} OR
+          LOWER(COALESCE(${schema.colors.unit}, '')) LIKE ${s}
+        )`
+      );
+    }
+
+    const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
+
+    const [countRes] = await this.db
+      .select({ count: sql<number>`count(*)::int` })
+      .from(schema.colors)
+      .where(whereClause);
+    const total = Number(countRes?.count || 0);
+
+    const rows = await this.db
+      .select()
+      .from(schema.colors)
+      .where(whereClause)
+      .orderBy(desc(schema.colors.id))
+      .limit(pageSize)
+      .offset(offset);
+
+    return buildPaginatedResult(rows, total, page, pageSize);
   }
 
   async findOne(id: string) {
@@ -74,6 +121,18 @@ export class ColorsService implements OnModuleInit {
       if (existing.length === 0) throw new NotFoundException('Color not found');
 
       const updateData: any = { ...updateDto };
+      if (updateDto.color_code !== undefined) {
+        updateData.color_code = updateDto.color_code ? updateDto.color_code.trim() : existing[0].color_code;
+      }
+      if (updateDto.color_name !== undefined) {
+        updateData.color_name = updateDto.color_name.trim();
+      }
+      if (updateDto.color_group !== undefined) {
+        updateData.color_group = updateDto.color_group ? updateDto.color_group.trim() : null;
+      }
+      if (updateDto.unit !== undefined) {
+        updateData.unit = updateDto.unit ? updateDto.unit.trim() : 'KG';
+      }
 
       try {
         const result = await tx.update(schema.colors)
