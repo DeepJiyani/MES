@@ -8,6 +8,7 @@ import {
   ChevronDown,
   Edit2,
   Trash2,
+  Copy,
   FlaskConical,
   Palette,
   Flame,
@@ -25,6 +26,7 @@ interface InstructionRowProps {
   onMoveDown?: () => void;
   onEdit?: () => void;
   onDelete?: () => void;
+  onDuplicate?: () => void;
   editable?: boolean;
 }
 
@@ -36,6 +38,7 @@ export const InstructionRow: React.FC<InstructionRowProps> = ({
   onMoveDown,
   onEdit,
   onDelete,
+  onDuplicate,
   editable = true,
 }) => {
   const meta = INSTRUCTION_TYPES[instruction.instruction_type] || {
@@ -318,6 +321,14 @@ export const InstructionRow: React.FC<InstructionRowProps> = ({
             className="p-1 rounded text-slate-400 hover:text-blue-600 hover:bg-blue-50 transition-colors"
           >
             <Edit2 className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={onDuplicate}
+            title="Duplicate Action"
+            className="p-1 rounded text-slate-400 hover:text-purple-600 hover:bg-purple-50 transition-colors"
+          >
+            <Copy className="w-3.5 h-3.5" />
           </button>
           <button
             type="button"

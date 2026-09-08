@@ -1,0 +1,40 @@
+import { IsString, IsNotEmpty, IsOptional, IsArray, ValidateNested, ArrayMinSize, IsNumberString, IsInt, Min, MaxLength } from 'class-validator';
+import { Type } from 'class-transformer';
+
+export class ImportedOutwardRowDto {
+  @IsNotEmpty()
+  @IsString()
+  @MaxLength(64)
+  lot_number: string;
+
+  @IsOptional()
+  @IsString()
+  outward_date?: string;
+
+  @IsNotEmpty()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  outward_takas: number;
+
+  @IsNotEmpty()
+  @IsNumberString()
+  outward_meters: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  challan_number?: string;
+
+  @IsOptional()
+  @IsString()
+  remarks?: string;
+}
+
+export class ImportOutwardLotsDto {
+  @IsArray()
+  @ArrayMinSize(1)
+  @ValidateNested({ each: true })
+  @Type(() => ImportedOutwardRowDto)
+  rows: ImportedOutwardRowDto[];
+}

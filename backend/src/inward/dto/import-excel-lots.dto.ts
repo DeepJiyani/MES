@@ -57,6 +57,10 @@ export class ImportedLotRowDto {
   @IsString()
   @MaxLength(500)
   description?: string;
+
+  @IsOptional()
+  @IsString()
+  remarks?: string;
 }
 
 export class ImportExcelLotsDto {

@@ -11,6 +11,7 @@ import {
   Plus,
   ChevronRight,
   GitBranch,
+  Copy,
 } from 'lucide-react';
 
 interface MainProcessCardProps {
@@ -20,13 +21,16 @@ interface MainProcessCardProps {
   onMoveUp: () => void;
   onMoveDown: () => void;
   onDelete: () => void;
+  onDuplicate?: () => void;
   onAddOperation: (data: any) => Promise<void>;
   onUpdateOperation: (opId: string, data: any) => Promise<void>;
   onDeleteOperation: (opId: string) => Promise<void>;
+  onDuplicateOperation?: (opId: string) => Promise<void>;
   onReorderOperations: (operationIds: string[]) => Promise<void>;
   onAddInstruction: (opId: string, data: any) => Promise<void>;
   onUpdateInstruction: (opId: string, instId: string, data: any) => Promise<void>;
   onDeleteInstruction: (opId: string, instId: string) => Promise<void>;
+  onDuplicateInstruction?: (opId: string, instId: string) => Promise<void>;
   onReorderInstructions: (opId: string, instructionIds: string[]) => Promise<void>;
   chemicals: any[];
   colors: any[];
@@ -47,13 +51,16 @@ export const MainProcessCard: React.FC<MainProcessCardProps> = ({
   onMoveUp,
   onMoveDown,
   onDelete,
+  onDuplicate,
   onAddOperation,
   onUpdateOperation,
   onDeleteOperation,
+  onDuplicateOperation,
   onReorderOperations,
   onAddInstruction,
   onUpdateInstruction,
   onDeleteInstruction,
+  onDuplicateInstruction,
   onReorderInstructions,
   chemicals,
   colors,
@@ -160,6 +167,14 @@ export const MainProcessCard: React.FC<MainProcessCardProps> = ({
             </button>
             <button
               type="button"
+              onClick={onDuplicate}
+              title="Duplicate Main Process"
+              className="p-1.5 rounded-lg text-slate-400 hover:text-purple-600 hover:bg-slate-100 transition-colors"
+            >
+              <Copy className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
               onClick={onDelete}
               title="Delete Main Process"
               className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors"
@@ -211,11 +226,21 @@ export const MainProcessCard: React.FC<MainProcessCardProps> = ({
                   onClearRestored={onClearRestored}
                   onMoveUp={() => handleMoveOperation(opIdx, 'up')}
                   onMoveDown={() => handleMoveOperation(opIdx, 'down')}
+                  onDuplicate={
+                    onDuplicateOperation
+                      ? () => onDuplicateOperation(op.id)
+                      : undefined
+                  }
                   onDelete={() => onDeleteOperation(op.id)}
                   onUpdate={(data) => onUpdateOperation(op.id, data)}
                   onAddInstruction={(data) => onAddInstruction(op.id, data)}
                   onUpdateInstruction={(instId, data) =>
                     onUpdateInstruction(op.id, instId, data)
+                  }
+                  onDuplicateInstruction={
+                    onDuplicateInstruction
+                      ? (instId) => onDuplicateInstruction(op.id, instId)
+                      : undefined
                   }
                   onDeleteInstruction={(instId) =>
                     onDeleteInstruction(op.id, instId)

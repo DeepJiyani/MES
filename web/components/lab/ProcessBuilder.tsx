@@ -219,6 +219,28 @@ export const ProcessBuilder: React.FC<ProcessBuilderProps> = ({
     }
   };
 
+  const handleDuplicateMainProcess = async (procId: string) => {
+    try {
+      const res = await api.post(`/lab-trials/${trialId}/processes/${procId}/duplicate`);
+      const duplicatedProc = res.data;
+      setProcesses((prev) => {
+        const copy = [...prev];
+        const idx = copy.findIndex((p) => p.id === procId);
+        if (idx >= 0) {
+          copy.splice(idx + 1, 0, duplicatedProc);
+          return copy;
+        }
+        copy.push(duplicatedProc);
+        return copy;
+      });
+      showToast('Main Process duplicated');
+      syncProcessesSilently();
+    } catch (err: any) {
+      setError(err?.response?.data?.message || err?.message || 'Failed to duplicate Main Process');
+      syncProcessesSilently();
+    }
+  };
+
   // --- Operation Handlers ---
   const handleAddOperation = async (procId: string, data: any) => {
     try {
@@ -321,6 +343,34 @@ export const ProcessBuilder: React.FC<ProcessBuilderProps> = ({
       syncProcessesSilently();
     } catch (err: any) {
       setError(err?.response?.data?.message || err?.message || 'Failed to reorder operations');
+      syncProcessesSilently();
+    }
+  };
+
+  const handleDuplicateOperation = async (procId: string, opId: string) => {
+    try {
+      const res = await api.post(
+        `/lab-trials/${trialId}/processes/${procId}/operations/${opId}/duplicate`,
+      );
+      const duplicatedOp = res.data;
+      setProcesses((prev) =>
+        prev.map((proc) => {
+          if (proc.id !== procId) return proc;
+          const currentOps = proc.operations || [];
+          const updatedOps = [...currentOps];
+          const idx = updatedOps.findIndex((o) => o.id === opId);
+          if (idx >= 0) {
+            updatedOps.splice(idx + 1, 0, duplicatedOp);
+          } else {
+            updatedOps.push(duplicatedOp);
+          }
+          return { ...proc, operations: updatedOps };
+        }),
+      );
+      showToast('Operation duplicated');
+      syncProcessesSilently();
+    } catch (err: any) {
+      setError(err?.response?.data?.message || err?.message || 'Failed to duplicate operation');
       syncProcessesSilently();
     }
   };
@@ -475,6 +525,47 @@ export const ProcessBuilder: React.FC<ProcessBuilderProps> = ({
     }
   };
 
+  const handleDuplicateInstruction = async (
+    procId: string,
+    opId: string,
+    instId: string,
+  ) => {
+    try {
+      const res = await api.post(
+        `/lab-trials/${trialId}/processes/${procId}/operations/${opId}/instructions/${instId}/duplicate`,
+      );
+      const duplicatedInst = res.data;
+      setProcesses((prev) =>
+        prev.map((proc) => {
+          if (proc.id !== procId) return proc;
+          return {
+            ...proc,
+            operations: (proc.operations || []).map((op: any) => {
+              if (op.id !== opId) return op;
+              const currentInsts = op.instructions || [];
+              const updatedInsts = [...currentInsts];
+              const idx = updatedInsts.findIndex((i) => i.id === instId);
+              if (idx >= 0) {
+                updatedInsts.splice(idx + 1, 0, duplicatedInst);
+              } else {
+                updatedInsts.push(duplicatedInst);
+              }
+              return {
+                ...op,
+                instructions: updatedInsts,
+              };
+            }),
+          };
+        }),
+      );
+      showToast('Action instruction duplicated');
+      syncProcessesSilently();
+    } catch (err: any) {
+      setError(err?.response?.data?.message || err?.message || 'Failed to duplicate instruction');
+      syncProcessesSilently();
+    }
+  };
+
   // Compute metrics
   const totalOperations = processes.reduce(
     (acc, p) => acc + (p.operations?.length || 0),
@@ -613,14 +704,19 @@ export const ProcessBuilder: React.FC<ProcessBuilderProps> = ({
               }}
               onMoveUp={() => handleMoveMainProcess(procIdx, 'up')}
               onMoveDown={() => handleMoveMainProcess(procIdx, 'down')}
+              onDuplicate={() => handleDuplicateMainProcess(proc.id)}
               onDelete={() => handleDeleteMainProcess(proc.id)}
               onAddOperation={(data) => handleAddOperation(proc.id, data)}
               onUpdateOperation={(opId, data) => handleUpdateOperation(proc.id, opId, data)}
+              onDuplicateOperation={(opId) => handleDuplicateOperation(proc.id, opId)}
               onDeleteOperation={(opId) => handleDeleteOperation(proc.id, opId)}
               onReorderOperations={(opIds) => handleReorderOperations(proc.id, opIds)}
               onAddInstruction={(opId, data) => handleAddInstruction(proc.id, opId, data)}
               onUpdateInstruction={(opId, instId, data) =>
                 handleUpdateInstruction(proc.id, opId, instId, data)
+              }
+              onDuplicateInstruction={(opId, instId) =>
+                handleDuplicateInstruction(proc.id, opId, instId)
               }
               onDeleteInstruction={(opId, instId) =>
                 handleDeleteInstruction(proc.id, opId, instId)

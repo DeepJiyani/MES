@@ -108,11 +108,9 @@ export default function ProgramsPage() {
               { label: 'Pending Allotment', value: 'PENDING_ALLOTMENT' },
               { label: 'In Progress', value: 'IN_PROGRESS' },
               { label: 'Pending Recipe', value: 'PENDING_RECIPE_APPROVAL' },
-              { label: 'Pending QC', value: 'PENDING_QC' },
+              { label: 'Completed', value: 'COMPLETED' },
               { label: 'QC Hold', value: 'QC_HOLD' },
               { label: 'Rework', value: 'REWORK' },
-              { label: 'Final Inspection', value: 'FINAL_INSPECTION' },
-              { label: 'Completed', value: 'COMPLETED' },
               { label: 'Blocked', value: 'BLOCKED' },
             ]}
           />

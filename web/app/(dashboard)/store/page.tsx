@@ -7,6 +7,7 @@ import { useAuth } from '@/lib/auth/AuthContext';
 import { planningSocket } from '@/lib/websocket/planning-socket';
 import { Package, FlaskConical, RefreshCw, CheckCircle2, AlertTriangle, ArrowDownRight, ArrowUpRight, Plus, Check } from 'lucide-react';
 import { AddNewButton } from '@/components/ui/AddNewButton';
+import { Autocomplete } from '@/components/ui/Autocomplete';
 import { useFormStatePreservation } from '@/lib/hooks/useFormStatePreservation';
 import { Pagination } from '@/components/ui/Pagination';
 
@@ -468,26 +469,24 @@ function StoreContent() {
             <form onSubmit={handleCreateRequest} className="space-y-3 text-xs">
               <div>
                 <label className="block font-semibold text-gray-700 mb-1">Select In-Progress Execution</label>
-                <select
-                  required
+                <Autocomplete
                   value={requestForm.execution_id}
-                  onChange={e => {
-                    const exec = activeExecutions.find(x => x.execution.id === e.target.value);
+                  onChange={(val) => {
+                    const exec = activeExecutions.find((x) => x.execution.id === val);
                     setRequestForm({
                       ...requestForm,
-                      execution_id: e.target.value,
+                      execution_id: val || '',
                       program_step_id: exec?.step?.id || '',
                     });
                   }}
-                  className="w-full border-gray-300 rounded p-2 text-sm border text-gray-900"
-                >
-                  <option value="">-- Choose Workstation --</option>
-                  {activeExecutions.map(x => (
-                    <option key={x.execution.id} value={x.execution.id}>
-                      {x.machine.machine_name} — {x.program.program_id} ({x.process.process_name})
-                    </option>
-                  ))}
-                </select>
+                  placeholder="-- Choose Workstation / Execution --"
+                  allValue=""
+                  staticOptions={activeExecutions.map((x) => ({
+                    id: x.execution.id,
+                    label: `${x.machine.machine_name} — ${x.program.program_id}`,
+                    subLabel: `(${x.process.process_name})`,
+                  }))}
+                />
                 {activeExecutions.length === 0 && (
                   <p className="text-[11px] text-amber-700 mt-1">No execution runs currently IN_PROGRESS.</p>
                 )}
@@ -506,21 +505,20 @@ function StoreContent() {
                     allowedRoles={['MILL_MASTER', 'STORE_MANAGER', 'LAB_ASSISTANT']}
                   />
                 </div>
-                <select
-                  required
+                <Autocomplete
                   value={requestForm.chemical_id}
-                  onChange={e => {
-                    const chem = chemicals.find(c => c.id === e.target.value);
-                    setRequestForm({ ...requestForm, chemical_id: e.target.value, unit: chem?.unit || 'KG' });
+                  onChange={(val) => {
+                    const chem = chemicals.find((c) => c.id === val);
+                    setRequestForm({ ...requestForm, chemical_id: val || '', unit: chem?.unit || 'KG' });
                   }}
-                  className="w-full border-gray-300 rounded p-2 text-sm border text-gray-900"
-                >
-                  {chemicals.map(c => (
-                    <option key={c.id} value={c.id}>
-                      {c.chemical_name} ({c.chemical_code}) — {c.unit}
-                    </option>
-                  ))}
-                </select>
+                  placeholder="-- Select Chemical --"
+                  allValue=""
+                  staticOptions={chemicals.map((c) => ({
+                    id: c.id,
+                    label: c.chemical_name,
+                    subLabel: `(${c.chemical_code}) — ${c.unit}`,
+                  }))}
+                />
               </div>
 
               <div>

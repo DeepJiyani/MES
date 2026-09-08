@@ -15,7 +15,7 @@ export class QualitysController {
   constructor(private readonly service: QualitysService) {}
 
   @Get(['qualities/fabric-types', 'fabric-types'])
-  @Roles('MILL_MASTER', 'GATE_CLERK', 'LAB_ASSISTANT', 'PRODUCTION_PLANNER', 'DISPATCH_BILLING', 'HR_ADMIN')
+  @Roles('MILL_MASTER', 'GATE_CLERK', 'LAB_ASSISTANT', 'PRODUCTION_PLANNER', 'HR_ADMIN')
   findAllFabricTypes() {
     return this.service.findAllFabricTypes();
   }
@@ -33,13 +33,13 @@ export class QualitysController {
   }
 
   @Get('qualities')
-  @Roles('MILL_MASTER', 'GATE_CLERK', 'LAB_ASSISTANT', 'PRODUCTION_PLANNER', 'DISPATCH_BILLING', 'HR_ADMIN')
+  @Roles('MILL_MASTER', 'GATE_CLERK', 'LAB_ASSISTANT', 'PRODUCTION_PLANNER', 'HR_ADMIN')
   findAll(@Query() query: QualitiesQueryDto) {
     return this.service.findAll(query);
   }
 
   @Get('qualities/:id')
-  @Roles('MILL_MASTER', 'GATE_CLERK', 'LAB_ASSISTANT', 'PRODUCTION_PLANNER', 'DISPATCH_BILLING', 'HR_ADMIN')
+  @Roles('MILL_MASTER', 'GATE_CLERK', 'LAB_ASSISTANT', 'PRODUCTION_PLANNER', 'HR_ADMIN')
   findOne(@Param('id') id: string) {
     return this.service.findOne(id);
   }

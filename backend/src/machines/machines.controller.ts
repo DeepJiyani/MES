@@ -15,7 +15,7 @@ export class MachinesController {
   constructor(private readonly service: MachinesService) {}
 
   @Get(['machines/classes', 'machine-classes'])
-  @Roles('MILL_MASTER', 'GATE_CLERK', 'LAB_ASSISTANT', 'PRODUCTION_PLANNER', 'DISPATCH_BILLING', 'HR_ADMIN')
+  @Roles('MILL_MASTER', 'GATE_CLERK', 'LAB_ASSISTANT', 'PRODUCTION_PLANNER', 'HR_ADMIN')
   findAllClasses() {
     return this.service.findAllClasses();
   }
@@ -33,13 +33,13 @@ export class MachinesController {
   }
 
   @Get('machines')
-  @Roles('MILL_MASTER', 'GATE_CLERK', 'LAB_ASSISTANT', 'PRODUCTION_PLANNER', 'DISPATCH_BILLING', 'HR_ADMIN')
+  @Roles('MILL_MASTER', 'GATE_CLERK', 'LAB_ASSISTANT', 'PRODUCTION_PLANNER', 'HR_ADMIN')
   findAll(@Query() query: PaginationQueryDto) {
     return this.service.findAll(query);
   }
 
   @Get('machines/:id')
-  @Roles('MILL_MASTER', 'GATE_CLERK', 'LAB_ASSISTANT', 'PRODUCTION_PLANNER', 'DISPATCH_BILLING', 'HR_ADMIN')
+  @Roles('MILL_MASTER', 'GATE_CLERK', 'LAB_ASSISTANT', 'PRODUCTION_PLANNER', 'HR_ADMIN')
   findOne(@Param('id') id: string) {
     return this.service.findOne(id);
   }

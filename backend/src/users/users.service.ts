@@ -110,10 +110,10 @@ export const SYSTEM_PERMISSIONS = [
   { code: 'breakdowns:create', module: 'Breakdowns', action: 'Report Breakdown', description: 'Flag a machine as broken down' },
   { code: 'breakdowns:manage', module: 'Breakdowns', action: 'Resolve & Reroute', description: 'Resolve breakdown and reroute workload' },
 
-  // 17. Dispatch & Billing
-  { code: 'outward:read', module: 'Dispatch & Billing', action: 'View', description: 'View outward gate passes and bills' },
-  { code: 'outward:create', module: 'Dispatch & Billing', action: 'Create Outward', description: 'Generate outward dispatch and invoices' },
-  { code: 'outward:update', module: 'Dispatch & Billing', action: 'Edit', description: 'Update outward records' },
+  // 17. Outward
+  { code: 'outward:read', module: 'Outward', action: 'View', description: 'View outward lots and transactions' },
+  { code: 'outward:create', module: 'Outward', action: 'Create Outward', description: 'Record outward lot transactions' },
+  { code: 'outward:update', module: 'Outward', action: 'Edit', description: 'Update outward records' },
 
   // 18. HR & Payroll
   { code: 'hr:read', module: 'HR & Payroll', action: 'View HR', description: 'View employee profiles and attendance' },
@@ -195,13 +195,6 @@ export const BASELINE_ROLE_PERMISSIONS: Record<string, string[]> = {
     'store:read', 'store:request', 'qc:read',
     // legacy codes
     'lab:read', 'execution:read', 'execution:execute', 'breakdowns:create', 'chemicals:request',
-  ],
-  DISPATCH_BILLING: [
-    'outward:read', 'outward:create', 'outward:update',
-    'inward:read', 'programs:read', 'execution:read', 'qc:read',
-    'customers:read', 'qualities:read', 'colors:read', 'reports:read',
-    // legacy codes
-    'masters:read', 'execution:read', 'billing:read', 'billing:create',
   ],
   HR_ADMIN: [
     'hr:read', 'hr:manage',

@@ -13,6 +13,7 @@ import {
   Check,
   X,
   Layers,
+  Copy,
 } from 'lucide-react';
 
 interface OperationCardProps {
@@ -22,10 +23,12 @@ interface OperationCardProps {
   onMoveUp: () => void;
   onMoveDown: () => void;
   onDelete: () => void;
+  onDuplicate?: () => void;
   onUpdate: (data: { operation_name?: string; notes?: string }) => Promise<void>;
   onAddInstruction: (data: any) => Promise<void>;
   onUpdateInstruction: (instId: string, data: any) => Promise<void>;
   onDeleteInstruction: (instId: string) => Promise<void>;
+  onDuplicateInstruction?: (instId: string) => Promise<void> | void;
   onReorderInstructions: (instructionIds: string[]) => Promise<void>;
   chemicals: any[];
   colors: any[];
@@ -44,10 +47,12 @@ export const OperationCard: React.FC<OperationCardProps> = ({
   onMoveUp,
   onMoveDown,
   onDelete,
+  onDuplicate,
   onUpdate,
   onAddInstruction,
   onUpdateInstruction,
   onDeleteInstruction,
+  onDuplicateInstruction,
   onReorderInstructions,
   chemicals,
   colors,
@@ -198,6 +203,14 @@ export const OperationCard: React.FC<OperationCardProps> = ({
             </button>
             <button
               type="button"
+              onClick={onDuplicate}
+              title="Duplicate Operation"
+              className="p-1 rounded text-slate-400 hover:text-purple-600 hover:bg-slate-200 transition-colors"
+            >
+              <Copy className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
               onClick={onDelete}
               title="Delete Operation"
               className="p-1 rounded text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors"
@@ -272,6 +285,7 @@ export const OperationCard: React.FC<OperationCardProps> = ({
                 setEditingInstructionId(inst.id);
                 setActiveRestoredDraft(null);
               }}
+              onDuplicate={() => onDuplicateInstruction?.(inst.id)}
               onDelete={() => onDeleteInstruction(inst.id)}
             />
           );

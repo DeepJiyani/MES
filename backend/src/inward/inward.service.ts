@@ -17,6 +17,7 @@ import { SavePiecesBatchDto } from './dto/save-pieces-batch.dto';
 import { CreateShadeSplitDto } from './dto/create-shade-split.dto';
 import { UpdateShadeSplitDto } from './dto/update-shade-split.dto';
 import { ImportExcelLotsDto, ImportedLotRowDto } from './dto/import-excel-lots.dto';
+import { UpdateInwardLotDto } from './dto/update-inward-lot.dto';
 import { InwardQueryDto } from './dto/inward-query.dto';
 import { AuditService } from '../audit/audit.service';
 import { PlanningGateway } from '../notifications/planning.gateway';
@@ -41,6 +42,7 @@ export class InwardService implements OnModuleInit {
       await this.db.execute(sql`ALTER TABLE inward_lots ADD COLUMN IF NOT EXISTS color_id uuid REFERENCES colors(id);`);
       await this.db.execute(sql`ALTER TABLE inward_lots ADD COLUMN IF NOT EXISTS glm numeric(10, 2);`);
       await this.db.execute(sql`ALTER TABLE inward_lots ADD COLUMN IF NOT EXISTS description text;`);
+      await this.db.execute(sql`ALTER TABLE inward_lots ADD COLUMN IF NOT EXISTS remarks text;`);
       await this.db.execute(sql`ALTER TABLE inward_lots ADD COLUMN IF NOT EXISTS received_kg numeric(14,3);`);
       await this.db.execute(sql`ALTER TABLE inward_lots ADD COLUMN IF NOT EXISTS received_takas integer;`);
       await this.db.execute(sql`ALTER TABLE inward_lots ADD COLUMN IF NOT EXISTS group_code varchar(64);`);
@@ -71,6 +73,23 @@ export class InwardService implements OnModuleInit {
           UNIQUE(program_id, piece_id)
         );
       `);
+      await this.db.execute(sql`ALTER TABLE inward_lots ADD COLUMN IF NOT EXISTS outward_status varchar(32) DEFAULT 'AVAILABLE';`);
+      await this.db.execute(sql`UPDATE inward_lots SET outward_status = 'AVAILABLE' WHERE outward_status IS NULL;`);
+      await this.db.execute(sql`
+        CREATE TABLE IF NOT EXISTS lot_outward_transactions (
+          id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+          lot_id uuid NOT NULL REFERENCES inward_lots(id),
+          outward_date timestamp with time zone NOT NULL,
+          outward_takas integer NOT NULL,
+          outward_meters numeric(14, 3) NOT NULL,
+          challan_number varchar(64),
+          remarks text,
+          import_batch_id uuid,
+          created_by uuid REFERENCES users(id),
+          created_at timestamp with time zone NOT NULL DEFAULT now()
+        );
+      `);
+      await this.db.execute(sql`CREATE INDEX IF NOT EXISTS idx_lot_outward_tx_lot_id ON lot_outward_transactions(lot_id);`);
     } catch (err) {
       console.error('Failed to initialize inward sequences/tables:', err);
     }
@@ -181,12 +200,25 @@ export class InwardService implements OnModuleInit {
     return await this.db.transaction(async (tx) => {
       try {
         const dateStr = this.formatDatePrefix();
-        const userLotNumber = createDto.lot_number?.trim() || null;
-        let finalLotId = userLotNumber;
-        if (!finalLotId) {
+        const userLotNumber = createDto.lot_number?.trim();
+        let finalLotId: string;
+        if (!userLotNumber) {
           const lotSeqResult = await tx.execute(sql`SELECT 'LOT-' || ${dateStr} || '-' || lpad(nextval('lot_id_seq')::text, 4, '0') as code`);
           const firstLotRow = (lotSeqResult && lotSeqResult[0]) ? (lotSeqResult[0] as any) : null;
           finalLotId = firstLotRow?.code || `LOT-${dateStr}-0001`;
+        } else {
+          finalLotId = userLotNumber;
+          const existing = await tx
+            .select({ id: inwardSchema.inward_lots.id })
+            .from(inwardSchema.inward_lots)
+            .where(or(
+              eq(inwardSchema.inward_lots.lot_id, userLotNumber),
+              eq(inwardSchema.inward_lots.lot_number, userLotNumber)
+            ))
+            .limit(1);
+          if (existing.length > 0) {
+            throw new ConflictException(`Lot number "${userLotNumber}" already exists`);
+          }
         }
 
         const sampleSeqResult = await tx.execute(sql`SELECT 'SMP-' || ${dateStr} || '-' || lpad(nextval('sample_id_seq')::text, 4, '0') as code`);
@@ -204,6 +236,7 @@ export class InwardService implements OnModuleInit {
           customer_id: createDto.customer_id,
           weaver_id: createDto.weaver_id || null,
           quality_id: createDto.quality_id,
+          remarks: createDto.remarks?.trim() || null,
           received_kg: receivedKgFormatted,
           received_takas: takas,
           total_received_meters: totalMeters,
@@ -333,53 +366,86 @@ export class InwardService implements OnModuleInit {
       }
     }
 
-    return await this.db.transaction(async (tx) => {
-      const dateStr = this.formatDatePrefix();
-
-      // 1. Generate Parent Receipt Code
-      const receiptSeqResult = await tx.execute(sql`SELECT 'INW-' || ${dateStr} || '-' || lpad(nextval('inward_receipt_seq')::text, 4, '0') as code`);
-      const firstReceiptRow = (receiptSeqResult && receiptSeqResult[0]) ? (receiptSeqResult[0] as any) : null;
-      const generatedReceiptId = firstReceiptRow?.code || `INW-${dateStr}-0001`;
-
-      const sampleSeqResult = await tx.execute(sql`SELECT 'SMP-' || ${dateStr} || '-' || lpad(nextval('sample_id_seq')::text, 4, '0') as code`);
-      const firstSampleRow = (sampleSeqResult && sampleSeqResult[0]) ? (sampleSeqResult[0] as any) : null;
-      const generatedSampleId = firstSampleRow?.code || `SMP-${dateStr}-0001`;
-
-      const parentTotalMeters = hasAnyMeters ? sumMeters.toFixed(3) : (createDto.total_received_meters ? parseFloat(createDto.total_received_meters).toFixed(3) : null);
-      const parentTotalKg = hasAnyKg ? sumKg.toFixed(3) : (createDto.received_kg ? parseFloat(createDto.received_kg).toFixed(3) : null);
-
-      // 2. Insert Parent Record (quality_id = null, parent_lot_id = null)
-      const parentPayload = {
-        parent_lot_id: null,
-        lot_id: generatedReceiptId,
-        sample_id: generatedSampleId,
-        inward_type: createDto.inward_type,
-        voucher_number: createDto.lots[0]?.voucher_number?.trim() || null,
-        challan_number: createDto.lots[0]?.challan_number?.trim() || null,
-        lot_number: createDto.lots[0]?.lot_number?.trim() || null,
-        customer_id: createDto.customer_id,
-        weaver_id: createDto.weaver_id || null,
-        quality_id: null,
-        received_kg: parentTotalKg,
-        received_takas: sumTakas,
-        total_received_meters: parentTotalMeters,
-        remaining_unassigned_meters: parentTotalMeters,
-        status: 'RECEIVED',
-        created_by: userId,
-      };
-
-      const [parentLot] = await tx.insert(inwardSchema.inward_lots).values(parentPayload as any).returning();
-
-      const createdChildren: any[] = [];
-
-      for (const row of createDto.lots) {
-        const userLotNumber = row.lot_number?.trim() || null;
-        let finalLotId = userLotNumber;
-        if (!finalLotId) {
-          const lotSeqResult = await tx.execute(sql`SELECT 'LOT-' || ${dateStr} || '-' || lpad(nextval('lot_id_seq')::text, 4, '0') as code`);
-          const firstLotRow = (lotSeqResult && lotSeqResult[0]) ? (lotSeqResult[0] as any) : null;
-          finalLotId = firstLotRow?.code || `LOT-${dateStr}-0001`;
+    // Check intra-submission duplicate lot numbers
+    const seenUserLots = new Set<string>();
+    if (createDto.lot_number?.trim()) {
+      seenUserLots.add(createDto.lot_number.trim());
+    }
+    for (const row of createDto.lots) {
+      const userLot = row.lot_number?.trim();
+      if (userLot) {
+        if (seenUserLots.has(userLot)) {
+          throw new BadRequestException(`Duplicate Lot Number "${userLot}" in submission`);
         }
+        seenUserLots.add(userLot);
+      }
+    }
+
+    return await this.db.transaction(async (tx) => {
+      try {
+        const dateStr = this.formatDatePrefix();
+
+        // 1. Generate Parent Receipt Code
+        const receiptSeqResult = await tx.execute(sql`SELECT 'INW-' || ${dateStr} || '-' || lpad(nextval('inward_receipt_seq')::text, 4, '0') as code`);
+        const firstReceiptRow = (receiptSeqResult && receiptSeqResult[0]) ? (receiptSeqResult[0] as any) : null;
+        const generatedReceiptId = firstReceiptRow?.code || `INW-${dateStr}-0001`;
+
+        const sampleSeqResult = await tx.execute(sql`SELECT 'SMP-' || ${dateStr} || '-' || lpad(nextval('sample_id_seq')::text, 4, '0') as code`);
+        const firstSampleRow = (sampleSeqResult && sampleSeqResult[0]) ? (sampleSeqResult[0] as any) : null;
+        const generatedSampleId = firstSampleRow?.code || `SMP-${dateStr}-0001`;
+
+        const parentTotalMeters = hasAnyMeters ? sumMeters.toFixed(3) : (createDto.total_received_meters ? parseFloat(createDto.total_received_meters).toFixed(3) : null);
+        const parentTotalKg = hasAnyKg ? sumKg.toFixed(3) : (createDto.received_kg ? parseFloat(createDto.received_kg).toFixed(3) : null);
+
+        const headerLotNumber = createDto.lot_number?.trim() || createDto.lots[0]?.lot_number?.trim() || null;
+        const headerRemarks = createDto.remarks?.trim() || createDto.lots[0]?.remarks?.trim() || null;
+
+        // 2. Insert Parent Record (quality_id = null, parent_lot_id = null)
+        const parentPayload = {
+          parent_lot_id: null,
+          lot_id: generatedReceiptId,
+          sample_id: generatedSampleId,
+          inward_type: createDto.inward_type,
+          voucher_number: createDto.lots[0]?.voucher_number?.trim() || null,
+          challan_number: createDto.lots[0]?.challan_number?.trim() || null,
+          lot_number: headerLotNumber,
+          customer_id: createDto.customer_id,
+          weaver_id: createDto.weaver_id || null,
+          quality_id: null,
+          remarks: headerRemarks,
+          received_kg: parentTotalKg,
+          received_takas: sumTakas,
+          total_received_meters: parentTotalMeters,
+          remaining_unassigned_meters: parentTotalMeters,
+          status: 'RECEIVED',
+          created_by: userId,
+        };
+
+        const [parentLot] = await tx.insert(inwardSchema.inward_lots).values(parentPayload as any).returning();
+
+        const createdChildren: any[] = [];
+
+        for (const row of createDto.lots) {
+          const userLotNumber = row.lot_number?.trim() || (createDto.lots.length === 1 && createDto.lot_number?.trim() ? createDto.lot_number.trim() : undefined);
+          let finalLotId: string;
+          if (!userLotNumber) {
+            const lotSeqResult = await tx.execute(sql`SELECT 'LOT-' || ${dateStr} || '-' || lpad(nextval('lot_id_seq')::text, 4, '0') as code`);
+            const firstLotRow = (lotSeqResult && lotSeqResult[0]) ? (lotSeqResult[0] as any) : null;
+            finalLotId = firstLotRow?.code || `LOT-${dateStr}-0001`;
+          } else {
+            finalLotId = userLotNumber;
+            const existing = await tx
+              .select({ id: inwardSchema.inward_lots.id })
+              .from(inwardSchema.inward_lots)
+              .where(or(
+                eq(inwardSchema.inward_lots.lot_id, userLotNumber),
+                eq(inwardSchema.inward_lots.lot_number, userLotNumber)
+              ))
+              .limit(1);
+            if (existing.length > 0) {
+              throw new ConflictException(`Lot number "${userLotNumber}" already exists`);
+            }
+          }
 
         const childTakas = Number(row.received_takas);
         let childMeters: string | null = null;
@@ -403,6 +469,7 @@ export class InwardService implements OnModuleInit {
           customer_id: createDto.customer_id,
           weaver_id: createDto.weaver_id || null,
           quality_id: row.quality_id,
+          remarks: row.remarks?.trim() || headerRemarks || null,
           received_kg: childKg,
           received_takas: childTakas,
           total_received_meters: childMeters,
@@ -467,12 +534,18 @@ export class InwardService implements OnModuleInit {
         newData: { ...parentLot, childrenCount: createdChildren.length },
       });
 
-      return {
-        ...parentLot,
-        id: parentLot.id,
-        parent: parentLot,
-        children: createdChildren,
-      };
+        return {
+          ...parentLot,
+          id: parentLot.id,
+          parent: parentLot,
+          children: createdChildren,
+        };
+      } catch (error: any) {
+        if (error.code === '23505') {
+          throw new ConflictException('Lot Number or ID already exists');
+        }
+        throw error;
+      }
     });
   }
 
@@ -753,6 +826,7 @@ export class InwardService implements OnModuleInit {
           color_id: null,
           glm: null,
           description: group.rows[0]?.description?.trim() || null,
+          remarks: group.rows[0]?.remarks?.trim() || group.rows[0]?.description?.trim() || null,
           received_kg: parentTotalKg,
           received_takas: sumTakas,
           total_received_meters: parentTotalMeters,
@@ -806,6 +880,7 @@ export class InwardService implements OnModuleInit {
             color_id: null,
             glm: childGlm,
             description: childDesc,
+            remarks: row.remarks?.trim() || childDesc || null,
             received_kg: childKg,
             received_takas: childTakas,
             total_received_meters: childMeters,
@@ -912,6 +987,7 @@ export class InwardService implements OnModuleInit {
         color_id: inwardSchema.inward_lots.color_id,
         glm: inwardSchema.inward_lots.glm,
         description: inwardSchema.inward_lots.description,
+        remarks: inwardSchema.inward_lots.remarks,
         voucher_number: inwardSchema.inward_lots.voucher_number,
         challan_number: inwardSchema.inward_lots.challan_number,
         lot_number: inwardSchema.inward_lots.lot_number,
@@ -922,6 +998,7 @@ export class InwardService implements OnModuleInit {
         total_received_meters: inwardSchema.inward_lots.total_received_meters,
         remaining_unassigned_meters: inwardSchema.inward_lots.remaining_unassigned_meters,
         status: inwardSchema.inward_lots.status,
+        outward_status: inwardSchema.inward_lots.outward_status,
         quality_name: mastersSchema.qualities.quality_name,
         quality_code: mastersSchema.qualities.quality_code,
         color_name: mastersSchema.colors.color_name,
@@ -955,6 +1032,14 @@ export class InwardService implements OnModuleInit {
         const resolvedGroupCode = p.group_code || (groupCodeList.length > 0 ? groupCodeList.join(', ') : null);
         const primaryLotId = childLotIds.length === 1 ? childLotIds[0] : (childLotIds.length > 1 ? childLotIds.join(', ') : p.lot_id);
         const remainingSum = children.reduce((sum, c) => sum + (c.remaining_unassigned_meters ? parseFloat(c.remaining_unassigned_meters) : 0), 0);
+        let parentOutwardStatus = 'AVAILABLE';
+        if (children.length > 0) {
+          if (children.every((c) => c.outward_status === 'FULLY_OUTWARDED')) {
+            parentOutwardStatus = 'FULLY_OUTWARDED';
+          } else if (children.some((c) => c.outward_status === 'PARTIALLY_OUTWARDED' || c.outward_status === 'FULLY_OUTWARDED')) {
+            parentOutwardStatus = 'PARTIALLY_OUTWARDED';
+          }
+        }
         results.push({
           ...p,
           is_parent: true,
@@ -967,6 +1052,7 @@ export class InwardService implements OnModuleInit {
           quality_lots_count: children.length,
           qualities_summary: qualityNames.join(', '),
           remaining_unassigned_meters: p.total_received_meters ? remainingSum.toFixed(3) : null,
+          outward_status: p.outward_status || parentOutwardStatus,
           children,
         });
       } else if (p.quality_id !== null) {
@@ -1043,6 +1129,14 @@ export class InwardService implements OnModuleInit {
       conditions.push(eq(inwardSchema.inward_lots.status, query.status));
     }
 
+    if (query.outward_status && query.outward_status !== 'ALL') {
+      conditions.push(
+        sql`(${inwardSchema.inward_lots.outward_status} = ${query.outward_status} OR ${inwardSchema.inward_lots.id} IN (
+          SELECT parent_lot_id FROM inward_lots WHERE outward_status = ${query.outward_status} AND parent_lot_id IS NOT NULL
+        ))`
+      );
+    }
+
     const qualFilter = query.quality_id || (query as any).quality;
     if (qualFilter && qualFilter !== 'ALL') {
       const trimmed = qualFilter.trim();
@@ -1111,11 +1205,13 @@ export class InwardService implements OnModuleInit {
           color_id: inwardSchema.inward_lots.color_id,
           glm: inwardSchema.inward_lots.glm,
           description: inwardSchema.inward_lots.description,
+          remarks: inwardSchema.inward_lots.remarks,
           received_kg: inwardSchema.inward_lots.received_kg,
           received_takas: inwardSchema.inward_lots.received_takas,
           total_received_meters: inwardSchema.inward_lots.total_received_meters,
           remaining_unassigned_meters: inwardSchema.inward_lots.remaining_unassigned_meters,
           status: inwardSchema.inward_lots.status,
+          outward_status: inwardSchema.inward_lots.outward_status,
           created_by: inwardSchema.inward_lots.created_by,
           created_at: inwardSchema.inward_lots.created_at,
           updated_at: inwardSchema.inward_lots.updated_at,
@@ -1166,11 +1262,13 @@ export class InwardService implements OnModuleInit {
         color_id: inwardSchema.inward_lots.color_id,
         glm: inwardSchema.inward_lots.glm,
         description: inwardSchema.inward_lots.description,
+        remarks: inwardSchema.inward_lots.remarks,
         received_kg: inwardSchema.inward_lots.received_kg,
         received_takas: inwardSchema.inward_lots.received_takas,
         total_received_meters: inwardSchema.inward_lots.total_received_meters,
         remaining_unassigned_meters: inwardSchema.inward_lots.remaining_unassigned_meters,
         status: inwardSchema.inward_lots.status,
+        outward_status: inwardSchema.inward_lots.outward_status,
         created_by: inwardSchema.inward_lots.created_by,
         created_at: inwardSchema.inward_lots.created_at,
         updated_at: inwardSchema.inward_lots.updated_at,
@@ -1216,11 +1314,13 @@ export class InwardService implements OnModuleInit {
         color_id: inwardSchema.inward_lots.color_id,
         glm: inwardSchema.inward_lots.glm,
         description: inwardSchema.inward_lots.description,
+        remarks: inwardSchema.inward_lots.remarks,
         received_kg: inwardSchema.inward_lots.received_kg,
         received_takas: inwardSchema.inward_lots.received_takas,
         total_received_meters: inwardSchema.inward_lots.total_received_meters,
         remaining_unassigned_meters: inwardSchema.inward_lots.remaining_unassigned_meters,
         status: inwardSchema.inward_lots.status,
+        outward_status: inwardSchema.inward_lots.outward_status,
         created_by: inwardSchema.inward_lots.created_by,
         created_at: inwardSchema.inward_lots.created_at,
         updated_at: inwardSchema.inward_lots.updated_at,
@@ -1265,11 +1365,13 @@ export class InwardService implements OnModuleInit {
         color_id: inwardSchema.inward_lots.color_id,
         glm: inwardSchema.inward_lots.glm,
         description: inwardSchema.inward_lots.description,
+        remarks: inwardSchema.inward_lots.remarks,
         received_kg: inwardSchema.inward_lots.received_kg,
         received_takas: inwardSchema.inward_lots.received_takas,
         total_received_meters: inwardSchema.inward_lots.total_received_meters,
         remaining_unassigned_meters: inwardSchema.inward_lots.remaining_unassigned_meters,
         status: inwardSchema.inward_lots.status,
+        outward_status: inwardSchema.inward_lots.outward_status,
         created_at: inwardSchema.inward_lots.created_at,
         quality_name: mastersSchema.qualities.quality_name,
         quality_code: mastersSchema.qualities.quality_code,
@@ -2614,5 +2716,52 @@ export class InwardService implements OnModuleInit {
 
       return { success: true, message: 'Inward lot deleted successfully', deleted: deleted[0] };
     });
+  }
+
+  async updateLot(id: string, updateDto: UpdateInwardLotDto, userId: string) {
+    const existing = await this.db
+      .select()
+      .from(inwardSchema.inward_lots)
+      .where(eq(inwardSchema.inward_lots.id, id))
+      .limit(1);
+
+    if (existing.length === 0) {
+      throw new NotFoundException('Inward lot not found');
+    }
+
+    const currentLot = existing[0];
+    const updateData: Partial<typeof inwardSchema.inward_lots.$inferInsert> = {
+      updated_at: new Date(),
+    };
+
+    if (updateDto.remarks !== undefined) {
+      updateData.remarks = updateDto.remarks ? updateDto.remarks.trim() : null;
+    }
+    if (updateDto.description !== undefined) {
+      updateData.description = updateDto.description ? updateDto.description.trim() : null;
+    }
+    if (updateDto.lot_number !== undefined) {
+      updateData.lot_number = updateDto.lot_number ? updateDto.lot_number.trim() : null;
+    }
+    if (updateDto.challan_number !== undefined) {
+      updateData.challan_number = updateDto.challan_number ? updateDto.challan_number.trim() : null;
+    }
+
+    const [updated] = await this.db
+      .update(inwardSchema.inward_lots)
+      .set(updateData)
+      .where(eq(inwardSchema.inward_lots.id, id))
+      .returning();
+
+    await this.auditService.log({
+      userId,
+      action: 'UPDATE_INWARD_LOT',
+      entityType: 'inward_lots',
+      entityId: id,
+      oldData: currentLot,
+      newData: updated,
+    });
+
+    return updated;
   }
 }

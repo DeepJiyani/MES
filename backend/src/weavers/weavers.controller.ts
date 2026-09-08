@@ -16,7 +16,7 @@ export class WeaversController {
   constructor(private readonly service: WeaversService) {}
 
   @Get(['weavers/loom-types', 'loom-types'])
-  @Roles('MILL_MASTER', 'GATE_CLERK', 'LAB_ASSISTANT', 'PRODUCTION_PLANNER', 'DISPATCH_BILLING', 'HR_ADMIN')
+  @Roles('MILL_MASTER', 'GATE_CLERK', 'LAB_ASSISTANT', 'PRODUCTION_PLANNER', 'HR_ADMIN')
   findAllLoomTypes() {
     return this.service.findAllLoomTypes();
   }
@@ -28,7 +28,7 @@ export class WeaversController {
   }
 
   @Get(['weavers/quality-ratings', 'quality-ratings'])
-  @Roles('MILL_MASTER', 'GATE_CLERK', 'LAB_ASSISTANT', 'PRODUCTION_PLANNER', 'DISPATCH_BILLING', 'HR_ADMIN')
+  @Roles('MILL_MASTER', 'GATE_CLERK', 'LAB_ASSISTANT', 'PRODUCTION_PLANNER', 'HR_ADMIN')
   findAllQualityRatings() {
     return this.service.findAllQualityRatings();
   }
@@ -46,13 +46,13 @@ export class WeaversController {
   }
 
   @Get('weavers')
-  @Roles('MILL_MASTER', 'GATE_CLERK', 'LAB_ASSISTANT', 'PRODUCTION_PLANNER', 'DISPATCH_BILLING', 'HR_ADMIN')
+  @Roles('MILL_MASTER', 'GATE_CLERK', 'LAB_ASSISTANT', 'PRODUCTION_PLANNER', 'HR_ADMIN')
   findAll(@Query() query: PaginationQueryDto) {
     return this.service.findAll(query);
   }
 
   @Get('weavers/:id')
-  @Roles('MILL_MASTER', 'GATE_CLERK', 'LAB_ASSISTANT', 'PRODUCTION_PLANNER', 'DISPATCH_BILLING', 'HR_ADMIN')
+  @Roles('MILL_MASTER', 'GATE_CLERK', 'LAB_ASSISTANT', 'PRODUCTION_PLANNER', 'HR_ADMIN')
   findOne(@Param('id') id: string) {
     return this.service.findOne(id);
   }

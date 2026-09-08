@@ -28,9 +28,9 @@ export class CreateProgramDirectDto {
   @Min(1)
   number_of_rolls: number;
 
-  @IsNotEmpty()
+  @IsOptional()
   @IsNumberString()
-  meters_used: string;
+  meters_used?: string;
 
   @IsNotEmpty()
   @IsDateString()

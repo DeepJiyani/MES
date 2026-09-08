@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 "use client";
 
-import { useEffect, useState, Suspense, useCallback, useRef } from 'react';
+import { useEffect, useState, useMemo, Suspense, useCallback } from 'react';
 import { api } from '@/lib/api';
 import { useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
@@ -9,148 +9,17 @@ import {
   Layers,
   ArrowRight,
   Copy,
-  ChevronDown,
-  CheckCircle2,
 } from 'lucide-react';
 import { AddNewButton } from '@/components/ui/AddNewButton';
 import { useFormStatePreservation } from '@/lib/hooks/useFormStatePreservation';
+import { Autocomplete } from '@/components/ui/Autocomplete';
 
-function isValidHexColor(val?: string): boolean {
-  if (!val) return false;
-  const clean = val.trim().replace(/^#/, '');
-  return /^[0-9A-Fa-f]{6}$/.test(clean) || /^[0-9A-Fa-f]{3}$/.test(clean);
-}
-
-function getSwatchColor(colorCode?: string, colorName?: string): string {
-  if (colorCode) {
-    const cleanCode = colorCode.trim();
-    if (isValidHexColor(cleanCode)) {
-      return cleanCode.startsWith('#') ? cleanCode : `#${cleanCode}`;
-    }
-    if (/^(rgb|hsl)/i.test(cleanCode)) {
-      return cleanCode;
-    }
-    if (/^[a-z]+$/i.test(cleanCode) && !cleanCode.toUpperCase().startsWith('CLR-')) {
-      return cleanCode;
-    }
-  }
-  if (colorName) {
-    const cleanName = colorName.trim().toLowerCase();
-    if (/^[a-z]+$/i.test(cleanName)) {
-      return cleanName;
-    }
-  }
-  return '#CBD5E1';
-}
-
-function ColorSelectDropdown({
-  colors,
-  selectedColorId,
-  onChange,
-  disabled,
-}: {
-  colors: any[];
-  selectedColorId: string;
-  onChange: (colorId: string) => void;
-  disabled?: boolean;
-}) {
-  const [isOpen, setIsOpen] = useState(false);
-  const dropdownRef = useRef<HTMLDivElement>(null);
-
-  const selectedColor = colors.find((c) => c.id === selectedColorId);
-
-  useEffect(() => {
-    function handleClickOutside(event: MouseEvent) {
-      if (dropdownRef.current && !dropdownRef.current.contains(event.target as Node)) {
-        setIsOpen(false);
-      }
-    }
-    if (isOpen) {
-      document.addEventListener('mousedown', handleClickOutside);
-    }
-    return () => {
-      document.removeEventListener('mousedown', handleClickOutside);
-    };
-  }, [isOpen]);
-
-  return (
-    <div className="relative" ref={dropdownRef}>
-      <button
-        type="button"
-        disabled={disabled}
-        onClick={() => setIsOpen(!isOpen)}
-        className={`w-full border rounded px-3 py-2 text-sm bg-white text-left flex items-center justify-between transition focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-50 disabled:bg-slate-50 ${
-          isOpen ? 'border-blue-500 ring-2 ring-blue-100' : 'border-slate-300 hover:border-slate-400'
-        }`}
-      >
-        <div className="flex items-center gap-2.5 min-w-0">
-          {selectedColor ? (
-            <>
-              <span
-                className="w-3.5 h-3.5 rounded-full border border-slate-300 shadow-2xs shrink-0 inline-block"
-                style={{ backgroundColor: getSwatchColor(selectedColor.color_code, selectedColor.color_name) }}
-              />
-              <span className="font-medium text-slate-900 truncate">
-                {selectedColor.color_name} ({selectedColor.color_code})
-              </span>
-            </>
-          ) : (
-            <span className="text-slate-500">-- Select Target Color --</span>
-          )}
-        </div>
-        <ChevronDown className={`w-4 h-4 text-slate-400 shrink-0 transition-transform ${isOpen ? 'rotate-180' : ''}`} />
-      </button>
-
-      {isOpen && (
-        <div className="absolute z-50 mt-1 w-full bg-white rounded-lg shadow-xl border border-slate-200 py-1 max-h-60 overflow-y-auto text-sm animate-in fade-in duration-100">
-          <div
-            onClick={() => {
-              onChange('');
-              setIsOpen(false);
-            }}
-            className="px-3 py-2 text-slate-500 hover:bg-slate-100 cursor-pointer italic"
-          >
-            -- None / Unassigned --
-          </div>
-          {colors.map((c) => {
-            const isSelected = c.id === selectedColorId;
-            return (
-              <div
-                key={c.id}
-                onClick={() => {
-                  onChange(c.id);
-                  setIsOpen(false);
-                }}
-                className={`px-3 py-2 cursor-pointer flex items-center justify-between gap-2 transition ${
-                  isSelected ? 'bg-blue-50 text-blue-900 font-medium' : 'hover:bg-slate-50 text-slate-700'
-                }`}
-              >
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <span
-                    className="w-3.5 h-3.5 rounded-full border border-slate-300 shadow-2xs shrink-0 inline-block"
-                    style={{ backgroundColor: getSwatchColor(c.color_code, c.color_name) }}
-                  />
-                  <span className="truncate">
-                    {c.color_name} ({c.color_code})
-                  </span>
-                </div>
-                {isSelected && <CheckCircle2 className="w-4 h-4 text-blue-600 shrink-0" />}
-              </div>
-            );
-          })}
-        </div>
-      )}
-    </div>
-  );
-}
 
 interface LabTrialFormState {
   customerId: string;
   weaverId: string;
   qualityId: string;
-  colorId: string;
   targetColor: string;
-  colorDensityPercent: string;
   gsm?: string;
   glm?: string;
 }
@@ -174,9 +43,7 @@ function NewLabTrialContent() {
   const [customerId, setCustomerId] = useState(paramCustomerId || '');
   const [weaverId, setWeaverId] = useState(paramWeaverId || '');
   const [qualityId, setQualityId] = useState(paramQualityId || '');
-  const [colorId, setColorId] = useState('');
   const [targetColor, setTargetColor] = useState('');
-  const [colorDensityPercent, setColorDensityPercent] = useState('0.00');
   const [gsm, setGsm] = useState('');
   const [glm, setGlm] = useState('');
 
@@ -184,7 +51,6 @@ function NewLabTrialContent() {
   const [customers, setCustomers] = useState<any[]>([]);
   const [weavers, setWeavers] = useState<any[]>([]);
   const [qualities, setQualities] = useState<any[]>([]);
-  const [colors, setColors] = useState<any[]>([]);
   const [loadingMasters, setLoadingMasters] = useState(true);
 
   // Status & Error states
@@ -199,18 +65,15 @@ function NewLabTrialContent() {
       api.get('/customers?all=true'),
       api.get('/weavers?all=true'),
       api.get('/qualities?all=true'),
-      api.get('/colors?all=true'),
     ])
-      .then(([custRes, weaverRes, qualRes, colRes]) => {
+      .then(([custRes, weaverRes, qualRes]) => {
         const activeCusts = getList(custRes).filter((c: any) => c.is_active !== false);
         const activeWeavers = getList(weaverRes).filter((w: any) => w.is_active !== false);
         const activeQualities = getList(qualRes).filter((q: any) => q.is_active !== false);
-        const activeColors = getList(colRes).filter((c: any) => c.is_active !== false);
 
         setCustomers(activeCusts);
         setWeavers(activeWeavers);
         setQualities(activeQualities);
-        setColors(activeColors);
       })
       .catch((err: any) => {
         setError(err.response?.data?.message || 'Failed to load master options');
@@ -222,6 +85,32 @@ function NewLabTrialContent() {
     fetchMasters();
   }, [fetchMasters]);
 
+  // Dynamic Fabric Quality Filtering:
+  // - If Customer is selected: show GLOBAL qualities + CUSTOMER_SPECIFIC qualities assigned to this customer.
+  // - If no Customer is selected: show all GLOBAL qualities.
+  const filteredQualities = useMemo(() => {
+    if (!customerId) {
+      return qualities.filter((q: any) => (q.customer_scope || 'GLOBAL') === 'GLOBAL');
+    }
+    return qualities.filter((q: any) => {
+      if (q.customer_scope === 'CUSTOMER_SPECIFIC') {
+        const assignedIds = Array.isArray(q.customer_ids) ? q.customer_ids : [];
+        return assignedIds.includes(customerId);
+      }
+      return true; // GLOBAL
+    });
+  }, [qualities, customerId]);
+
+  // Clear selected quality if it is no longer valid for the selected customer
+  useEffect(() => {
+    if (qualityId) {
+      const isValid = filteredQualities.some((q: any) => q.id === qualityId);
+      if (!isValid) {
+        setQualityId('');
+      }
+    }
+  }, [filteredQualities, qualityId]);
+
   // Duplication Pre-population
   useEffect(() => {
     if (duplicateRecipeId) {
@@ -232,10 +121,8 @@ function NewLabTrialContent() {
           if (rec.customer_id) setCustomerId(rec.customer_id);
           if (rec.weaver_id) setWeaverId(rec.weaver_id);
           if (rec.quality_id) setQualityId(rec.quality_id);
-          if (rec.color_id) setColorId(rec.color_id);
           if (rec.target_color) setTargetColor(`${rec.target_color} (Duplicate)`);
           else setTargetColor(`Duplicate of ${rec.recipe_id}`);
-          if (rec.color_density_percent) setColorDensityPercent(rec.color_density_percent);
         })
         .catch((err: any) => {
           setError(err.response?.data?.message || 'Failed to load source recipe for duplication');
@@ -248,9 +135,7 @@ function NewLabTrialContent() {
           if (trialData.customer_id) setCustomerId(trialData.customer_id);
           if (trialData.weaver_id) setWeaverId(trialData.weaver_id);
           if (trialData.quality_id) setQualityId(trialData.quality_id);
-          if (trialData.color_id) setColorId(trialData.color_id);
           if (trialData.target_color) setTargetColor(`${trialData.target_color} (Copy)`);
-          if (trialData.color_density_percent) setColorDensityPercent(trialData.color_density_percent);
           if (trialData.gsm) setGsm(trialData.gsm);
           if (trialData.glm) setGlm(trialData.glm);
         })
@@ -265,9 +150,7 @@ function NewLabTrialContent() {
     if (restored.customerId !== undefined) setCustomerId(restored.customerId);
     if (restored.weaverId !== undefined) setWeaverId(restored.weaverId);
     if (restored.qualityId !== undefined) setQualityId(restored.qualityId);
-    if (restored.colorId !== undefined) setColorId(restored.colorId);
     if (restored.targetColor !== undefined) setTargetColor(restored.targetColor);
-    if (restored.colorDensityPercent !== undefined) setColorDensityPercent(restored.colorDensityPercent);
     if (restored.gsm !== undefined) setGsm(restored.gsm);
     if (restored.glm !== undefined) setGlm(restored.glm);
   }, [fetchMasters]);
@@ -281,9 +164,7 @@ function NewLabTrialContent() {
     customerId,
     weaverId,
     qualityId,
-    colorId,
     targetColor,
-    colorDensityPercent,
     gsm,
     glm,
   });
@@ -303,9 +184,7 @@ function NewLabTrialContent() {
           customer_id: customerId || undefined,
           weaver_id: weaverId || undefined,
           quality_id: qualityId,
-          color_id: colorId || undefined,
           target_color: targetColor.trim() || undefined,
-          color_density_percent: colorDensityPercent || '0.00',
           gsm: gsm.trim() || undefined,
           glm: glm.trim() || undefined,
         });
@@ -318,9 +197,7 @@ function NewLabTrialContent() {
           customer_id: customerId || undefined,
           weaver_id: weaverId || undefined,
           quality_id: qualityId,
-          color_id: colorId || undefined,
           target_color: targetColor.trim() || undefined,
-          color_density_percent: colorDensityPercent || '0.00',
         });
         router.push(`/lab/${res.data.id}`);
         return;
@@ -330,9 +207,7 @@ function NewLabTrialContent() {
         customer_id: customerId || undefined,
         weaver_id: weaverId || undefined,
         quality_id: qualityId,
-        color_id: colorId || undefined,
         target_color: targetColor.trim() || undefined,
-        color_density_percent: colorDensityPercent || '0.00',
         gsm: gsm.trim() || undefined,
         glm: glm.trim() || undefined,
       });
@@ -444,19 +319,18 @@ function NewLabTrialContent() {
                 allowedRoles={['MILL_MASTER', 'GATE_CLERK']}
               />
             </div>
-            <select
+            <Autocomplete
               value={customerId}
-              onChange={(e) => setCustomerId(e.target.value)}
+              onChange={(val) => setCustomerId(val || '')}
+              placeholder="-- Select Customer (Optional) --"
+              allValue=""
+              staticOptions={customers.map((c) => ({
+                id: c.id,
+                label: c.company_name,
+                subLabel: `(${c.customer_code})`,
+              }))}
               disabled={loadingMasters}
-              className="w-full border border-slate-300 rounded px-3 py-2 text-sm text-slate-900 bg-white"
-            >
-              <option value="">-- Select Customer (Optional) --</option>
-              {customers.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.company_name} ({c.customer_code})
-                </option>
-              ))}
-            </select>
+            />
           </div>
 
           {/* Weaver */}
@@ -470,19 +344,18 @@ function NewLabTrialContent() {
                 allowedRoles={['MILL_MASTER', 'GATE_CLERK']}
               />
             </div>
-            <select
+            <Autocomplete
               value={weaverId}
-              onChange={(e) => setWeaverId(e.target.value)}
+              onChange={(val) => setWeaverId(val || '')}
+              placeholder="-- Select Weaver (Optional) --"
+              allValue=""
+              staticOptions={weavers.map((w) => ({
+                id: w.id,
+                label: w.weaver_name,
+                subLabel: `(${w.weaver_code})`,
+              }))}
               disabled={loadingMasters}
-              className="w-full border border-slate-300 rounded px-3 py-2 text-sm text-slate-900 bg-white"
-            >
-              <option value="">-- Select Weaver (Optional) --</option>
-              {weavers.map((w) => (
-                <option key={w.id} value={w.id}>
-                  {w.weaver_name} ({w.weaver_code})
-                </option>
-              ))}
-            </select>
+            />
           </div>
 
           {/* Quality */}
@@ -496,37 +369,19 @@ function NewLabTrialContent() {
                 allowedRoles={['MILL_MASTER', 'LAB_ASSISTANT']}
               />
             </div>
-            <select
+            <Autocomplete
               value={qualityId}
-              onChange={(e) => setQualityId(e.target.value)}
-              required
-              disabled={loadingMasters}
-              className="w-full border border-slate-300 rounded px-3 py-2 text-sm text-slate-900 bg-white"
-            >
-              <option value="">-- Select Fabric Quality --</option>
-              {qualities.map((q) => (
-                <option key={q.id} value={q.id}>
-                  {q.quality_name} ({q.quality_code})
-                </option>
-              ))}
-            </select>
-          </div>
-
-          {/* Target Color Master */}
-          <div>
-            <div className="flex justify-between items-center mb-1">
-              <label className="block text-xs font-semibold text-slate-700">Target Color Master (Optional)</label>
-              <AddNewButton
-                onAddNew={() =>
-                  navigateToCreate('/colors/new', 'colorId', getCurrentFormData())
-                }
-                allowedRoles={['MILL_MASTER', 'LAB_ASSISTANT']}
-              />
-            </div>
-            <ColorSelectDropdown
-              colors={colors}
-              selectedColorId={colorId}
-              onChange={(val) => setColorId(val)}
+              onChange={(val) => {
+                setQualityId(val || '');
+                setError('');
+              }}
+              placeholder="-- Select Fabric Quality --"
+              allValue=""
+              staticOptions={filteredQualities.map((q) => ({
+                id: q.id,
+                label: q.quality_name,
+                subLabel: `(${q.quality_code})${q.customer_scope === 'CUSTOMER_SPECIFIC' ? ' [Customer Specific]' : ''}`,
+              }))}
               disabled={loadingMasters}
             />
           </div>
@@ -542,23 +397,6 @@ function NewLabTrialContent() {
               onChange={(e) => setTargetColor(e.target.value)}
               placeholder="e.g. Royal Navy 402, Deep Maroon (Optional)"
               className="w-full border border-slate-300 rounded px-3 py-2 text-sm text-slate-900 bg-white"
-            />
-          </div>
-
-          {/* Color Density % */}
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1">
-              Target Color Density / Depth % (Optional)
-            </label>
-            <input
-              type="number"
-              step="0.01"
-              min="0"
-              max="100"
-              value={colorDensityPercent}
-              onChange={(e) => setColorDensityPercent(e.target.value)}
-              placeholder="e.g. 1.25"
-              className="w-full border border-slate-300 rounded px-3 py-2 text-sm text-slate-900 bg-white font-mono"
             />
           </div>
 

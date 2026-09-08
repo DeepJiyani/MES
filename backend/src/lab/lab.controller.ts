@@ -223,6 +223,16 @@ export class LabController {
     return this.operationsService.deleteTrialProcess(id, procId, user.userId);
   }
 
+  @Post(':id/processes/:procId/duplicate')
+  @Roles('MILL_MASTER', 'LAB_ASSISTANT')
+  duplicateTrialProcess(
+    @Param('id') id: string,
+    @Param('procId') procId: string,
+    @CurrentUser() user: any,
+  ) {
+    return this.operationsService.duplicateTrialProcess(id, procId, user.userId);
+  }
+
   // --- Operations ---
   @Post(':id/processes/:procId/operations')
   @Roles('MILL_MASTER', 'LAB_ASSISTANT')
@@ -267,6 +277,17 @@ export class LabController {
     @CurrentUser() user: any,
   ) {
     return this.operationsService.deleteOperation(id, procId, opId, user.userId);
+  }
+
+  @Post(':id/processes/:procId/operations/:opId/duplicate')
+  @Roles('MILL_MASTER', 'LAB_ASSISTANT')
+  duplicateOperation(
+    @Param('id') id: string,
+    @Param('procId') procId: string,
+    @Param('opId') opId: string,
+    @CurrentUser() user: any,
+  ) {
+    return this.operationsService.duplicateOperation(id, procId, opId, user.userId);
   }
 
   // --- Instructions ---
@@ -317,6 +338,18 @@ export class LabController {
     @CurrentUser() user: any,
   ) {
     return this.operationsService.deleteInstruction(id, procId, opId, instId, user.userId);
+  }
+
+  @Post(':id/processes/:procId/operations/:opId/instructions/:instId/duplicate')
+  @Roles('MILL_MASTER', 'LAB_ASSISTANT')
+  duplicateInstruction(
+    @Param('id') id: string,
+    @Param('procId') procId: string,
+    @Param('opId') opId: string,
+    @Param('instId') instId: string,
+    @CurrentUser() user: any,
+  ) {
+    return this.operationsService.duplicateInstruction(id, procId, opId, instId, user.userId);
   }
 
   // =========================================================================

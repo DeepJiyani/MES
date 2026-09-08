@@ -36,8 +36,8 @@ interface AddEditInstructionFormProps {
   onNavigateToCreate?: (route: string, targetKey: string, draft: any) => void;
 }
 
-const getDefaultParams = (type: string, existingParams?: Record<string, any>): Record<string, any> => {
-  const base = existingParams ? { ...existingParams } : {};
+const getDefaultParams = (type: string, existingParams?: Record<string, any> | null): Record<string, any> => {
+  const base = existingParams && typeof existingParams === 'object' ? { ...existingParams } : {};
   if (type === 'ADD_CHEMICAL') {
     return { ...base, unit: base.unit || 'g/L' };
   }
@@ -94,9 +94,9 @@ export const AddEditInstructionForm: React.FC<AddEditInstructionFormProps> = ({
       const type = initialData.instruction_type || defaultType || 'ADD_CHEMICAL';
       if (initialData.instruction_type) setInstructionType(initialData.instruction_type);
       setParams(getDefaultParams(type, initialData.params));
-      if (initialData.chemical_id !== undefined) setChemicalId(initialData.chemical_id);
-      if (initialData.color_id !== undefined) setColorId(initialData.color_id);
-      if (initialData.notes !== undefined) setNotes(initialData.notes);
+      if (initialData.chemical_id !== undefined) setChemicalId(initialData.chemical_id || '');
+      if (initialData.color_id !== undefined) setColorId(initialData.color_id || '');
+      if (initialData.notes !== undefined) setNotes(initialData.notes || '');
     }
   }, [initialData, defaultType]);
 
@@ -248,7 +248,7 @@ export const AddEditInstructionForm: React.FC<AddEditInstructionFormProps> = ({
       delete finalParams.target_ph;
     }
 
-    if (instructionType === 'CUSTOM' && (!finalParams.description || !finalParams.description.trim())) {
+    if (instructionType === 'CUSTOM' && (!finalParams.description || !String(finalParams.description).trim())) {
       setError('Custom description is required.');
       return;
     }
@@ -270,11 +270,11 @@ export const AddEditInstructionForm: React.FC<AddEditInstructionFormProps> = ({
       await onSave({
         instruction_type: instructionType,
         params: finalParams,
-        chemical_id: activeMeta.requiresChemical ? chemicalId : undefined,
+        chemical_id: activeMeta.requiresChemical ? (chemicalId || undefined) : undefined,
         chemical_name: selectedChemicalOption?.label || initialData?.chemical_name,
-        color_id: activeMeta.requiresColor ? colorId : undefined,
+        color_id: activeMeta.requiresColor ? (colorId || undefined) : undefined,
         color_name: selectedColorOption?.label || initialData?.color_name,
-        notes: notes.trim() || undefined,
+        notes: (notes || '').trim() || undefined,
       });
     } catch (err: any) {
       setError(
@@ -451,7 +451,7 @@ export const AddEditInstructionForm: React.FC<AddEditInstructionFormProps> = ({
           <input
             type="text"
             placeholder="e.g. Add gradually over 5 minutes; check bath exhaustion"
-            value={notes}
+            value={notes || ''}
             onChange={(e) => setNotes(e.target.value)}
             className="w-full text-sm rounded-lg border border-slate-300 bg-white px-3 py-2 text-slate-900 focus:ring-2 focus:ring-blue-500 focus:outline-none"
           />

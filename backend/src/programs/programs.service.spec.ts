@@ -3,14 +3,17 @@ import { ProgramsService } from './programs.service';
 import { DRIZZLE } from '../drizzle/drizzle.module';
 import { AuditService } from '../audit/audit.service';
 import { PlanningGateway } from '../notifications/planning.gateway';
-import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, NotFoundException, ForbiddenException } from '@nestjs/common';
 import * as mastersSchema from '../drizzle/schema/masters.schema';
+
+import { RecipesService } from '../recipes/recipes.service';
 
 describe('ProgramsService', () => {
   let service: ProgramsService;
   let mockDb: any;
   let mockAuditService: any;
   let mockPlanningGateway: any;
+  let mockRecipesService: any;
 
   beforeEach(async () => {
     mockAuditService = {
@@ -19,6 +22,10 @@ describe('ProgramsService', () => {
 
     mockPlanningGateway = {
       emitToRoom: jest.fn(),
+    };
+
+    mockRecipesService = {
+      findStepsForRecipe: jest.fn().mockResolvedValue({ processes: [], steps: [] }),
     };
 
     mockDb = {
@@ -35,6 +42,7 @@ describe('ProgramsService', () => {
         { provide: DRIZZLE, useValue: mockDb },
         { provide: AuditService, useValue: mockAuditService },
         { provide: PlanningGateway, useValue: mockPlanningGateway },
+        { provide: RecipesService, useValue: mockRecipesService },
       ],
     }).compile();
 
@@ -1425,4 +1433,555 @@ describe('ProgramsService', () => {
       ).rejects.toThrow(ConflictException);
     });
   });
+
+  describe('V2 Recipe Steps & Optional Meters Used in Direct Program', () => {
+    it('should successfully resolve v2 recipe steps from recipe_processes without throwing Recipe has no steps', async () => {
+      mockDb.transaction.mockImplementation(async (callback: any) => {
+        let selectCall = 0;
+        const mockTx = {
+          execute: jest.fn().mockResolvedValue([{ code: 'PRG-20260907-0001' }]),
+          select: jest.fn().mockImplementation(() => {
+            return {
+              from: jest.fn().mockImplementation((table) => {
+                if (table === mastersSchema.qualities) {
+                  return {
+                    where: jest.fn().mockResolvedValue([
+                      { id: 'qual-1', quality_name: 'Cotton 60s', customer_scope: 'GLOBAL' },
+                    ]),
+                  };
+                }
+                selectCall++;
+                if (selectCall === 1) {
+                  return {
+                    where: jest.fn().mockReturnValue({
+                      for: jest.fn().mockResolvedValue([{ id: 'lot-1', total_received_meters: '1000.000', remaining_unassigned_meters: '1000.000', customer_id: 'cust-1', quality_id: 'qual-1' }]),
+                    }),
+                  };
+                }
+                if (selectCall === 2) {
+                  return { where: jest.fn().mockResolvedValue([]) };
+                }
+                if (selectCall === 3) {
+                  return {
+                    where: jest.fn().mockResolvedValue([{ id: 'v2-recipe-1', customer_id: 'cust-1', quality_id: 'qual-1', status: 'APPROVED' }]),
+                  };
+                }
+                if (selectCall === 4) {
+                  // v2 recipe_processes returns steps
+                  return {
+                    innerJoin: jest.fn().mockReturnValue({
+                      where: jest.fn().mockReturnValue({
+                        orderBy: jest.fn().mockResolvedValue([
+                          { sequence_no: 1, process_id: 'proc-1', required_machine_class: 'JETS' },
+                          { sequence_no: 2, process_id: 'proc-2', required_machine_class: 'DRYERS' },
+                        ]),
+                      }),
+                    }),
+                  };
+                }
+                if (selectCall === 5) {
+                  return {
+                    where: jest.fn().mockReturnValue({
+                      orderBy: jest.fn().mockReturnValue({
+                        for: jest.fn().mockResolvedValue([
+                          { id: 'piece-1', piece_number: 1, status: 'ACTIVE' },
+                        ]),
+                      }),
+                    }),
+                  };
+                }
+                if (selectCall === 6) {
+                  return {
+                    innerJoin: jest.fn().mockReturnValue({
+                      where: jest.fn().mockResolvedValue([]),
+                    }),
+                  };
+                }
+                return { where: jest.fn().mockResolvedValue([]) };
+              }),
+            };
+          }),
+          update: jest.fn().mockReturnValue({
+            set: jest.fn().mockReturnValue({
+              where: jest.fn().mockResolvedValue([]),
+            }),
+          }),
+          insert: jest.fn().mockImplementation(() => ({
+            values: jest.fn().mockImplementation((val) => ({
+              returning: jest.fn().mockResolvedValue([{
+                id: 'prog-1',
+                program_id: 'PRG-20260907-0001',
+                status: 'PENDING_ALLOTMENT',
+              }]),
+            })),
+          })),
+        };
+        return callback(mockTx);
+      });
+
+      const res = await service.createProgramDirect(
+        {
+          lot_id: 'lot-1',
+          recipe_id: 'v2-recipe-1',
+          customer_id: 'cust-1',
+          quality_id: 'qual-1',
+          number_of_rolls: 1,
+          expected_completion_date: '2026-09-10',
+        },
+        'user-1'
+      );
+
+      expect(res.program_id).toBe('PRG-20260907-0001');
+      expect(res.rolls).toHaveLength(1);
+    });
+
+    it('should allow meters_used to be omitted without deducting lot unassigned meters', async () => {
+      let lotUpdated = false;
+      mockDb.transaction.mockImplementation(async (callback: any) => {
+        let selectCall = 0;
+        const mockTx = {
+          execute: jest.fn().mockResolvedValue([{ code: 'PRG-20260907-0002' }]),
+          select: jest.fn().mockImplementation(() => {
+            return {
+              from: jest.fn().mockImplementation((table) => {
+                if (table === mastersSchema.qualities) {
+                  return {
+                    where: jest.fn().mockResolvedValue([
+                      { id: 'qual-1', quality_name: 'Cotton 60s', customer_scope: 'GLOBAL' },
+                    ]),
+                  };
+                }
+                selectCall++;
+                if (selectCall === 1) {
+                  return {
+                    where: jest.fn().mockReturnValue({
+                      for: jest.fn().mockResolvedValue([{ id: 'lot-1', total_received_meters: '1000.000', remaining_unassigned_meters: '1000.000', customer_id: 'cust-1', quality_id: 'qual-1' }]),
+                    }),
+                  };
+                }
+                if (selectCall === 2) {
+                  return { where: jest.fn().mockResolvedValue([]) };
+                }
+                if (selectCall === 3) {
+                  return {
+                    where: jest.fn().mockResolvedValue([{ id: 'v2-recipe-1', customer_id: 'cust-1', quality_id: 'qual-1', status: 'APPROVED' }]),
+                  };
+                }
+                if (selectCall === 4) {
+                  return {
+                    innerJoin: jest.fn().mockReturnValue({
+                      where: jest.fn().mockReturnValue({
+                        orderBy: jest.fn().mockResolvedValue([
+                          { sequence_no: 1, process_id: 'proc-1', required_machine_class: 'JETS' },
+                        ]),
+                      }),
+                    }),
+                  };
+                }
+                if (selectCall === 5) {
+                  return {
+                    where: jest.fn().mockReturnValue({
+                      orderBy: jest.fn().mockReturnValue({
+                        for: jest.fn().mockResolvedValue([
+                          { id: 'piece-1', piece_number: 1, status: 'ACTIVE' },
+                        ]),
+                      }),
+                    }),
+                  };
+                }
+                if (selectCall === 6) {
+                  return {
+                    innerJoin: jest.fn().mockReturnValue({
+                      where: jest.fn().mockResolvedValue([]),
+                    }),
+                  };
+                }
+                return { where: jest.fn().mockResolvedValue([]) };
+              }),
+            };
+          }),
+          update: jest.fn().mockImplementation((table) => {
+            lotUpdated = true;
+            return {
+              set: jest.fn().mockReturnValue({
+                where: jest.fn().mockResolvedValue([]),
+              }),
+            };
+          }),
+          insert: jest.fn().mockImplementation(() => ({
+            values: jest.fn().mockImplementation((val) => ({
+              returning: jest.fn().mockResolvedValue([{
+                id: 'prog-2',
+                program_id: 'PRG-20260907-0002',
+                status: 'PENDING_ALLOTMENT',
+                meters_used: null,
+              }]),
+            })),
+          })),
+        };
+        return callback(mockTx);
+      });
+
+      const res = await service.createProgramDirect(
+        {
+          lot_id: 'lot-1',
+          recipe_id: 'v2-recipe-1',
+          customer_id: 'cust-1',
+          quality_id: 'qual-1',
+          number_of_rolls: 1,
+          // meters_used omitted
+          expected_completion_date: '2026-09-10',
+        },
+        'user-1'
+      );
+
+      expect(res.program_id).toBe('PRG-20260907-0002');
+      // When meters_used is omitted, lot remaining_unassigned_meters is NOT updated
+      expect(lotUpdated).toBe(false);
+    });
+  });
+
+  describe('Program-Specific Recipe Updates & Isolation', () => {
+    const mockMasterProcesses = [
+      {
+        id: 'proc-1',
+        sequence_no: 1,
+        process_name: 'Scouring & Bleaching',
+        operations: [
+          {
+            id: 'op-1',
+            sequence_no: 1,
+            operation_name: 'Chemical Add',
+            instructions: [
+              {
+                id: 'inst-1',
+                sequence_no: 1,
+                instruction_type: 'ADD_CHEMICAL',
+                chemical_name: 'Chemical A',
+                params: { dosage: '1.0', unit: 'g/L' },
+              },
+            ],
+          },
+        ],
+      },
+    ];
+
+    it('should throw ForbiddenException if user role is not MILL_MASTER when updating instance recipe', async () => {
+      await expect(
+        service.updateProgramRecipeInstance(
+          'prog-1',
+          { processes: mockMasterProcesses },
+          'user-1',
+          'MACHINE_OPERATOR'
+        )
+      ).rejects.toThrow(ForbiddenException);
+
+      await expect(
+        service.updateProgramRecipeInstance(
+          'prog-1',
+          { processes: mockMasterProcesses },
+          'user-1',
+          'LAB_ASSISTANT'
+        )
+      ).rejects.toThrow(ForbiddenException);
+    });
+
+    it('should throw BadRequestException if program is COMPLETED or CANCELLED', async () => {
+      mockDb.transaction.mockImplementation(async (cb: any) => {
+        const tx = {
+          select: jest.fn().mockReturnValue({
+            from: jest.fn().mockReturnValue({
+              where: jest.fn().mockReturnValue({
+                for: jest.fn().mockResolvedValue([
+                  {
+                    id: 'prog-1',
+                    status: 'COMPLETED',
+                    recipe_id: 'rec-1',
+                  },
+                ]),
+              }),
+            }),
+          }),
+        };
+        return cb(tx);
+      });
+
+      await expect(
+        service.updateProgramRecipeInstance(
+          'prog-1',
+          { processes: mockMasterProcesses },
+          'user-1',
+          'MILL_MASTER'
+        )
+      ).rejects.toThrow(BadRequestException);
+    });
+
+    it('should update program instance recipe, record parameter diff, update is_recipe_customized flag, and leave master recipe untouched', async () => {
+      let programFlagUpdated = false;
+      let overrideInserted = false;
+      let auditLogged = false;
+
+      const customizedProcesses = [
+        {
+          id: 'proc-1',
+          sequence_no: 1,
+          process_name: 'Scouring & Bleaching',
+          operations: [
+            {
+              id: 'op-1',
+              sequence_no: 1,
+              operation_name: 'Chemical Add',
+              instructions: [
+                {
+                  id: 'inst-1',
+                  sequence_no: 1,
+                  instruction_type: 'ADD_CHEMICAL',
+                  chemical_name: 'Chemical A',
+                  params: { dosage: '1.2', unit: 'g/L' }, // Changed 1.0 -> 1.2
+                },
+              ],
+            },
+          ],
+        },
+      ];
+
+      mockRecipesService.findStepsForRecipe.mockResolvedValue({
+        id: 'rec-1',
+        recipe_id: 'REC-20260908-0001',
+        processes: mockMasterProcesses,
+      });
+
+      mockDb.transaction.mockImplementation(async (cb: any) => {
+        const tx = {
+          select: jest.fn()
+            .mockReturnValueOnce({
+              from: jest.fn().mockReturnValue({
+                where: jest.fn().mockReturnValue({
+                  for: jest.fn().mockResolvedValue([
+                    {
+                      id: 'prog-b',
+                      program_id: 'PRG-B',
+                      status: 'PENDING_ALLOTMENT',
+                      recipe_id: 'rec-1',
+                      is_recipe_customized: false,
+                    },
+                  ]),
+                }),
+              }),
+            })
+            .mockReturnValueOnce({
+              from: jest.fn().mockReturnValue({
+                where: jest.fn().mockResolvedValue([
+                  {
+                    id: 'rec-1',
+                    revision_no: 1,
+                  },
+                ]),
+              }),
+            })
+            .mockReturnValueOnce({
+              from: jest.fn().mockReturnValue({
+                where: jest.fn().mockResolvedValue([]), // No existing override
+              }),
+            }),
+          insert: jest.fn().mockImplementation(() => {
+            overrideInserted = true;
+            return {
+              values: jest.fn().mockReturnValue({
+                returning: jest.fn().mockResolvedValue([
+                  {
+                    id: 'override-1',
+                    program_id: 'prog-b',
+                    master_recipe_id: 'rec-1',
+                    master_revision_no: 1,
+                    custom_processes: customizedProcesses,
+                    modified_parameters: [
+                      {
+                        instruction_type: 'ADD_CHEMICAL',
+                        chemical_name: 'Chemical A',
+                        parameter: 'dosage',
+                        old_value: '1.0',
+                        new_value: '1.2',
+                      },
+                    ],
+                  },
+                ]),
+              }),
+            };
+          }),
+          update: jest.fn().mockImplementation(() => {
+            programFlagUpdated = true;
+            return {
+              set: jest.fn().mockReturnValue({
+                where: jest.fn().mockResolvedValue([]),
+              }),
+            };
+          }),
+        };
+
+        mockAuditService.logTx.mockImplementation(async () => {
+          auditLogged = true;
+        });
+
+        return cb(tx);
+      });
+
+      const result = await service.updateProgramRecipeInstance(
+        'prog-b',
+        { processes: customizedProcesses },
+        'mill-master-id',
+        'MILL_MASTER'
+      );
+
+      expect(result.success).toBe(true);
+      expect(overrideInserted).toBe(true);
+      expect(programFlagUpdated).toBe(true);
+      expect(auditLogged).toBe(true);
+      expect(result.modified_parameters).toEqual([
+        expect.objectContaining({
+          instruction_type: 'ADD_CHEMICAL',
+          chemical_name: 'Chemical A',
+          parameter: 'dosage',
+          old_value: '1.0',
+          new_value: '1.2',
+        }),
+      ]);
+    });
+
+    it('should return Master Recipe when program is not customized, and return Instance Override when program is customized', async () => {
+      // Mock findOne for Program A (not customized)
+      jest.spyOn(service, 'findOne').mockResolvedValueOnce({
+        id: 'prog-a',
+        program_id: 'PRG-A',
+        recipe_id: 'rec-1',
+        is_recipe_customized: false,
+        recipe: { id: 'rec-1', recipe_id: 'REC-001', revision_no: 1 },
+      } as any);
+
+      // Program A has no override in program_recipe_overrides
+      mockDb.select.mockReturnValueOnce({
+        from: jest.fn().mockReturnValue({
+          where: jest.fn().mockResolvedValue([]),
+        }),
+      });
+
+      mockRecipesService.findStepsForRecipe.mockResolvedValueOnce({
+        id: 'rec-1',
+        recipe_id: 'REC-001',
+        revision_no: 1,
+        processes: mockMasterProcesses, // 1.0 g/L
+      });
+
+      const effectiveA = await service.getEffectiveRecipe('prog-a');
+      expect(effectiveA.is_customized).toBe(false);
+      expect(effectiveA.processes[0].operations[0].instructions[0].params.dosage).toBe('1.0');
+
+      // Mock findOne for Program B (customized)
+      jest.spyOn(service, 'findOne').mockResolvedValueOnce({
+        id: 'prog-b',
+        program_id: 'PRG-B',
+        recipe_id: 'rec-1',
+        is_recipe_customized: true,
+        recipe: { id: 'rec-1', recipe_id: 'REC-001', revision_no: 1 },
+      } as any);
+
+      // Program B has override in program_recipe_overrides
+      const customizedProcesses = [
+        {
+          id: 'proc-1',
+          sequence_no: 1,
+          process_name: 'Scouring & Bleaching',
+          operations: [
+            {
+              id: 'op-1',
+              sequence_no: 1,
+              operation_name: 'Chemical Add',
+              instructions: [
+                {
+                  id: 'inst-1',
+                  sequence_no: 1,
+                  instruction_type: 'ADD_CHEMICAL',
+                  chemical_name: 'Chemical A',
+                  params: { dosage: '1.2', unit: 'g/L' }, // 1.2 g/L
+                },
+              ],
+            },
+          ],
+        },
+      ];
+
+      mockDb.select
+        .mockReturnValueOnce({
+          from: jest.fn().mockReturnValue({
+            where: jest.fn().mockResolvedValue([
+              {
+                id: 'override-b',
+                program_id: 'prog-b',
+                master_recipe_id: 'rec-1',
+                master_revision_no: 1,
+                custom_processes: customizedProcesses,
+                modified_parameters: [],
+                updated_by: 'user-1',
+                updated_at: new Date(),
+              },
+            ]),
+          }),
+        })
+        .mockReturnValueOnce({
+          from: jest.fn().mockReturnValue({
+            leftJoin: jest.fn().mockReturnValue({
+              where: jest.fn().mockResolvedValue([{ username: 'master_user', fullName: 'Mill Master' }]),
+            }),
+          }),
+        });
+
+      const effectiveB = await service.getEffectiveRecipe('prog-b');
+      expect(effectiveB.is_customized).toBe(true);
+      expect(effectiveB.processes[0].operations[0].instructions[0].params.dosage).toBe('1.2');
+      expect(effectiveB.master_recipe_id).toBe('rec-1');
+
+      // Master recipe remains 1.0 g/L for other consumers
+      expect(mockMasterProcesses[0].operations[0].instructions[0].params.dosage).toBe('1.0');
+    });
+
+    it('should allow MILL_MASTER to revert a customized program recipe back to master recipe', async () => {
+      let deleted = false;
+      let updated = false;
+
+      mockDb.transaction.mockImplementation(async (cb: any) => {
+        const tx = {
+          select: jest.fn().mockReturnValue({
+            from: jest.fn().mockReturnValue({
+              where: jest.fn().mockReturnValue({
+                for: jest.fn().mockResolvedValue([
+                  { id: 'prog-b', program_id: 'PRG-B', recipe_id: 'rec-1', is_recipe_customized: true },
+                ]),
+              }),
+            }),
+          }),
+          delete: jest.fn().mockImplementation(() => {
+            deleted = true;
+            return {
+              where: jest.fn().mockResolvedValue([]),
+            };
+          }),
+          update: jest.fn().mockImplementation(() => {
+            updated = true;
+            return {
+              set: jest.fn().mockReturnValue({
+                where: jest.fn().mockResolvedValue([]),
+              }),
+            };
+          }),
+        };
+        return cb(tx);
+      });
+
+      const res = await service.revertProgramRecipeInstance('prog-b', 'user-1', 'MILL_MASTER');
+      expect(res.success).toBe(true);
+      expect(deleted).toBe(true);
+      expect(updated).toBe(true);
+    });
+  });
 });
+

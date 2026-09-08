@@ -40,7 +40,7 @@ export class ExecutionController {
   }
 
   @Get()
-  @Roles('MILL_MASTER', 'PRODUCTION_PLANNER', 'MACHINE_OPERATOR', 'LAB_ASSISTANT', 'DISPATCH_BILLING')
+  @Roles('MILL_MASTER', 'PRODUCTION_PLANNER', 'MACHINE_OPERATOR', 'LAB_ASSISTANT')
   async listExecutions(
     @Query('program_step_id') program_step_id?: string,
     @Query('status') status?: string,
@@ -49,7 +49,7 @@ export class ExecutionController {
   }
 
   @Get(':id')
-  @Roles('MILL_MASTER', 'PRODUCTION_PLANNER', 'MACHINE_OPERATOR', 'LAB_ASSISTANT', 'DISPATCH_BILLING')
+  @Roles('MILL_MASTER', 'PRODUCTION_PLANNER', 'MACHINE_OPERATOR', 'LAB_ASSISTANT')
   async getExecution(@Param('id') id: string) {
     return this.executionService.getExecution(id);
   }

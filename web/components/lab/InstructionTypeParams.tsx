@@ -63,7 +63,7 @@ export const InstructionTypeParams: React.FC<InstructionTypeParamsProps> = ({
 
   const fetchChemicals = useCallback(async (query: string): Promise<AutocompleteOption[]> => {
     try {
-      const q = query.trim();
+      const q = (query || '').trim();
       const res = await api.get(`/chemicals?search=${encodeURIComponent(q)}&pageSize=20&status=ACTIVE`);
       const data = res.data?.data || res.data || [];
       return data.map((c: any) => ({
@@ -96,7 +96,7 @@ export const InstructionTypeParams: React.FC<InstructionTypeParamsProps> = ({
 
   const fetchColors = useCallback(async (query: string): Promise<AutocompleteOption[]> => {
     try {
-      const q = query.trim();
+      const q = (query || '').trim();
       const res = await api.get(`/colors?search=${encodeURIComponent(q)}&pageSize=20&status=ACTIVE`);
       const data = res.data?.data || res.data || [];
       return data.map((c: any) => ({

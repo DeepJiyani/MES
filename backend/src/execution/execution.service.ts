@@ -9,9 +9,10 @@ import * as executionSchema from '../drizzle/schema/execution.schema';
 import * as inventorySchema from '../drizzle/schema/inventory.schema';
 import * as mastersSchema from '../drizzle/schema/masters.schema';
 import * as qcSchema from '../drizzle/schema/qc.schema';
+import * as inwardSchema from '../drizzle/schema/inward.schema';
 import { CompleteExecutionDto } from './dto/complete-execution.dto';
 
-type Schema = typeof programsSchema & typeof executionSchema & typeof inventorySchema & typeof mastersSchema & typeof qcSchema;
+type Schema = typeof programsSchema & typeof executionSchema & typeof inventorySchema & typeof mastersSchema & typeof qcSchema & typeof inwardSchema;
 
 @Injectable()
 export class ExecutionService {
@@ -255,10 +256,10 @@ export class ExecutionService {
       const program = programRows[0];
 
       // Validations
-      if (dto.output_meters > dto.input_meters) {
+      if (dto.output_meters !== undefined && dto.input_meters !== undefined && dto.output_meters > dto.input_meters) {
         throw new BadRequestException('OUTPUT_EXCEEDS_INPUT');
       }
-      if (dto.input_meters > parseFloat(program.assigned_shade_meters as any)) {
+      if (dto.input_meters !== undefined && program.assigned_shade_meters && dto.input_meters > parseFloat(program.assigned_shade_meters as any)) {
         throw new BadRequestException('INPUT_EXCEEDS_ASSIGNED');
       }
 
@@ -266,11 +267,11 @@ export class ExecutionService {
         .set({
           status: 'COMPLETED',
           completed_at: new Date(),
-          actual_temperature: dto.actual_temperature ? dto.actual_temperature.toString() : null,
-          actual_speed: dto.actual_speed ? dto.actual_speed.toString() : null,
-          input_meters: dto.input_meters.toString(),
-          output_meters: dto.output_meters.toString(),
-          notes: dto.notes,
+          actual_temperature: dto.actual_temperature !== undefined && dto.actual_temperature !== null ? dto.actual_temperature.toString() : null,
+          actual_speed: dto.actual_speed !== undefined && dto.actual_speed !== null ? dto.actual_speed.toString() : null,
+          input_meters: dto.input_meters !== undefined && dto.input_meters !== null ? dto.input_meters.toString() : null,
+          output_meters: dto.output_meters !== undefined && dto.output_meters !== null ? dto.output_meters.toString() : null,
+          notes: dto.notes || null,
         })
         .where(eq(executionSchema.process_executions.id, id))
         .returning();
@@ -300,8 +301,38 @@ export class ExecutionService {
           .set({ status: 'PENDING_ALLOTMENT' })
           .where(eq(programsSchema.program_steps.id, nextStepId));
       } else {
-        newProgramStatus = 'FINAL_INSPECTION';
-        auditProgramAction = 'PROGRAM_FINAL_INSPECTION';
+        newProgramStatus = 'COMPLETED';
+        auditProgramAction = 'PROGRAM_COMPLETED';
+
+        // Direct production completion: Mark corresponding production/child lot as COMPLETED
+        if (program.lot_id) {
+          await tx.update(inwardSchema.inward_lots)
+            .set({ status: 'COMPLETED', updated_at: new Date() })
+            .where(eq(inwardSchema.inward_lots.id, program.lot_id));
+
+          // If this child lot has a parent, and all sibling child lots are completed, mark parent completed
+          const childLotRows = await tx.select({ parent_lot_id: inwardSchema.inward_lots.parent_lot_id })
+            .from(inwardSchema.inward_lots)
+            .where(eq(inwardSchema.inward_lots.id, program.lot_id));
+          const parentId = childLotRows[0]?.parent_lot_id;
+          if (parentId) {
+            const siblings = await tx.select({ status: inwardSchema.inward_lots.status })
+              .from(inwardSchema.inward_lots)
+              .where(eq(inwardSchema.inward_lots.parent_lot_id, parentId));
+            if (siblings.length > 0 && siblings.every((s) => s.status === 'COMPLETED')) {
+              await tx.update(inwardSchema.inward_lots)
+                .set({ status: 'COMPLETED', updated_at: new Date() })
+                .where(eq(inwardSchema.inward_lots.id, parentId));
+            }
+          }
+        }
+
+        // If shade split exists, mark shade split as COMPLETED
+        if (program.shade_split_id) {
+          await tx.update(inwardSchema.shade_splits)
+            .set({ status: 'COMPLETED', updated_at: new Date() })
+            .where(eq(inwardSchema.shade_splits.id, program.shade_split_id));
+        }
       }
 
       const updatedProgram = await tx.update(programsSchema.programs)
@@ -322,14 +353,16 @@ export class ExecutionService {
           .where(eq(mastersSchema.machines.id, execution.machine_id));
       }
 
-      await tx.insert(inventorySchema.inventory_movements).values({
-        movement_type: 'PROCESSING_OUTPUT',
-        quantity_meters: dto.output_meters.toString(),
-        program_id: program.id,
-        reference_type: 'process_execution',
-        reference_id: id,
-        created_by: userId,
-      });
+      if (dto.output_meters !== undefined && dto.output_meters !== null) {
+        await tx.insert(inventorySchema.inventory_movements).values({
+          movement_type: 'PROCESSING_OUTPUT',
+          quantity_meters: dto.output_meters.toString(),
+          program_id: program.id,
+          reference_type: 'process_execution',
+          reference_id: id,
+          created_by: userId,
+        });
+      }
 
       await this.auditService.logTx(tx, {
         userId,
@@ -361,7 +394,7 @@ export class ExecutionService {
             nextStepId: res.nextStepId,
           });
         } else {
-          this.planningGateway.emitToRoom('planning', 'PROGRAM_FINAL_INSPECTION', {
+          this.planningGateway.emitToRoom('planning', 'PROGRAM_COMPLETED', {
             programId: res.program.id,
           });
         }

@@ -6,7 +6,9 @@ import Link from 'next/link';
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth/AuthContext';
 import { planningSocket } from '@/lib/websocket/planning-socket';
-import { PlayCircle, CheckCircle, AlertTriangle, FlaskConical, RefreshCw, Layers, Wrench, Clock, ShieldAlert } from 'lucide-react';
+import { PlayCircle, CheckCircle, AlertTriangle, FlaskConical, RefreshCw, Layers, Wrench, Clock, ShieldAlert, Eye, Sparkles, FileText } from 'lucide-react';
+import { ProcessDetailsModal } from '@/components/programs/ProcessDetailsModal';
+import { Autocomplete } from '@/components/ui/Autocomplete';
 
 interface ExecutionItem {
   execution: {
@@ -37,6 +39,9 @@ interface ExecutionItem {
     expected_completion_date: string;
     priority: number;
     status: string;
+    is_recipe_customized?: boolean;
+    recipe_id?: string;
+    recipe?: any;
   };
   process: {
     id: string;
@@ -60,6 +65,9 @@ interface ExecutionItem {
   lot?: {
     lot_number: string;
   };
+  weaver?: any;
+  quality?: any;
+  color?: any;
 }
 
 interface ChemicalItem {
@@ -102,6 +110,9 @@ export default function ExecutionPage() {
     breakdown_type: 'MECHANICAL',
     description: '',
   });
+
+  // Process Details Modal State
+  const [selectedProcessStep, setSelectedProcessStep] = useState<any | null>(null);
 
   const fetchWorkstationState = useCallback(async () => {
     try {
@@ -224,42 +235,56 @@ export default function ExecutionPage() {
     setSubmitting(true);
     setMessage(null);
 
-    const inputMeters = parseFloat(completeForm.input_meters);
-    const outputMeters = parseFloat(completeForm.output_meters);
+    const trimmedInput = completeForm.input_meters.trim();
+    const trimmedOutput = completeForm.output_meters.trim();
 
-    if (isNaN(inputMeters) || inputMeters <= 0) {
-      setMessage({ type: 'error', text: 'Input meters must be a positive number' });
+    const inputMeters = trimmedInput ? parseFloat(trimmedInput) : undefined;
+    const outputMeters = trimmedOutput ? parseFloat(trimmedOutput) : undefined;
+
+    if (trimmedInput && (inputMeters === undefined || isNaN(inputMeters) || inputMeters <= 0)) {
+      setMessage({ type: 'error', text: 'Input meters must be a positive number if provided' });
       setSubmitting(false);
       return;
     }
 
-    if (isNaN(outputMeters) || outputMeters <= 0) {
-      setMessage({ type: 'error', text: 'Output meters must be a positive number' });
+    if (trimmedOutput && (outputMeters === undefined || isNaN(outputMeters) || outputMeters <= 0)) {
+      setMessage({ type: 'error', text: 'Output meters must be a positive number if provided' });
       setSubmitting(false);
       return;
     }
 
-    if (outputMeters > inputMeters) {
+    if (inputMeters !== undefined && outputMeters !== undefined && outputMeters > inputMeters) {
       setMessage({ type: 'error', text: 'Output meters cannot exceed input meters (OUTPUT_EXCEEDS_INPUT)' });
       setSubmitting(false);
       return;
     }
 
-    const assigned = parseFloat(selectedItem.program.assigned_shade_meters);
-    if (inputMeters > assigned) {
-      setMessage({ type: 'error', text: `Input meters (${inputMeters}m) exceeds assigned shade meters (${assigned}m)` });
-      setSubmitting(false);
-      return;
+    if (inputMeters !== undefined && selectedItem.program.assigned_shade_meters) {
+      const assigned = parseFloat(selectedItem.program.assigned_shade_meters);
+      if (inputMeters > assigned) {
+        setMessage({ type: 'error', text: `Input meters (${inputMeters}m) exceeds assigned shade meters (${assigned}m)` });
+        setSubmitting(false);
+        return;
+      }
     }
 
     try {
-      await api.post(`/executions/${selectedItem.execution.id}/complete`, {
-        actual_temperature: completeForm.actual_temperature ? parseFloat(completeForm.actual_temperature) : undefined,
-        actual_speed: completeForm.actual_speed ? parseFloat(completeForm.actual_speed) : undefined,
-        input_meters: inputMeters,
-        output_meters: outputMeters,
-        notes: completeForm.notes || undefined,
-      });
+      const payload: any = {};
+      if (inputMeters !== undefined) payload.input_meters = inputMeters;
+      if (outputMeters !== undefined) payload.output_meters = outputMeters;
+      if (completeForm.actual_temperature.trim()) {
+        const temp = parseFloat(completeForm.actual_temperature);
+        if (!isNaN(temp)) payload.actual_temperature = temp;
+      }
+      if (completeForm.actual_speed.trim()) {
+        const speed = parseFloat(completeForm.actual_speed);
+        if (!isNaN(speed)) payload.actual_speed = speed;
+      }
+      if (completeForm.notes.trim()) {
+        payload.notes = completeForm.notes.trim();
+      }
+
+      await api.post(`/executions/${selectedItem.execution.id}/complete`, payload);
 
       setMessage({ type: 'success', text: `Step completed successfully!` });
       await fetchWorkstationState();
@@ -406,7 +431,15 @@ export default function ExecutionPage() {
                     </div>
 
                     <div className="text-xs text-gray-600 space-y-0.5">
-                      <div className="font-medium text-gray-800">Program: {item.program.program_id}</div>
+                      <div className="flex items-center justify-between">
+                        <span className="font-medium text-gray-800">Program: {item.program.program_id}</span>
+                        {item.program?.is_recipe_customized && (
+                          <span className="text-[10px] font-bold text-amber-800 bg-amber-100 border border-amber-300 px-1.5 py-0.2 rounded flex items-center gap-0.5">
+                            <Sparkles className="w-2.5 h-2.5 text-amber-600" />
+                            Custom
+                          </span>
+                        )}
+                      </div>
                       <div>Process: {item.process.process_name} ({item.step.required_machine_class})</div>
                       <div>Assigned: {item.program.assigned_shade_meters} m</div>
                     </div>
@@ -433,7 +466,31 @@ export default function ExecutionPage() {
                   </p>
                 </div>
 
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setSelectedProcessStep({
+                        step: selectedItem.step,
+                        program: selectedItem.program,
+                        process: selectedItem.process,
+                        machine: selectedItem.machine,
+                        execution: selectedItem.execution,
+                        customer: selectedItem.customer,
+                        weaver: selectedItem.weaver,
+                        quality: selectedItem.quality,
+                        shadeSplit: selectedItem.shadeSplit,
+                        color: selectedItem.color,
+                        recipe: selectedItem.program?.recipe || { id: selectedItem.program?.recipe_id },
+                      })
+                    }
+                    className="px-3 py-1.5 bg-white hover:bg-slate-100 text-slate-800 border border-slate-300 text-xs font-semibold rounded-lg transition flex items-center gap-1.5 shadow-2xs"
+                    title="View effective recipe details and process sheet for this step"
+                  >
+                    <Eye className="w-3.5 h-3.5 text-blue-600" />
+                    <span>View Process Details / Recipe Sheet</span>
+                  </button>
+
                   <span className={`text-xs font-bold px-2.5 py-1 rounded uppercase tracking-wide ${
                     selectedItem.execution.status === 'IN_PROGRESS'
                       ? 'bg-amber-100 text-amber-800 border border-amber-300'
@@ -527,12 +584,11 @@ export default function ExecutionPage() {
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                         <div>
                           <label className="block text-xs font-medium text-gray-700 mb-1">
-                            Input Meters <span className="text-red-500">*</span>
+                            Input Meters
                           </label>
                           <input
                             type="number"
                             step="0.001"
-                            required
                             value={completeForm.input_meters}
                             onChange={e => setCompleteForm({ ...completeForm, input_meters: e.target.value })}
                             placeholder="e.g. 1000"
@@ -545,12 +601,11 @@ export default function ExecutionPage() {
 
                         <div>
                           <label className="block text-xs font-medium text-gray-700 mb-1">
-                            Output Meters <span className="text-red-500">*</span>
+                            Output Meters
                           </label>
                           <input
                             type="number"
                             step="0.001"
-                            required
                             value={completeForm.output_meters}
                             onChange={e => setCompleteForm({ ...completeForm, output_meters: e.target.value })}
                             placeholder="e.g. 985"
@@ -602,7 +657,7 @@ export default function ExecutionPage() {
                           className="inline-flex items-center px-6 py-2.5 bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold rounded-lg shadow-sm transition disabled:opacity-50"
                         >
                           <CheckCircle className="w-5 h-5 mr-2" />
-                          {submitting ? 'Completing...' : 'Complete Step & Send to QC'}
+                          {submitting ? 'Completing...' : 'Complete & Advance Step'}
                         </button>
                       </div>
                     </form>
@@ -662,20 +717,20 @@ export default function ExecutionPage() {
             <form onSubmit={handleChemicalRequest} className="space-y-3 text-xs">
               <div>
                 <label className="block font-medium text-gray-700 mb-1">Select Chemical</label>
-                <select
+                <Autocomplete
                   value={chemForm.chemical_id}
-                  onChange={e => {
-                    const chem = chemicals.find(c => c.id === e.target.value);
-                    setChemForm({ ...chemForm, chemical_id: e.target.value, unit: chem?.unit || 'KG' });
+                  onChange={(val) => {
+                    const chem = chemicals.find((c) => c.id === val);
+                    setChemForm({ ...chemForm, chemical_id: val || '', unit: chem?.unit || 'KG' });
                   }}
-                  className="w-full border-gray-300 rounded p-2 text-sm border text-gray-900"
-                >
-                  {chemicals.map(c => (
-                    <option key={c.id} value={c.id}>
-                      {c.chemical_name} ({c.chemical_code}) — {c.unit}
-                    </option>
-                  ))}
-                </select>
+                  placeholder="-- Select Chemical --"
+                  allValue=""
+                  staticOptions={chemicals.map((c) => ({
+                    id: c.id,
+                    label: c.chemical_name,
+                    subLabel: `(${c.chemical_code}) — ${c.unit}`,
+                  }))}
+                />
               </div>
 
               <div>
@@ -783,6 +838,14 @@ export default function ExecutionPage() {
             </form>
           </div>
         </div>
+      )}
+
+      {/* Process Details Modal */}
+      {selectedProcessStep && (
+        <ProcessDetailsModal
+          step={selectedProcessStep}
+          onClose={() => setSelectedProcessStep(null)}
+        />
       )}
     </div>
   );

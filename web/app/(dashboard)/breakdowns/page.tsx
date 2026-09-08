@@ -7,6 +7,7 @@ import { useAuth } from '@/lib/auth/AuthContext';
 import { planningSocket } from '@/lib/websocket/planning-socket';
 import { ShieldAlert, Wrench, RefreshCw, CheckCircle2, AlertTriangle, ArrowRightCircle, Check, X, Layers, Cpu, FileText, ChevronLeft, ChevronRight, Info } from 'lucide-react';
 import { AddNewButton } from '@/components/ui/AddNewButton';
+import { Autocomplete } from '@/components/ui/Autocomplete';
 import { useFormStatePreservation } from '@/lib/hooks/useFormStatePreservation';
 
 interface MachineItem {
@@ -557,26 +558,24 @@ function BreakdownsContent() {
                     allowedRoles={['MILL_MASTER', 'PRODUCTION_PLANNER']}
                   />
                 </div>
-                <select
-                  required
+                <Autocomplete
                   value={reportForm.machine_id}
-                  onChange={e => {
-                    const machCol = board.machines.find(m => m.machine.id === e.target.value);
+                  onChange={(val) => {
+                    const machCol = board.machines.find((m) => m.machine.id === val);
                     setReportForm({
                       ...reportForm,
-                      machine_id: e.target.value,
+                      machine_id: val || '',
                       program_step_id: machCol?.activeExecution?.step?.id || '',
                     });
                   }}
-                  className="w-full border-gray-300 rounded p-2 text-sm border text-gray-900"
-                >
-                  <option value="">-- Choose Machine --</option>
-                  {board.machines.map(m => (
-                    <option key={m.machine.id} value={m.machine.id}>
-                      {m.machine.machine_name} ({m.machine.machine_class}) {m.activeExecution ? `— Job: ${m.activeExecution.program.program_id}` : '(IDLE)'}
-                    </option>
-                  ))}
-                </select>
+                  placeholder="-- Choose Machine --"
+                  allValue=""
+                  staticOptions={board.machines.map((m) => ({
+                    id: m.machine.id,
+                    label: `${m.machine.machine_name} (${m.machine.machine_class})`,
+                    subLabel: m.activeExecution ? `— Job: ${m.activeExecution.program.program_id}` : '(IDLE)',
+                  }))}
+                />
               </div>
 
               <div>
@@ -798,19 +797,18 @@ function BreakdownsContent() {
                     <label className="block font-semibold text-slate-700 mb-1">
                       Select Compatible Backup Machine *
                     </label>
-                    <select
-                      required
+                    <Autocomplete
                       value={rerouteBackupMachineId}
-                      onChange={(e) => setRerouteBackupMachineId(e.target.value)}
-                      className="w-full border border-slate-300 rounded px-3 py-2 text-xs bg-white text-slate-900 focus:ring-2 focus:ring-blue-500"
-                    >
-                      <option value="">-- Choose Compatible IDLE Machine --</option>
-                      {compatibleMachines.map((m) => (
-                        <option key={m.machine.id} value={m.machine.id}>
-                          {m.machine.machine_name} ({m.machine.machine_class}) — IDLE
-                        </option>
-                      ))}
-                    </select>
+                      onChange={(val) => setRerouteBackupMachineId(val || '')}
+                      placeholder="-- Choose Compatible IDLE Machine --"
+                      allValue=""
+                      size="sm"
+                      staticOptions={compatibleMachines.map((m) => ({
+                        id: m.machine.id,
+                        label: m.machine.machine_name,
+                        subLabel: `(${m.machine.machine_class}) — IDLE`,
+                      }))}
+                    />
                     {compatibleMachines.length === 0 && (
                       <p className="text-[11px] text-red-600 mt-1">
                         No operational backup machines currently available in class <strong className="font-mono">{currentStepMachineClass}</strong>.
@@ -883,27 +881,25 @@ function BreakdownsContent() {
                         label="+ Add New Recipe / Lab Trial"
                       />
                     </div>
-                    <select
-                      required
+                    <Autocomplete
                       value={rerouteSelectedRecipeId}
-                      onChange={(e) => {
-                        setRerouteSelectedRecipeId(e.target.value);
+                      onChange={(val) => {
+                        setRerouteSelectedRecipeId(val || '');
                         setRerouteBackupMachineId('');
                       }}
-                      className="w-full border border-slate-300 rounded px-3 py-2 text-xs bg-white text-slate-900 focus:ring-2 focus:ring-blue-500"
-                    >
-                      <option value="">-- Select Recipe / Lab Trial --</option>
-                      {matchingRecipes.map((r) => {
+                      placeholder="-- Select Recipe / Lab Trial --"
+                      allValue=""
+                      size="sm"
+                      staticOptions={matchingRecipes.map((r) => {
                         const displayCode = r.recipe_id || r.lab_process_id || r.id;
                         const displayName = r.color_name || r.color?.color_name || 'Recipe';
                         const statusLabel = r.status ? ` (${r.status})` : '';
-                        return (
-                          <option key={r.id} value={r.id}>
-                            {displayCode} — {displayName}{statusLabel}
-                          </option>
-                        );
+                        return {
+                          id: r.id,
+                          label: `${displayCode} — ${displayName}${statusLabel}`,
+                        };
                       })}
-                    </select>
+                    />
                   </div>
 
                   {/* Approval Status Alert (Requirement 9) */}
@@ -935,19 +931,18 @@ function BreakdownsContent() {
                         <div className="p-2 text-slate-500 text-xs italic">Loading recipe machine requirements...</div>
                       ) : (
                         <>
-                          <select
-                            required
+                          <Autocomplete
                             value={rerouteBackupMachineId}
-                            onChange={(e) => setRerouteBackupMachineId(e.target.value)}
-                            className="w-full border border-slate-300 rounded px-3 py-2 text-xs bg-white text-slate-900 focus:ring-2 focus:ring-blue-500"
-                          >
-                            <option value="">-- Choose Compatible IDLE Machine --</option>
-                            {compatibleMachines.map((m) => (
-                              <option key={m.machine.id} value={m.machine.id}>
-                                {m.machine.machine_name} ({m.machine.machine_class}) — IDLE
-                              </option>
-                            ))}
-                          </select>
+                            onChange={(val) => setRerouteBackupMachineId(val || '')}
+                            placeholder="-- Choose Compatible IDLE Machine --"
+                            allValue=""
+                            size="sm"
+                            staticOptions={compatibleMachines.map((m) => ({
+                              id: m.machine.id,
+                              label: m.machine.machine_name,
+                              subLabel: `(${m.machine.machine_class}) — IDLE`,
+                            }))}
+                          />
                           {compatibleMachines.length === 0 && (
                             <p className="text-[11px] text-red-600 mt-1">
                               No operational backup machines currently available in class <strong className="font-mono">{newRequiredMachineClass || 'compatible'}</strong>.

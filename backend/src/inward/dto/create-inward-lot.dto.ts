@@ -44,4 +44,8 @@ export class CreateInwardLotDto {
   @IsInt()
   @Min(1)
   received_takas: number;
+
+  @IsOptional()
+  @IsString()
+  remarks?: string;
 }

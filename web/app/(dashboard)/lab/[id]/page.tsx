@@ -19,13 +19,16 @@ import {
   RotateCcw,
   Copy,
   X,
+  Printer,
 } from 'lucide-react';
 import { useAuth } from '@/lib/auth/AuthContext';
 import { AddNewButton } from '@/components/ui/AddNewButton';
+import { Autocomplete } from '@/components/ui/Autocomplete';
 import { useFormStatePreservation } from '@/lib/hooks/useFormStatePreservation';
 import { PARAMETER_MAP } from '@/lib/process-parameters.catalog';
 import { ProcessBuilder } from '@/components/lab/ProcessBuilder';
 import { LabTrialAttachments } from '@/components/lab/LabTrialAttachments';
+import { PrintDocumentModal, LabTrialPrintDocument } from '@/components/print';
 
 const DEFAULT_CHEMICAL_DOSING_UNITS = ['%', 'ml/Kg', 'ml/ml', 'g/L', 'KG', 'kg', 'L', 'mL'];
 
@@ -81,6 +84,7 @@ function LabTrialDetailContent() {
   const [showChemicalModal, setShowChemicalModal] = useState(false);
   const [activeStepId, setActiveStepId] = useState('');
   const [showEditBasicModal, setShowEditBasicModal] = useState(false);
+  const [showPrintModal, setShowPrintModal] = useState(false);
 
   // Edit Basic Details Form state
   const [basicForm, setBasicForm] = useState({
@@ -1018,6 +1022,16 @@ function LabTrialDetailContent() {
             </button>
           )}
 
+          <button
+            type="button"
+            onClick={() => setShowPrintModal(true)}
+            className="px-3.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded text-xs font-semibold border border-slate-300 transition flex items-center gap-1.5 shadow-xs cursor-pointer"
+            title="Print Lab Trial Report"
+          >
+            <Printer className="w-3.5 h-3.5 text-slate-600" />
+            <span>Print</span>
+          </button>
+
           {user && ['MILL_MASTER', 'LAB_ASSISTANT'].includes(user.role) && (
             <Link
               href={`/lab/new?duplicateTrialId=${trial.id}`}
@@ -1589,18 +1603,18 @@ function LabTrialDetailContent() {
                       allowedRoles={['MILL_MASTER', 'GATE_CLERK']}
                     />
                   </div>
-                  <select
+                  <Autocomplete
                     value={basicForm.customer_id}
-                    onChange={(e) => setBasicForm({ ...basicForm, customer_id: e.target.value })}
-                    className="w-full border border-slate-300 rounded px-2.5 py-1.5 text-xs bg-white text-slate-900"
-                  >
-                    <option value="">-- Select Customer (Optional) --</option>
-                    {customers.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.company_name} ({c.customer_code})
-                      </option>
-                    ))}
-                  </select>
+                    onChange={(val) => setBasicForm({ ...basicForm, customer_id: val || '' })}
+                    placeholder="-- Select Customer (Optional) --"
+                    allValue=""
+                    size="sm"
+                    staticOptions={customers.map((c) => ({
+                      id: c.id,
+                      label: c.company_name,
+                      subLabel: `(${c.customer_code})`,
+                    }))}
+                  />
                 </div>
 
                 <div>
@@ -1616,18 +1630,18 @@ function LabTrialDetailContent() {
                       allowedRoles={['MILL_MASTER', 'GATE_CLERK']}
                     />
                   </div>
-                  <select
+                  <Autocomplete
                     value={basicForm.weaver_id}
-                    onChange={(e) => setBasicForm({ ...basicForm, weaver_id: e.target.value })}
-                    className="w-full border border-slate-300 rounded px-2.5 py-1.5 text-xs bg-white text-slate-900"
-                  >
-                    <option value="">-- Select Weaver (Optional) --</option>
-                    {weavers.map((w) => (
-                      <option key={w.id} value={w.id}>
-                        {w.weaver_name} ({w.weaver_code})
-                      </option>
-                    ))}
-                  </select>
+                    onChange={(val) => setBasicForm({ ...basicForm, weaver_id: val || '' })}
+                    placeholder="-- Select Weaver (Optional) --"
+                    allValue=""
+                    size="sm"
+                    staticOptions={weavers.map((w) => ({
+                      id: w.id,
+                      label: w.weaver_name,
+                      subLabel: `(${w.weaver_code})`,
+                    }))}
+                  />
                 </div>
 
                 <div>
@@ -1643,19 +1657,18 @@ function LabTrialDetailContent() {
                       allowedRoles={['MILL_MASTER', 'LAB_ASSISTANT']}
                     />
                   </div>
-                  <select
+                  <Autocomplete
                     value={basicForm.quality_id}
-                    onChange={(e) => setBasicForm({ ...basicForm, quality_id: e.target.value })}
-                    required
-                    className="w-full border border-slate-300 rounded px-2.5 py-1.5 text-xs bg-white text-slate-900"
-                  >
-                    <option value="">Select Quality</option>
-                    {qualities.map((q) => (
-                      <option key={q.id} value={q.id}>
-                        {q.quality_name} ({q.quality_code})
-                      </option>
-                    ))}
-                  </select>
+                    onChange={(val) => setBasicForm({ ...basicForm, quality_id: val || '' })}
+                    placeholder="Select Quality"
+                    allValue=""
+                    size="sm"
+                    staticOptions={qualities.map((q) => ({
+                      id: q.id,
+                      label: q.quality_name,
+                      subLabel: `(${q.quality_code})`,
+                    }))}
+                  />
                 </div>
 
                 <div>
@@ -1671,18 +1684,18 @@ function LabTrialDetailContent() {
                       allowedRoles={['MILL_MASTER', 'LAB_ASSISTANT']}
                     />
                   </div>
-                  <select
+                  <Autocomplete
                     value={basicForm.color_id}
-                    onChange={(e) => setBasicForm({ ...basicForm, color_id: e.target.value })}
-                    className="w-full border border-slate-300 rounded px-2.5 py-1.5 text-xs bg-white text-slate-900"
-                  >
-                    <option value="">-- Select Color (Optional) --</option>
-                    {colors.map((col) => (
-                      <option key={col.id} value={col.id}>
-                        {col.color_name} ({col.color_code})
-                      </option>
-                    ))}
-                  </select>
+                    onChange={(val) => setBasicForm({ ...basicForm, color_id: val || '' })}
+                    placeholder="-- Select Color (Optional) --"
+                    allValue=""
+                    size="sm"
+                    staticOptions={colors.map((col) => ({
+                      id: col.id,
+                      label: col.color_name,
+                      subLabel: `(${col.color_code})`,
+                    }))}
+                  />
                 </div>
               </div>
 
@@ -1800,19 +1813,17 @@ function LabTrialDetailContent() {
                     allowedRoles={['MILL_MASTER', 'PRODUCTION_PLANNER']}
                   />
                 </div>
-                <select
+                <Autocomplete
                   value={selectedProcessId}
-                  onChange={(e) => setSelectedProcessId(e.target.value)}
-                  required
-                  className="w-full border border-slate-300 rounded px-3 py-1.5 text-sm bg-white"
-                >
-                  <option value="">Select Process</option>
-                  {processes.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.process_name} ({p.process_code}) — {p.required_machine_class}
-                    </option>
-                  ))}
-                </select>
+                  onChange={(val) => setSelectedProcessId(val || '')}
+                  placeholder="Select Process"
+                  allValue=""
+                  staticOptions={processes.map((p) => ({
+                    id: p.id,
+                    label: `${p.process_name} (${p.process_code})`,
+                    subLabel: `— ${p.required_machine_class}`,
+                  }))}
+                />
               </div>
 
               {/* Technical Parameters — Excel-Like Table */}
@@ -1973,23 +1984,22 @@ function LabTrialDetailContent() {
                           </div>
                           <div className="flex items-center gap-2">
                             <div className="flex-1">
-                              <select
+                              <Autocomplete
                                 value={col.color_id}
-                                onChange={(e) => {
+                                onChange={(val) => {
                                   const updated = [...stepColors];
-                                  updated[cIdx].color_id = e.target.value;
+                                  updated[cIdx].color_id = val || '';
                                   setStepColors(updated);
                                 }}
-                                required
-                                className="w-full border border-slate-300 rounded px-2.5 py-1.5 text-xs bg-white text-slate-900 font-medium"
-                              >
-                                <option value="">-- Select Color --</option>
-                                {colors.map((c) => (
-                                  <option key={c.id} value={c.id}>
-                                    {c.color_name} ({c.color_code})
-                                  </option>
-                                ))}
-                              </select>
+                                placeholder="-- Select Color --"
+                                allValue=""
+                                size="sm"
+                                staticOptions={colors.map((c) => ({
+                                  id: c.id,
+                                  label: c.color_name,
+                                  subLabel: `(${c.color_code})`,
+                                }))}
+                              />
                             </div>
                             {col.color_id && (
                               <span
@@ -2131,23 +2141,22 @@ function LabTrialDetailContent() {
                               + Add New
                             </button>
                           </div>
-                          <select
+                          <Autocomplete
                             value={chem.chemical_id}
-                            onChange={(e) => {
+                            onChange={(val) => {
                               const updated = [...stepChemicals];
-                              updated[cIdx].chemical_id = e.target.value;
+                              updated[cIdx].chemical_id = val || '';
                               setStepChemicals(updated);
                             }}
-                            required
-                            className="w-full border border-slate-300 rounded px-2.5 py-1.5 text-xs bg-white text-slate-900 font-medium"
-                          >
-                            <option value="">-- Select Chemical --</option>
-                            {chemicals.map((c) => (
-                              <option key={c.id} value={c.id}>
-                                {c.chemical_name} {c.chemical_code ? `(${c.chemical_code})` : ''}
-                              </option>
-                            ))}
-                          </select>
+                            placeholder="-- Select Chemical --"
+                            allValue=""
+                            size="sm"
+                            staticOptions={chemicals.map((c) => ({
+                              id: c.id,
+                              label: c.chemical_name,
+                              subLabel: c.chemical_code ? `(${c.chemical_code})` : undefined,
+                            }))}
+                          />
                         </div>
 
                         <div className="w-28">
@@ -2261,23 +2270,23 @@ function LabTrialDetailContent() {
                               {spIdx + 1}
                             </span>
                             <div className="flex-1 max-w-xs">
-                              <select
+                              <Autocomplete
                                 value={sp.sub_process_name}
-                                onChange={(e) => {
+                                onChange={(val) => {
                                   const updated = [...stepSubProcesses];
-                                  const match = subProcessesMaster.find((m) => m.sub_process_name === e.target.value);
-                                  updated[spIdx].sub_process_name = e.target.value;
+                                  const match = subProcessesMaster.find((m) => m.sub_process_name === val);
+                                  updated[spIdx].sub_process_name = val || '';
                                   updated[spIdx].sub_process_id = match?.id || undefined;
                                   setStepSubProcesses(updated);
                                 }}
-                                className="w-full border border-slate-300 rounded px-2.5 py-1 text-xs bg-white text-slate-900 font-bold"
-                              >
-                                {subProcessesMaster.map((m) => (
-                                  <option key={m.id || m.sub_process_name} value={m.sub_process_name}>
-                                    {m.sub_process_name}
-                                  </option>
-                                ))}
-                              </select>
+                                placeholder="Select Sub-process"
+                                allValue=""
+                                size="sm"
+                                staticOptions={subProcessesMaster.map((m) => ({
+                                  id: m.sub_process_name,
+                                  label: m.sub_process_name,
+                                }))}
+                              />
                             </div>
                           </div>
 
@@ -2393,22 +2402,22 @@ function LabTrialDetailContent() {
                               {sp.chemicals.map((cRow: any, cI: number) => (
                                 <div key={cI} className="flex items-center gap-1.5 bg-white p-1.5 rounded border border-emerald-200">
                                   <div className="flex-1">
-                                    <select
+                                    <Autocomplete
                                       value={cRow.chemical_id}
-                                      onChange={(e) => {
+                                      onChange={(val) => {
                                         const updated = [...stepSubProcesses];
-                                        updated[spIdx].chemicals[cI].chemical_id = e.target.value;
+                                        updated[spIdx].chemicals[cI].chemical_id = val || '';
                                         setStepSubProcesses(updated);
                                       }}
-                                      className="w-full border border-slate-300 rounded px-2 py-1 text-xs bg-white text-slate-900 font-medium"
-                                    >
-                                      <option value="">-- Select Chemical --</option>
-                                      {chemicals.map((c) => (
-                                        <option key={c.id} value={c.id}>
-                                          {c.chemical_name} {c.chemical_code ? `(${c.chemical_code})` : ''}
-                                        </option>
-                                      ))}
-                                    </select>
+                                      placeholder="-- Select Chemical --"
+                                      allValue=""
+                                      size="sm"
+                                      staticOptions={chemicals.map((c) => ({
+                                        id: c.id,
+                                        label: c.chemical_name,
+                                        subLabel: c.chemical_code ? `(${c.chemical_code})` : undefined,
+                                      }))}
+                                    />
                                   </div>
 
                                   <div className="w-20">
@@ -2557,19 +2566,17 @@ function LabTrialDetailContent() {
                     allowedRoles={['MILL_MASTER', 'LAB_ASSISTANT', 'STORE_MANAGER']}
                   />
                 </div>
-                <select
+                <Autocomplete
                   value={selectedChemicalId}
-                  onChange={(e) => setSelectedChemicalId(e.target.value)}
-                  required
-                  className="w-full border border-slate-300 rounded px-3 py-1.5 text-sm bg-white"
-                >
-                  <option value="">Select Chemical</option>
-                  {chemicals.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.chemical_name} ({c.chemical_code})
-                    </option>
-                  ))}
-                </select>
+                  onChange={(val) => setSelectedChemicalId(val || '')}
+                  placeholder="Select Chemical"
+                  allValue=""
+                  staticOptions={chemicals.map((c) => ({
+                    id: c.id,
+                    label: c.chemical_name,
+                    subLabel: c.chemical_code ? `(${c.chemical_code})` : undefined,
+                  }))}
+                />
               </div>
 
               <div className="grid grid-cols-2 gap-3">
@@ -2852,6 +2859,21 @@ function LabTrialDetailContent() {
           </div>
         </div>
       )}
+
+      {/* Reusable Print Document Modal */}
+      <PrintDocumentModal
+        isOpen={showPrintModal}
+        onClose={() => setShowPrintModal(false)}
+        title="Lab Trial Print Preview"
+        documentNumber={trial.lab_process_id}
+      >
+        <LabTrialPrintDocument
+          trial={trial}
+          customerDisplay={customerDisplay}
+          weaverDisplay={weaverDisplay}
+          qualityDisplay={qualityDisplay}
+        />
+      </PrintDocumentModal>
     </div>
   );
 }

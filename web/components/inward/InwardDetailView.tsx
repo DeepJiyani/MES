@@ -4,7 +4,9 @@
 import { useEffect, useState, useCallback } from 'react';
 import { api } from '@/lib/api';
 import Link from 'next/link';
-import { CheckCircle2, AlertCircle, Layers, Package, ChevronDown, ChevronUp } from 'lucide-react';
+import { CheckCircle2, AlertCircle, Layers, Package, ChevronDown, ChevronUp, Edit3, Check, X, MessageSquare, Truck, Download, FileSpreadsheet, Printer } from 'lucide-react';
+import { generateOutwardExcelTemplate } from '@/lib/excel-template';
+import { PrintDocumentModal, InwardLotPrintDocument, OutwardPrintDocument } from '@/components/print';
 
 interface InwardDetailViewProps {
   id: string;
@@ -16,6 +18,13 @@ export function InwardDetailView({ id, expectedType }: InwardDetailViewProps) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [expandedChildren, setExpandedChildren] = useState<Record<string, boolean>>({});
+  const [showLotPrintModal, setShowLotPrintModal] = useState(false);
+
+  // Remarks edit state
+  const [isEditingRemarks, setIsEditingRemarks] = useState(false);
+  const [remarksValue, setRemarksValue] = useState('');
+  const [savingRemarks, setSavingRemarks] = useState(false);
+  const [remarksError, setRemarksError] = useState('');
 
   const isSampleContext = expectedType === 'SAMPLE';
   const backHref = isSampleContext ? '/inward/sample' : '/inward';
@@ -40,6 +49,7 @@ export function InwardDetailView({ id, expectedType }: InwardDetailViewProps) {
         }
 
         setLot(data);
+        setRemarksValue(data.remarks || '');
         setError('');
       })
       .catch((err) => {
@@ -51,6 +61,27 @@ export function InwardDetailView({ id, expectedType }: InwardDetailViewProps) {
   useEffect(() => {
     fetchLotData();
   }, [fetchLotData]);
+
+  const handleStartEditRemarks = () => {
+    setRemarksValue(lot?.remarks || '');
+    setIsEditingRemarks(true);
+    setRemarksError('');
+  };
+
+  const handleSaveRemarks = async () => {
+    if (!lot?.id) return;
+    setSavingRemarks(true);
+    setRemarksError('');
+    try {
+      await api.patch(`/inward-lots/${lot.id}`, { remarks: remarksValue.trim() || undefined });
+      setLot((prev: any) => ({ ...prev, remarks: remarksValue.trim() || null }));
+      setIsEditingRemarks(false);
+    } catch (err: any) {
+      setRemarksError(err.response?.data?.message || 'Failed to update remarks');
+    } finally {
+      setSavingRemarks(false);
+    }
+  };
 
   const toggleChildExpansion = (childId: string) => {
     setExpandedChildren((prev) => ({
@@ -98,14 +129,56 @@ export function InwardDetailView({ id, expectedType }: InwardDetailViewProps) {
             <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800 border border-emerald-200">
               {lot.status}
             </span>
+            {lot.outward_status && (
+              <span className={`px-2.5 py-0.5 rounded-full text-xs font-semibold border ${
+                lot.outward_status === 'FULLY_OUTWARDED'
+                  ? 'bg-purple-100 text-purple-800 border-purple-200'
+                  : lot.outward_status === 'PARTIALLY_OUTWARDED'
+                  ? 'bg-amber-100 text-amber-800 border-amber-200'
+                  : 'bg-slate-100 text-slate-700 border-slate-200'
+              }`}>
+                Outward: {lot.outward_status}
+              </span>
+            )}
           </div>
           <p className="text-sm text-slate-500 mt-1">
             Customer: <strong className="text-slate-800">{lot.customer_name || 'N/A'}</strong> | Weaver: <strong className="text-slate-800">{lot.weaver_name || 'Not Assigned'}</strong>
           </p>
         </div>
-        <Link href={backHref} className="text-sm text-slate-600 hover:text-slate-900 font-medium px-3 py-1.5 rounded border border-slate-200 hover:bg-slate-50 transition">
-          {backLabel}
-        </Link>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setShowLotPrintModal(true)}
+            className="text-xs font-semibold px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg border border-slate-300 transition inline-flex items-center gap-1.5 shadow-xs cursor-pointer"
+            title="Print Inward Lot Card"
+          >
+            <Printer className="w-3.5 h-3.5 text-slate-600" />
+            <span>Print</span>
+          </button>
+          {/* Outward Fabric Action: directs safely to eligible child Quality Lot */}
+          {isParent && childLots.length > 1 ? (
+            <a
+              href="#quality-inventory-lots"
+              className="text-xs font-semibold px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg transition inline-flex items-center gap-1.5 shadow-xs"
+              title="View child quality lots to outward"
+            >
+              <Truck className="w-3.5 h-3.5" />
+              Outward Fabric (Select Quality Lot ↓)
+            </a>
+          ) : (
+            <Link
+              href={`/outward/import?lot=${encodeURIComponent(childLots[0]?.lot_number || childLots[0]?.lot_id || '')}`}
+              className="text-xs font-semibold px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg transition inline-flex items-center gap-1.5 shadow-xs"
+              title={`Import outward transaction for quality lot ${childLots[0]?.lot_id || ''}`}
+            >
+              <Truck className="w-3.5 h-3.5" />
+              Outward Fabric (Excel)
+            </Link>
+          )}
+          <Link href={backHref} className="text-sm text-slate-600 hover:text-slate-900 font-medium px-3 py-1.5 rounded border border-slate-200 hover:bg-slate-50 transition">
+            {backLabel}
+          </Link>
+        </div>
       </div>
 
       {/* Main Stock Arrival Summary Banner */}
@@ -148,10 +221,75 @@ export function InwardDetailView({ id, expectedType }: InwardDetailViewProps) {
             </p>
           </div>
         </div>
+
+        {/* Remarks Section */}
+        <div className="pt-4 border-t border-slate-200">
+          <div className="flex items-center justify-between mb-2">
+            <div className="flex items-center gap-2">
+              <MessageSquare className="w-4 h-4 text-slate-500" />
+              <span className="text-xs uppercase font-semibold text-slate-500 tracking-wider">Remarks</span>
+            </div>
+            {!isEditingRemarks && (
+              <button
+                type="button"
+                onClick={handleStartEditRemarks}
+                className="text-xs text-blue-600 hover:text-blue-800 font-medium inline-flex items-center gap-1 hover:underline cursor-pointer"
+              >
+                <Edit3 className="w-3.5 h-3.5" />
+                {lot.remarks ? 'Edit Remarks' : '+ Add Remarks'}
+              </button>
+            )}
+          </div>
+
+          {isEditingRemarks ? (
+            <div className="space-y-3">
+              {remarksError && (
+                <div className="p-2 text-xs bg-red-50 text-red-700 rounded border border-red-200">
+                  {remarksError}
+                </div>
+              )}
+              <textarea
+                rows={3}
+                value={remarksValue}
+                onChange={(e) => setRemarksValue(e.target.value)}
+                placeholder="Enter any relevant notes, production/processing details, or instructions..."
+                className="w-full border border-slate-300 rounded-lg p-3 text-sm text-slate-900 bg-white focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+              />
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={savingRemarks}
+                  onClick={handleSaveRemarks}
+                  className="px-3 py-1.5 bg-blue-600 text-white rounded-md text-xs font-semibold hover:bg-blue-700 disabled:opacity-50 inline-flex items-center gap-1 cursor-pointer transition"
+                >
+                  <Check className="w-3.5 h-3.5" />
+                  {savingRemarks ? 'Saving...' : 'Save Remarks'}
+                </button>
+                <button
+                  type="button"
+                  disabled={savingRemarks}
+                  onClick={() => setIsEditingRemarks(false)}
+                  className="px-3 py-1.5 bg-slate-100 text-slate-700 rounded-md text-xs font-semibold hover:bg-slate-200 disabled:opacity-50 inline-flex items-center gap-1 cursor-pointer transition"
+                >
+                  <X className="w-3.5 h-3.5" />
+                  Cancel
+                </button>
+              </div>
+            </div>
+          ) : lot.remarks ? (
+            <p className="text-sm text-slate-800 whitespace-pre-wrap bg-slate-50 p-3 rounded-lg border border-slate-200 font-sans">
+              {lot.remarks}
+            </p>
+          ) : (
+            <p className="text-sm text-slate-400 italic">
+              No remarks recorded for this {isSampleContext ? 'sample' : 'lot'}.
+            </p>
+          )}
+        </div>
       </div>
 
       {/* Quality Inventory Lots Section */}
-      <div className="space-y-4">
+      <div id="quality-inventory-lots" className="space-y-4">
         <div className="flex items-center justify-between pb-2 border-b border-slate-200">
           <div className="flex items-center gap-2">
             <Layers className="w-5 h-5 text-blue-600" />
@@ -225,12 +363,23 @@ export function InwardDetailView({ id, expectedType }: InwardDetailViewProps) {
                         {child.challan_number && <span className="font-mono text-slate-600">| Challan: {child.challan_number}</span>}
                         {child.lot_number && <span className="font-mono text-slate-600">| Lot: {child.lot_number}</span>}
                         {child.description && <span className="text-slate-500 italic max-w-xs truncate" title={child.description}>| Note: {child.description}</span>}
+                        {child.remarks && child.remarks !== lot.remarks && (
+                          <span className="text-slate-700 max-w-xs truncate font-medium" title={child.remarks}>| Remarks: {child.remarks}</span>
+                        )}
                       </div>
                     </div>
                   </div>
 
-                  {/* Whole Roll Status Badge */}
+                  {/* Whole Roll Status Badge and Outward Action */}
                   <div className="flex items-center gap-2">
+                    <Link
+                      href={`/outward/import?lot=${encodeURIComponent(child.lot_number || child.lot_id)}`}
+                      className="px-2.5 py-1 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 transition shadow-2xs"
+                      title={`Record outward transaction for quality lot ${child.lot_id}`}
+                    >
+                      <Truck className="w-3.5 h-3.5" />
+                      Record Outward (Excel)
+                    </Link>
                     <span
                       className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold border ${
                         availableRolls > 0
@@ -325,6 +474,9 @@ export function InwardDetailView({ id, expectedType }: InwardDetailViewProps) {
                         </div>
                       </div>
                     </div>
+
+                    {/* Lot Outward Transactions History */}
+                    <LotOutwardHistory lotId={child.id} lotIdentifier={child.lot_number || child.lot_id} />
                   </div>
                 )}
               </div>
@@ -332,6 +484,206 @@ export function InwardDetailView({ id, expectedType }: InwardDetailViewProps) {
           })}
         </div>
       </div>
+
+      {/* Reusable Inward Lot Print Modal */}
+      <PrintDocumentModal
+        isOpen={showLotPrintModal}
+        onClose={() => setShowLotPrintModal(false)}
+        title="Inward Lot Print Preview"
+        documentNumber={lot.lot_number || lot.lot_id}
+      >
+        <InwardLotPrintDocument
+          lot={lot}
+          childLots={childLots}
+        />
+      </PrintDocumentModal>
     </div>
   );
 }
+
+function LotOutwardHistory({ lotId, lotIdentifier }: { lotId: string; lotIdentifier?: string }) {
+  const [data, setData] = useState<any>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [showOutwardPrintModal, setShowOutwardPrintModal] = useState(false);
+  const [selectedTx, setSelectedTx] = useState<any | null>(null);
+
+  useEffect(() => {
+    if (!lotId) return;
+    setLoading(true);
+    api.get(`/outward/lot-transactions/${lotId}`)
+      .then((res) => {
+        setData(res.data);
+        setError('');
+      })
+      .catch((err) => {
+        setError(err.response?.data?.message || 'Failed to load outward history');
+      })
+      .finally(() => setLoading(false));
+  }, [lotId]);
+
+  if (loading) {
+    return <div className="mt-4 p-4 text-xs text-slate-400 border border-slate-200 rounded-xl bg-slate-50/50">Loading outward transactions...</div>;
+  }
+
+  if (error) {
+    return <div className="mt-4 p-3 text-xs text-red-600 bg-red-50 rounded-xl border border-red-200">{error}</div>;
+  }
+
+  const transactions = data?.transactions || [];
+  const summary = data?.summary;
+
+  return (
+    <div className="mt-4 border border-slate-200 rounded-xl p-5 bg-white space-y-4 shadow-2xs">
+      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 pb-3 border-b border-slate-200">
+        <div className="flex items-center gap-2">
+          <Truck className="w-5 h-5 text-indigo-600" />
+          <h4 className="text-sm font-bold uppercase tracking-wider text-slate-900">
+            Outward Transactions History ({transactions.length})
+          </h4>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          {summary && (
+            <span className={`px-2.5 py-0.5 rounded-full text-xs font-bold border ${
+              summary.outward_status === 'FULLY_OUTWARDED'
+                ? 'bg-purple-100 text-purple-800 border-purple-200'
+                : summary.outward_status === 'PARTIALLY_OUTWARDED'
+                ? 'bg-amber-100 text-amber-800 border-amber-200'
+                : 'bg-emerald-100 text-emerald-800 border-emerald-200'
+            }`}>
+              {summary.outward_status}
+            </span>
+          )}
+          {lotIdentifier && (
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedTx(null);
+                  setShowOutwardPrintModal(true);
+                }}
+                className="px-2.5 py-1 text-xs font-semibold text-slate-700 hover:text-slate-900 bg-slate-100 hover:bg-slate-200 rounded-lg border border-slate-300 transition inline-flex items-center gap-1 cursor-pointer"
+                title="Print Outward Transactions Summary"
+              >
+                <Printer className="w-3.5 h-3.5 text-slate-600" />
+                <span>Print</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => generateOutwardExcelTemplate(lotIdentifier)}
+                className="px-2.5 py-1 text-xs font-medium text-slate-700 hover:text-slate-900 bg-slate-100 hover:bg-slate-200 rounded-lg border border-slate-300 transition inline-flex items-center gap-1 cursor-pointer"
+                title="Download Excel outward template pre-filled with this lot"
+              >
+                <Download className="w-3.5 h-3.5" />
+                Template
+              </button>
+              <Link
+                href={`/outward/import?lot=${encodeURIComponent(lotIdentifier)}`}
+                className="px-2.5 py-1 text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg transition inline-flex items-center gap-1 shadow-2xs"
+                title="Import Excel outward transactions for this lot"
+              >
+                <FileSpreadsheet className="w-3.5 h-3.5" />
+                Import Outward
+              </Link>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {summary && (
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-slate-50 p-3 rounded-lg border border-slate-200 text-xs">
+          <div>
+            <span className="text-slate-500 uppercase font-semibold block text-[10px]">Received Takas / Meters</span>
+            <span className="font-bold font-mono text-slate-800">{summary.received_takas} takas / {summary.received_meters} m</span>
+          </div>
+          <div>
+            <span className="text-slate-500 uppercase font-semibold block text-[10px]">Outwarded Takas</span>
+            <span className="font-bold font-mono text-indigo-700">{summary.outward_takas} takas</span>
+          </div>
+          <div>
+            <span className="text-slate-500 uppercase font-semibold block text-[10px]">Outwarded Meters</span>
+            <span className="font-bold font-mono text-indigo-700">{summary.outward_meters} m</span>
+          </div>
+          <div>
+            <span className="text-slate-500 uppercase font-semibold block text-[10px]">Remaining Balance</span>
+            <span className="font-bold font-mono text-emerald-700">{summary.remaining_takas} takas / {summary.remaining_meters} m</span>
+          </div>
+        </div>
+      )}
+
+      {transactions.length === 0 ? (
+        <p className="text-xs text-slate-400 italic py-2">
+          No outward transactions recorded for this lot yet.
+        </p>
+      ) : (
+        <div className="overflow-x-auto border border-slate-200 rounded-lg">
+          <table className="min-w-full divide-y divide-slate-200 text-xs">
+            <thead className="bg-slate-50 text-slate-600 uppercase font-semibold">
+              <tr>
+                <th className="px-3 py-2 text-left">#</th>
+                <th className="px-3 py-2 text-left">Outward Date</th>
+                <th className="px-3 py-2 text-right">Takas</th>
+                <th className="px-3 py-2 text-right">Meters</th>
+                <th className="px-3 py-2 text-left">Challan</th>
+                <th className="px-3 py-2 text-left">Remarks</th>
+                <th className="px-3 py-2 text-left">Recorded At</th>
+                <th className="px-3 py-2 text-right">Action</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-200 bg-white">
+              {transactions.map((tx: any, idx: number) => (
+                <tr key={tx.id} className="hover:bg-slate-50 text-slate-800">
+                  <td className="px-3 py-2 font-mono text-slate-400">{idx + 1}</td>
+                  <td className="px-3 py-2 font-mono font-medium">
+                    {tx.outward_date ? new Intl.DateTimeFormat('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }).format(new Date(tx.outward_date)) : '-'}
+                  </td>
+                  <td className="px-3 py-2 text-right font-mono font-bold text-indigo-900">{tx.outward_takas}</td>
+                  <td className="px-3 py-2 text-right font-mono font-bold text-indigo-900">{parseFloat(tx.outward_meters).toFixed(3)} m</td>
+                  <td className="px-3 py-2 font-mono text-slate-600">{tx.challan_number || '—'}</td>
+                  <td className="px-3 py-2 text-slate-600 max-w-xs truncate" title={tx.remarks}>{tx.remarks || '—'}</td>
+                  <td className="px-3 py-2 text-slate-400 font-mono text-[11px]">
+                    {new Intl.DateTimeFormat('en-GB', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }).format(new Date(tx.created_at))}
+                  </td>
+                  <td className="px-3 py-2 text-right">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedTx(tx);
+                        setShowOutwardPrintModal(true);
+                      }}
+                      className="px-2 py-1 text-xs font-semibold text-indigo-600 hover:text-indigo-800 bg-indigo-50 hover:bg-indigo-100 rounded border border-indigo-200 inline-flex items-center gap-1 cursor-pointer transition shadow-2xs"
+                      title="Print Outward Delivery Note for this transaction"
+                    >
+                      <Printer className="w-3 h-3" />
+                      <span>Print</span>
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {/* Reusable Outward Print Modal */}
+      <PrintDocumentModal
+        isOpen={showOutwardPrintModal}
+        onClose={() => setShowOutwardPrintModal(false)}
+        title={selectedTx ? 'Outward Delivery Note Print Preview' : 'Outward Transactions History Print Preview'}
+        documentNumber={
+          selectedTx
+            ? (selectedTx.challan_number ? `CHALLAN-${selectedTx.challan_number}` : `LOT-${lotIdentifier}`)
+            : `LOT-${lotIdentifier}`
+        }
+      >
+        <OutwardPrintDocument
+          lot={data?.lot || { lot_id: lotIdentifier, lot_number: lotIdentifier }}
+          transaction={selectedTx}
+          transactions={transactions}
+          summary={summary}
+        />
+      </PrintDocumentModal>
+    </div>
+  );
+}
+

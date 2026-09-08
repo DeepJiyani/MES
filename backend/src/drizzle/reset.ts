@@ -25,7 +25,6 @@ const BASELINE_ROLES = [
   { code: 'LAB_ASSISTANT', name: 'Lab Assistant', description: 'Create/edit lab trials; define process, color density, chemical and temperature requirements.' },
   { code: 'PRODUCTION_PLANNER', name: 'Production Planner', description: 'View operational data; full access to visual Kanban scheduling; allocate programs to machines.' },
   { code: 'MACHINE_OPERATOR', name: 'Machine Operator', description: 'View assigned execution; start/complete steps; record parameters; request chemicals.' },
-  { code: 'DISPATCH_BILLING', name: 'Dispatch / Billing Clerk', description: 'Final outward, billing and commercial margin workflow.' },
   { code: 'HR_ADMIN', name: 'HR / Payroll Admin', description: 'Employee records, attendance, payroll and HR reporting.' },
 ];
 
@@ -75,7 +74,6 @@ const ROLE_PERMISSIONS_MAP: Record<string, string[]> = {
   LAB_ASSISTANT: ['masters:read', 'lab:read', 'lab:create', 'kanban:read', 'execution:read', 'rework:create'],
   PRODUCTION_PLANNER: ['masters:read', 'lab:read', 'kanban:read', 'kanban:manage', 'execution:read', 'billing:read', 'qc:create', 'rework:create', 'breakdowns:manage'],
   MACHINE_OPERATOR: ['lab:read', 'execution:read', 'execution:execute', 'breakdowns:create', 'chemicals:request'],
-  DISPATCH_BILLING: ['masters:read', 'execution:read', 'billing:read', 'billing:create'],
   HR_ADMIN: ['masters:read', 'billing:read', 'hr:read', 'hr:manage'],
 };
 

@@ -23,7 +23,6 @@ import {
   PlayCircle,
   ShieldCheck,
   AlertTriangle,
-  Truck,
   BarChart3,
   ChevronDown,
   LucideIcon,
@@ -58,8 +57,8 @@ const NAVIGATION_ITEMS: NavGroup[] = [
     label: 'Materials & Inventory',
     icon: Package,
     children: [
-      { href: '/inward', label: 'Inward Lots', icon: Package, roles: ['MILL_MASTER', 'GATE_CLERK', 'LAB_ASSISTANT', 'PRODUCTION_PLANNER', 'DISPATCH_BILLING'] },
-      { href: '/inward/sample', label: 'Inward Sample', icon: FlaskConical, roles: ['MILL_MASTER', 'GATE_CLERK', 'LAB_ASSISTANT', 'PRODUCTION_PLANNER', 'DISPATCH_BILLING'] },
+      { href: '/inward', label: 'Inward Lots', icon: Package, roles: ['MILL_MASTER', 'GATE_CLERK', 'LAB_ASSISTANT', 'PRODUCTION_PLANNER'] },
+      { href: '/inward/sample', label: 'Inward Sample', icon: FlaskConical, roles: ['MILL_MASTER', 'GATE_CLERK', 'LAB_ASSISTANT', 'PRODUCTION_PLANNER'] },
       { href: '/store', label: 'Chemical Store', icon: Database, roles: ['MILL_MASTER', 'GATE_CLERK', 'MACHINE_OPERATOR', 'PRODUCTION_PLANNER', 'LAB_ASSISTANT'] },
     ],
   },
@@ -70,8 +69,7 @@ const NAVIGATION_ITEMS: NavGroup[] = [
     icon: ShieldCheck,
     children: [
       { href: '/lab', label: 'Lab Trials', icon: FlaskConical, roles: ['MILL_MASTER', 'LAB_ASSISTANT', 'PRODUCTION_PLANNER'] },
-      { href: '/recipes', label: 'Master Recipes', icon: BookOpen, roles: ['MILL_MASTER', 'LAB_ASSISTANT', 'PRODUCTION_PLANNER', 'MACHINE_OPERATOR', 'DISPATCH_BILLING'] },
-      { href: '/qc', label: 'Quality Control', icon: ShieldCheck, roles: ['MILL_MASTER', 'PRODUCTION_PLANNER', 'LAB_ASSISTANT', 'MACHINE_OPERATOR', 'DISPATCH_BILLING'] },
+      { href: '/recipes', label: 'Master Recipes', icon: BookOpen, roles: ['MILL_MASTER', 'LAB_ASSISTANT', 'PRODUCTION_PLANNER', 'MACHINE_OPERATOR'] },
     ],
   },
 
@@ -80,9 +78,9 @@ const NAVIGATION_ITEMS: NavGroup[] = [
     label: 'Production',
     icon: Factory,
     children: [
-      { href: '/programs', label: 'Programs', icon: Layers, roles: ['MILL_MASTER', 'PRODUCTION_PLANNER', 'LAB_ASSISTANT', 'GATE_CLERK', 'MACHINE_OPERATOR', 'DISPATCH_BILLING'] },
+      { href: '/programs', label: 'Programs', icon: Layers, roles: ['MILL_MASTER', 'PRODUCTION_PLANNER', 'LAB_ASSISTANT', 'GATE_CLERK', 'MACHINE_OPERATOR'] },
       { href: '/planning', label: 'Planning / Kanban', icon: Kanban, roles: ['MILL_MASTER', 'PRODUCTION_PLANNER', 'LAB_ASSISTANT', 'MACHINE_OPERATOR'] },
-      { href: '/execution', label: 'Execution Workstation', icon: PlayCircle, roles: ['MILL_MASTER', 'MACHINE_OPERATOR', 'PRODUCTION_PLANNER', 'LAB_ASSISTANT', 'DISPATCH_BILLING'] },
+      { href: '/execution', label: 'Execution Workstation', icon: PlayCircle, roles: ['MILL_MASTER', 'MACHINE_OPERATOR', 'PRODUCTION_PLANNER', 'LAB_ASSISTANT'] },
     ],
   },
 
@@ -94,15 +92,7 @@ const NAVIGATION_ITEMS: NavGroup[] = [
     roles: ['MILL_MASTER', 'PRODUCTION_PLANNER', 'MACHINE_OPERATOR'],
   },
 
-  // 6. DISPATCH & BILLING
-  {
-    href: '/outward',
-    label: 'Dispatch & Billing',
-    icon: Truck,
-    roles: ['MILL_MASTER', 'DISPATCH_BILLING', 'HR_ADMIN', 'PRODUCTION_PLANNER', 'GATE_CLERK'],
-  },
-
-  // 7. HR & PAYROLL
+  // 6. HR & PAYROLL
   {
     label: 'HR & Payroll',
     icon: Users,
@@ -112,7 +102,7 @@ const NAVIGATION_ITEMS: NavGroup[] = [
     ],
   },
 
-  // 8. REPORTS
+  // 7. REPORTS
   {
     href: '/reports',
     label: 'Reports & P&L',
@@ -120,7 +110,7 @@ const NAVIGATION_ITEMS: NavGroup[] = [
     roles: ['MILL_MASTER'],
   },
 
-  // 9. MASTERS
+  // 8. MASTERS
   {
     label: 'Masters',
     icon: Database,
@@ -135,7 +125,7 @@ const NAVIGATION_ITEMS: NavGroup[] = [
     ],
   },
 
-  // 10. ADMINISTRATION
+  // 9. ADMINISTRATION
   {
     label: 'Administration',
     icon: Settings,
@@ -157,7 +147,7 @@ const ROUTE_PERMISSIONS: Record<string, string[]> = {
   '/planning': ['planning:read', 'kanban:read'],
   '/execution': ['execution:read'],
   '/breakdowns': ['breakdowns:read'],
-  '/outward': ['outward:read', 'billing:read'],
+  '/outward': ['outward:read', 'inward:read'],
   '/hr': ['hr:read'],
   '/payroll': ['payroll:read', 'hr:read'],
   '/reports': ['reports:read'],

@@ -57,6 +57,13 @@
       "when": 1788610898867,
       "tag": "0007_acoustic_mastermind",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1788700000000,
+      "tag": "0008_add_inward_lots_remarks",
+      "breakpoints": true
     }
   ]
 }

@@ -31,4 +31,10 @@ export class InwardQueryDto extends PaginationQueryDto {
   @IsOptional()
   @IsString()
   weaver?: string;
+
+  @IsOptional()
+  @IsString()
+  outward_status?: string;
 }
+
+

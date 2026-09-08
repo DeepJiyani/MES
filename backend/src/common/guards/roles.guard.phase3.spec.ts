@@ -58,7 +58,7 @@ describe('Phase 3.1 Contract & RBAC Tests', () => {
 
     it('Recipe View: allows LAB_ASSISTANT, PRODUCTION_PLANNER, MILL_MASTER; denies GATE_CLERK', () => {
       (reflector.getAllAndOverride as jest.Mock).mockReturnValue([
-        'MILL_MASTER', 'LAB_ASSISTANT', 'PRODUCTION_PLANNER', 'MACHINE_OPERATOR', 'DISPATCH_BILLING',
+        'MILL_MASTER', 'LAB_ASSISTANT', 'PRODUCTION_PLANNER', 'MACHINE_OPERATOR',
       ]);
 
       expect(guard.canActivate(createMockContext('MILL_MASTER'))).toBe(true);

@@ -212,4 +212,315 @@ describe('ExecutionService', () => {
       await expect(service.resumeStep('exec-1', 'user-1', 'MILL_MASTER')).rejects.toThrow(ConflictException);
     });
   });
+
+  describe('completeStep', () => {
+    it('should complete final step, directly transition program and lot to COMPLETED, emit PROGRAM_COMPLETED without QC', async () => {
+      let selectCount = 0;
+      mockDb.select.mockImplementation(() => {
+        selectCount++;
+        return {
+          from: jest.fn().mockImplementation(() => {
+            if (selectCount === 1) {
+              return {
+                where: jest.fn().mockReturnValue({
+                  for: jest.fn().mockResolvedValue([
+                    {
+                      id: 'exec-1',
+                      status: 'IN_PROGRESS',
+                      operator_id: 'user-1',
+                      machine_id: 'm-1',
+                      program_step_id: 'step-1',
+                    },
+                  ]),
+                }),
+              };
+            }
+            if (selectCount === 2) {
+              return {
+                where: jest.fn().mockResolvedValue([
+                  { id: 'step-1', program_id: 'prog-1', sequence_no: 2 },
+                ]),
+              };
+            }
+            if (selectCount === 3) {
+              return {
+                where: jest.fn().mockReturnValue({
+                  for: jest.fn().mockResolvedValue([
+                    {
+                      id: 'prog-1',
+                      assigned_shade_meters: '1000.000',
+                      lot_id: 'lot-child-1',
+                      shade_split_id: 'split-1',
+                      version: 1,
+                    },
+                  ]),
+                }),
+              };
+            }
+            if (selectCount === 4) {
+              return {
+                where: jest.fn().mockReturnValue({
+                  orderBy: jest.fn().mockReturnValue({
+                    limit: jest.fn().mockResolvedValue([]),
+                  }),
+                }),
+              };
+            }
+            if (selectCount === 5) {
+              return {
+                where: jest.fn().mockResolvedValue([
+                  { parent_lot_id: 'lot-parent-1' },
+                ]),
+              };
+            }
+            if (selectCount === 6) {
+              return {
+                where: jest.fn().mockResolvedValue([
+                  { status: 'COMPLETED' },
+                ]),
+              };
+            }
+            return { where: jest.fn().mockResolvedValue([]) };
+          }),
+        };
+      });
+
+      const updatedExecRow = { id: 'exec-1', status: 'COMPLETED' };
+      const updatedProgramRow = { id: 'prog-1', status: 'COMPLETED' };
+
+      mockDb.update.mockReturnValue({
+        set: jest.fn().mockReturnValue({
+          where: jest.fn().mockImplementation(() => {
+            return {
+              returning: jest.fn().mockResolvedValue([
+                selectCount >= 4 ? updatedProgramRow : updatedExecRow,
+              ]),
+            };
+          }),
+        }),
+      });
+
+      mockDb.insert.mockReturnValue({
+        values: jest.fn().mockResolvedValue([]),
+      });
+
+      const result = await service.completeStep('exec-1', 'user-1', 'MACHINE_OPERATOR', {
+        input_meters: 500,
+        output_meters: 495,
+      });
+
+      expect(result.status).toBe('COMPLETED');
+      expect(mockAudit.logTx).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({
+          action: 'EXECUTION_COMPLETED',
+          entityId: 'exec-1',
+        }),
+      );
+      expect(mockAudit.logTx).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({
+          action: 'PROGRAM_COMPLETED',
+          entityId: 'prog-1',
+          newData: expect.objectContaining({ status: 'COMPLETED' }),
+        }),
+      );
+
+      expect(mockGateway.emitToRoom).toHaveBeenCalledWith(
+        'planning',
+        'PROCESS_COMPLETED',
+        expect.objectContaining({
+          executionId: 'exec-1',
+          programId: 'prog-1',
+          programStatus: 'COMPLETED',
+          nextStepId: null,
+        }),
+      );
+      expect(mockGateway.emitToRoom).toHaveBeenCalledWith(
+        'planning',
+        'PROGRAM_COMPLETED',
+        { programId: 'prog-1' },
+      );
+      expect(mockGateway.emitToRoom).not.toHaveBeenCalledWith(
+        'planning',
+        'PROGRAM_FINAL_INSPECTION',
+        expect.anything(),
+      );
+    });
+
+    it('should complete intermediate step, advance to next step with PENDING_ALLOTMENT and emit PROGRAM_READY_FOR_NEXT_STEP', async () => {
+      let selectCount = 0;
+      mockDb.select.mockImplementation(() => {
+        selectCount++;
+        return {
+          from: jest.fn().mockImplementation(() => {
+            if (selectCount === 1) {
+              return {
+                where: jest.fn().mockReturnValue({
+                  for: jest.fn().mockResolvedValue([
+                    {
+                      id: 'exec-1',
+                      status: 'IN_PROGRESS',
+                      operator_id: 'user-1',
+                      machine_id: 'm-1',
+                      program_step_id: 'step-1',
+                    },
+                  ]),
+                }),
+              };
+            }
+            if (selectCount === 2) {
+              return {
+                where: jest.fn().mockResolvedValue([
+                  { id: 'step-1', program_id: 'prog-1', sequence_no: 1 },
+                ]),
+              };
+            }
+            if (selectCount === 3) {
+              return {
+                where: jest.fn().mockReturnValue({
+                  for: jest.fn().mockResolvedValue([
+                    {
+                      id: 'prog-1',
+                      assigned_shade_meters: '1000.000',
+                      lot_id: 'lot-child-1',
+                      version: 1,
+                    },
+                  ]),
+                }),
+              };
+            }
+            if (selectCount === 4) {
+              return {
+                where: jest.fn().mockReturnValue({
+                  orderBy: jest.fn().mockReturnValue({
+                    limit: jest.fn().mockResolvedValue([{ id: 'step-2', sequence_no: 2 }]),
+                  }),
+                }),
+              };
+            }
+            return { where: jest.fn().mockResolvedValue([]) };
+          }),
+        };
+      });
+
+      const updatedProgramRow = { id: 'prog-1', status: 'PENDING_ALLOTMENT' };
+
+      mockDb.update.mockReturnValue({
+        set: jest.fn().mockReturnValue({
+          where: jest.fn().mockReturnValue({
+            returning: jest.fn().mockResolvedValue([updatedProgramRow]),
+          }),
+        }),
+      });
+
+      mockDb.insert.mockReturnValue({
+        values: jest.fn().mockResolvedValue([]),
+      });
+
+      await service.completeStep('exec-1', 'user-1', 'MACHINE_OPERATOR', {
+        input_meters: 500,
+        output_meters: 495,
+      });
+
+      expect(mockAudit.logTx).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({
+          action: 'PROGRAM_ADVANCED_TO_NEXT_STEP',
+          entityId: 'prog-1',
+          newData: expect.objectContaining({ status: 'PENDING_ALLOTMENT', next_step_id: 'step-2' }),
+        }),
+      );
+
+      expect(mockGateway.emitToRoom).toHaveBeenCalledWith(
+        'planning',
+        'PROGRAM_READY_FOR_NEXT_STEP',
+        { programId: 'prog-1', nextStepId: 'step-2' },
+      );
+    });
+
+    it('should allow completing step with all inputs empty/optional', async () => {
+      let selectCount = 0;
+      mockDb.select.mockImplementation(() => {
+        selectCount++;
+        return {
+          from: jest.fn().mockImplementation(() => {
+            if (selectCount === 1) {
+              return {
+                where: jest.fn().mockReturnValue({
+                  for: jest.fn().mockResolvedValue([
+                    {
+                      id: 'exec-1',
+                      status: 'IN_PROGRESS',
+                      operator_id: 'user-1',
+                      machine_id: 'm-1',
+                      program_step_id: 'step-1',
+                    },
+                  ]),
+                }),
+              };
+            }
+            if (selectCount === 2) {
+              return {
+                where: jest.fn().mockResolvedValue([
+                  { id: 'step-1', program_id: 'prog-1', sequence_no: 1 },
+                ]),
+              };
+            }
+            if (selectCount === 3) {
+              return {
+                where: jest.fn().mockReturnValue({
+                  for: jest.fn().mockResolvedValue([
+                    {
+                      id: 'prog-1',
+                      assigned_shade_meters: '1000.000',
+                      lot_id: 'lot-child-1',
+                      shade_split_id: 'split-1',
+                      version: 1,
+                    },
+                  ]),
+                }),
+              };
+            }
+            if (selectCount === 4) {
+              return {
+                where: jest.fn().mockReturnValue({
+                  orderBy: jest.fn().mockReturnValue({
+                    limit: jest.fn().mockResolvedValue([
+                      { id: 'step-2', sequence_no: 2 },
+                    ]),
+                  }),
+                }),
+              };
+            }
+            return { where: jest.fn().mockResolvedValue([]) };
+          }),
+        };
+      });
+
+      let updateSetPayload: any = null;
+      mockDb.update.mockReturnValue({
+        set: jest.fn().mockImplementation((payload) => {
+          if (!updateSetPayload) updateSetPayload = payload;
+          return {
+            where: jest.fn().mockImplementation(() => {
+              return {
+                returning: jest.fn().mockResolvedValue([
+                  { id: 'exec-1', status: 'COMPLETED' },
+                ]),
+              };
+            }),
+          };
+        }),
+      });
+
+      const result = await service.completeStep('exec-1', 'user-1', 'MACHINE_OPERATOR', {});
+      expect(result.status).toBe('COMPLETED');
+      expect(updateSetPayload.input_meters).toBeNull();
+      expect(updateSetPayload.output_meters).toBeNull();
+      expect(updateSetPayload.actual_temperature).toBeNull();
+      expect(updateSetPayload.actual_speed).toBeNull();
+      expect(updateSetPayload.notes).toBeNull();
+    });
+  });
 });

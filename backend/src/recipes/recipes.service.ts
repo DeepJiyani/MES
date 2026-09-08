@@ -721,8 +721,34 @@ export class RecipesService implements OnModuleInit {
     });
   }
 
-  async findAllRecipes(query?: PaginationQueryDto) {
-    const allRecipes = await this.db
+  async findAllRecipes(query?: any) {
+    const customerId = query?.customer_id;
+    const qualityId = query?.quality_id;
+    const weaverId = query?.weaver_id;
+    const includeDraft = query?.include_draft === 'true' || query?.include_draft === true;
+
+    const recipeConditions: any[] = [];
+    if (customerId) {
+      recipeConditions.push(
+        or(
+          eq(recipesSchema.recipes.customer_id, customerId),
+          sql`${recipesSchema.recipes.customer_id} IS NULL`
+        )
+      );
+    }
+    if (qualityId) {
+      recipeConditions.push(eq(recipesSchema.recipes.quality_id, qualityId));
+    }
+    if (weaverId) {
+      recipeConditions.push(
+        or(
+          eq(recipesSchema.recipes.weaver_id, weaverId),
+          sql`${recipesSchema.recipes.weaver_id} IS NULL`
+        )
+      );
+    }
+
+    let recipeQuery = this.db
       .select({
         id: recipesSchema.recipes.id,
         recipe_id: recipesSchema.recipes.recipe_id,
@@ -748,10 +774,44 @@ export class RecipesService implements OnModuleInit {
       .leftJoin(mastersSchema.customers, eq(recipesSchema.recipes.customer_id, mastersSchema.customers.id))
       .leftJoin(mastersSchema.weavers, eq(recipesSchema.recipes.weaver_id, mastersSchema.weavers.id))
       .leftJoin(mastersSchema.qualities, eq(recipesSchema.recipes.quality_id, mastersSchema.qualities.id))
-      .leftJoin(mastersSchema.colors, eq(recipesSchema.recipes.color_id, mastersSchema.colors.id))
-      .orderBy(sql`${recipesSchema.recipes.created_at} DESC`);
+      .leftJoin(mastersSchema.colors, eq(recipesSchema.recipes.color_id, mastersSchema.colors.id));
 
-    const allTrials = await this.db
+    if (recipeConditions.length > 0) {
+      recipeQuery = recipeQuery.where(and(...recipeConditions)) as any;
+    }
+
+    const allRecipes = await recipeQuery.orderBy(sql`${recipesSchema.recipes.created_at} DESC`);
+
+    const trialConditions: any[] = [];
+    if (customerId) {
+      trialConditions.push(
+        or(
+          eq(labSchema.lab_trials.customer_id, customerId),
+          sql`${labSchema.lab_trials.customer_id} IS NULL`
+        )
+      );
+    }
+    if (qualityId) {
+      trialConditions.push(eq(labSchema.lab_trials.quality_id, qualityId));
+    }
+    if (weaverId) {
+      trialConditions.push(
+        or(
+          eq(labSchema.lab_trials.weaver_id, weaverId),
+          sql`${labSchema.lab_trials.weaver_id} IS NULL`
+        )
+      );
+    }
+    const shouldDeduplicate = query?.deduplicate === 'true' || query?.deduplicate === true || (Boolean(customerId) && Boolean(qualityId));
+
+    if (!includeDraft && query?.status !== 'DRAFT' && query?.status !== 'ALL') {
+      trialConditions.push(sql`${labSchema.lab_trials.status} != 'DRAFT'`);
+    }
+    if (shouldDeduplicate) {
+      trialConditions.push(sql`${labSchema.lab_trials.status} != 'REJECTED'`);
+    }
+
+    let trialQuery = this.db
       .select({
         id: labSchema.lab_trials.id,
         recipe_id: labSchema.lab_trials.lab_process_id,
@@ -759,6 +819,7 @@ export class RecipesService implements OnModuleInit {
         weaver_id: labSchema.lab_trials.weaver_id,
         quality_id: labSchema.lab_trials.quality_id,
         color_id: labSchema.lab_trials.color_id,
+        target_color: labSchema.lab_trials.target_color,
         revision_no: sql<number>`1`,
         status: labSchema.lab_trials.status,
         approved_by: labSchema.lab_trials.approved_by,
@@ -777,32 +838,75 @@ export class RecipesService implements OnModuleInit {
       .leftJoin(mastersSchema.customers, eq(labSchema.lab_trials.customer_id, mastersSchema.customers.id))
       .leftJoin(mastersSchema.weavers, eq(labSchema.lab_trials.weaver_id, mastersSchema.weavers.id))
       .leftJoin(mastersSchema.qualities, eq(labSchema.lab_trials.quality_id, mastersSchema.qualities.id))
-      .leftJoin(mastersSchema.colors, eq(labSchema.lab_trials.color_id, mastersSchema.colors.id))
-      .where(sql`${labSchema.lab_trials.status} != 'DRAFT'`)
-      .orderBy(sql`${labSchema.lab_trials.created_at} DESC`);
+      .leftJoin(mastersSchema.colors, eq(labSchema.lab_trials.color_id, mastersSchema.colors.id));
+
+    if (trialConditions.length > 0) {
+      trialQuery = trialQuery.where(and(...trialConditions)) as any;
+    }
+
+    const allTrials = await trialQuery.orderBy(sql`${labSchema.lab_trials.created_at} DESC`);
+
+    let linkedApprovedTrialIds = new Set<string>();
+    if (shouldDeduplicate) {
+      try {
+        const linked = await this.db
+          .select({ trial_id: labSchema.lab_trial_processes.trial_id })
+          .from(recipesSchema.recipe_processes)
+          .innerJoin(labSchema.lab_trial_processes, eq(recipesSchema.recipe_processes.source_process_id, labSchema.lab_trial_processes.id));
+        linkedApprovedTrialIds = new Set(linked.map(l => l.trial_id).filter(Boolean));
+      } catch {
+        // ignore if empty or schema not ready
+      }
+    }
 
     const itemsMap = new Map<string, any>();
+    const approvedCombinations = new Set<string>();
 
     // 1. Add all recipes from recipes table
     for (const r of (allRecipes || [])) {
       itemsMap.set(r.id, r);
+      const isApproved = r.status === 'ACTIVE' || r.status === 'APPROVED';
+      if (isApproved) {
+        const comboKey = `${r.customer_id || 'null'}_${r.quality_id || 'null'}_${r.color_id || 'null'}_${r.weaver_id || 'null'}`;
+        approvedCombinations.add(comboKey);
+      }
     }
 
-    // 2. Add all lab trials from lab_trials table
+    // 2. Add lab trials
     for (const t of (allTrials || [])) {
-      if (!itemsMap.has(t.id)) {
-        itemsMap.set(t.id, t);
-      } else {
-        const existing = itemsMap.get(t.id);
+      if (shouldDeduplicate) {
+        if (t.status === 'APPROVED') continue;
+        if (itemsMap.has(t.id)) continue;
+        if (linkedApprovedTrialIds.has(t.id)) continue;
+
+        const comboKey = `${t.customer_id || 'null'}_${t.quality_id || 'null'}_${t.color_id || 'null'}_${t.weaver_id || 'null'}`;
+        if (t.color_id && approvedCombinations.has(comboKey)) {
+          continue;
+        }
+
         itemsMap.set(t.id, {
           ...t,
-          ...existing,
-          color_name: existing.color_name || t.color_name,
-          color_code: existing.color_code || t.color_code,
-          customer_name: existing.customer_name || t.customer_name,
-          quality_name: existing.quality_name || t.quality_name,
-          weaver_name: existing.weaver_name || t.weaver_name,
+          target_shade: t.target_color || t.color_name,
         });
+      } else {
+        if (!itemsMap.has(t.id)) {
+          itemsMap.set(t.id, {
+            ...t,
+            target_shade: t.target_color || t.color_name,
+          });
+        } else {
+          const existing = itemsMap.get(t.id);
+          itemsMap.set(t.id, {
+            ...t,
+            ...existing,
+            color_name: existing.color_name || t.color_name,
+            color_code: existing.color_code || t.color_code,
+            customer_name: existing.customer_name || t.customer_name,
+            quality_name: existing.quality_name || t.quality_name,
+            weaver_name: existing.weaver_name || t.weaver_name,
+            target_shade: existing.target_shade || t.target_color || t.color_name,
+          });
+        }
       }
     }
 
@@ -843,6 +947,7 @@ export class RecipesService implements OnModuleInit {
   async findOneRecipe(id: string) {
     let recipeRecord: any = null;
     let isLabTrial = false;
+    const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
 
     const recipeResult = await this.db
       .select({
@@ -871,12 +976,12 @@ export class RecipesService implements OnModuleInit {
       .leftJoin(mastersSchema.weavers, eq(recipesSchema.recipes.weaver_id, mastersSchema.weavers.id))
       .leftJoin(mastersSchema.qualities, eq(recipesSchema.recipes.quality_id, mastersSchema.qualities.id))
       .leftJoin(mastersSchema.colors, eq(recipesSchema.recipes.color_id, mastersSchema.colors.id))
-      .where(eq(recipesSchema.recipes.id, id));
+      .where(isUuid ? eq(recipesSchema.recipes.id, id) : eq(recipesSchema.recipes.recipe_id, id));
 
     if (recipeResult.length > 0) {
       recipeRecord = recipeResult[0];
     } else {
-      const trialResult = await this.db
+      const trialQuery = this.db
         .select({
           id: labSchema.lab_trials.id,
           recipe_id: labSchema.lab_trials.lab_process_id,
@@ -902,8 +1007,11 @@ export class RecipesService implements OnModuleInit {
         .leftJoin(mastersSchema.customers, eq(labSchema.lab_trials.customer_id, mastersSchema.customers.id))
         .leftJoin(mastersSchema.weavers, eq(labSchema.lab_trials.weaver_id, mastersSchema.weavers.id))
         .leftJoin(mastersSchema.qualities, eq(labSchema.lab_trials.quality_id, mastersSchema.qualities.id))
-        .leftJoin(mastersSchema.colors, eq(labSchema.lab_trials.color_id, mastersSchema.colors.id))
-        .where(eq(labSchema.lab_trials.id, id));
+        .leftJoin(mastersSchema.colors, eq(labSchema.lab_trials.color_id, mastersSchema.colors.id));
+
+      const trialResult = await (isUuid
+        ? trialQuery.where(eq(labSchema.lab_trials.id, id))
+        : trialQuery.where(eq(labSchema.lab_trials.lab_process_id, id)));
 
       if (trialResult.length === 0) {
         throw new NotFoundException('Recipe or Lab Trial not found');
@@ -916,15 +1024,160 @@ export class RecipesService implements OnModuleInit {
   }
 
   async findStepsForRecipe(id: string) {
-    const isLabTrial = await this.db
-      .select({ id: labSchema.lab_trials.id })
-      .from(labSchema.lab_trials)
-      .where(eq(labSchema.lab_trials.id, id))
-      .then((rows) => rows.length > 0);
-
     const recipeRecord = await this.findOneRecipe(id);
+    const resolvedId = recipeRecord.id;
+    const isLabTrial = recipeRecord.is_lab_trial;
 
+    // 1. Check v2 recipe_processes first (Primary v2 architecture)
+    let v2Processes: any[] = [];
+    try {
+      const procQuery = this.db
+        .select({
+          id: recipesSchema.recipe_processes.id,
+          recipe_id: recipesSchema.recipe_processes.recipe_id,
+          process_id: recipesSchema.recipe_processes.process_id,
+          sequence_no: recipesSchema.recipe_processes.sequence_no,
+          notes: recipesSchema.recipe_processes.notes,
+          process_name: mastersSchema.processes.process_name,
+          process_code: mastersSchema.processes.process_code,
+          required_machine_class: mastersSchema.processes.required_machine_class,
+        })
+        .from(recipesSchema.recipe_processes)
+        .leftJoin(mastersSchema.processes, eq(recipesSchema.recipe_processes.process_id, mastersSchema.processes.id))
+        .where(eq(recipesSchema.recipe_processes.recipe_id, resolvedId));
+      v2Processes = await (procQuery.orderBy ? procQuery.orderBy(asc(recipesSchema.recipe_processes.sequence_no)) : procQuery);
+    } catch {
+      v2Processes = [];
+    }
 
+    // 2. If no recipe_processes and this is a lab trial, check lab_trial_processes
+    if (isLabTrial && (!v2Processes || v2Processes.length === 0)) {
+      try {
+        const trialProcQuery = this.db
+          .select({
+            id: labSchema.lab_trial_processes.id,
+            recipe_id: labSchema.lab_trial_processes.trial_id,
+            process_id: labSchema.lab_trial_processes.process_id,
+            sequence_no: labSchema.lab_trial_processes.sequence_no,
+            notes: labSchema.lab_trial_processes.notes,
+            process_name: mastersSchema.processes.process_name,
+            process_code: mastersSchema.processes.process_code,
+            required_machine_class: mastersSchema.processes.required_machine_class,
+          })
+          .from(labSchema.lab_trial_processes)
+          .leftJoin(mastersSchema.processes, eq(labSchema.lab_trial_processes.process_id, mastersSchema.processes.id))
+          .where(eq(labSchema.lab_trial_processes.trial_id, resolvedId));
+        const trialProcs = await (trialProcQuery.orderBy ? trialProcQuery.orderBy(asc(labSchema.lab_trial_processes.sequence_no)) : trialProcQuery);
+
+        if (Array.isArray(trialProcs) && trialProcs.length > 0) {
+          const procIds = trialProcs.map((p) => p.id);
+          const trialOps = await this.db
+            .select()
+            .from(labSchema.lab_trial_operations)
+            .where(inArray(labSchema.lab_trial_operations.trial_process_id, procIds))
+            .orderBy(asc(labSchema.lab_trial_operations.sequence_no));
+
+          const safeOps = Array.isArray(trialOps) ? trialOps : [];
+          const opIds = safeOps.map((o) => o.id);
+          let trialInsts: any[] = [];
+          if (opIds.length > 0) {
+            trialInsts = await this.db
+              .select({
+                id: labSchema.lab_trial_instructions.id,
+                operation_id: labSchema.lab_trial_instructions.operation_id,
+                instruction_type: labSchema.lab_trial_instructions.instruction_type,
+                sequence_no: labSchema.lab_trial_instructions.sequence_no,
+                params: labSchema.lab_trial_instructions.params,
+                chemical_id: labSchema.lab_trial_instructions.chemical_id,
+                color_id: labSchema.lab_trial_instructions.color_id,
+                notes: labSchema.lab_trial_instructions.notes,
+                chemical_name: chemicalsSchema.chemicals.chemical_name,
+                chemical_code: chemicalsSchema.chemicals.chemical_code,
+                color_name: mastersSchema.colors.color_name,
+                color_code: mastersSchema.colors.color_code,
+              })
+              .from(labSchema.lab_trial_instructions)
+              .leftJoin(chemicalsSchema.chemicals, eq(labSchema.lab_trial_instructions.chemical_id, chemicalsSchema.chemicals.id))
+              .leftJoin(mastersSchema.colors, eq(labSchema.lab_trial_instructions.color_id, mastersSchema.colors.id))
+              .where(inArray(labSchema.lab_trial_instructions.operation_id, opIds))
+              .orderBy(asc(labSchema.lab_trial_instructions.sequence_no));
+          }
+
+          const nestedProcesses = trialProcs.map((p) => ({
+            ...p,
+            operations: safeOps
+              .filter((o) => o.trial_process_id === p.id)
+              .map((o) => ({
+                ...o,
+                instructions: (trialInsts || []).filter((i) => i.operation_id === o.id),
+              })),
+          }));
+
+          return {
+            ...recipeRecord,
+            steps: [],
+            processes: nestedProcesses,
+          };
+        }
+      } catch {
+        // continue to legacy steps
+      }
+    }
+
+    // 3. If v2Processes found from recipe_processes, return full v2 hierarchy
+    if (Array.isArray(v2Processes) && v2Processes.length > 0) {
+      const procIds = v2Processes.map((p) => p.id);
+      const opQuery = this.db
+        .select()
+        .from(recipesSchema.recipe_operations)
+        .where(inArray(recipesSchema.recipe_operations.recipe_process_id, procIds));
+      const operations = await (opQuery.orderBy ? opQuery.orderBy(asc(recipesSchema.recipe_operations.sequence_no)) : opQuery);
+
+      const safeOps = Array.isArray(operations) ? operations : [];
+      const opIds = safeOps.map((o) => o.id);
+      let instructions: any[] = [];
+      if (opIds.length > 0) {
+        const instQuery = this.db
+          .select({
+            id: recipesSchema.recipe_instructions.id,
+            operation_id: recipesSchema.recipe_instructions.operation_id,
+            instruction_type: recipesSchema.recipe_instructions.instruction_type,
+            sequence_no: recipesSchema.recipe_instructions.sequence_no,
+            params: recipesSchema.recipe_instructions.params,
+            chemical_id: recipesSchema.recipe_instructions.chemical_id,
+            color_id: recipesSchema.recipe_instructions.color_id,
+            notes: recipesSchema.recipe_instructions.notes,
+            chemical_name: chemicalsSchema.chemicals.chemical_name,
+            chemical_code: chemicalsSchema.chemicals.chemical_code,
+            color_name: mastersSchema.colors.color_name,
+            color_code: mastersSchema.colors.color_code,
+          })
+          .from(recipesSchema.recipe_instructions)
+          .leftJoin(chemicalsSchema.chemicals, eq(recipesSchema.recipe_instructions.chemical_id, chemicalsSchema.chemicals.id))
+          .leftJoin(mastersSchema.colors, eq(recipesSchema.recipe_instructions.color_id, mastersSchema.colors.id))
+          .where(inArray(recipesSchema.recipe_instructions.operation_id, opIds));
+        instructions = await (instQuery.orderBy ? instQuery.orderBy(asc(recipesSchema.recipe_instructions.sequence_no)) : instQuery);
+      }
+
+      const safeInsts = Array.isArray(instructions) ? instructions : [];
+      const nestedProcesses = v2Processes.map((p) => ({
+        ...p,
+        operations: safeOps
+          .filter((o) => o.recipe_process_id === p.id)
+          .map((o) => ({
+            ...o,
+            instructions: safeInsts.filter((i) => i.operation_id === o.id),
+          })),
+      }));
+
+      return {
+        ...recipeRecord,
+        steps: [],
+        processes: nestedProcesses,
+      };
+    }
+
+    // 4. Fallback to v1 legacy steps if no v2 processes exist
     const steps = await this.db
       .select({
         id: recipesSchema.recipe_steps.id,
@@ -947,85 +1200,12 @@ export class RecipesService implements OnModuleInit {
       .leftJoin(mastersSchema.processes, eq(recipesSchema.recipe_steps.process_id, mastersSchema.processes.id))
       .where(
         isLabTrial
-          ? or(eq(recipesSchema.recipe_steps.lab_trial_id, id), eq(recipesSchema.recipe_steps.recipe_id, id))
-          : eq(recipesSchema.recipe_steps.recipe_id, id)
+          ? or(eq(recipesSchema.recipe_steps.lab_trial_id, resolvedId), eq(recipesSchema.recipe_steps.recipe_id, resolvedId))
+          : eq(recipesSchema.recipe_steps.recipe_id, resolvedId)
       )
       .orderBy(sql`${recipesSchema.recipe_steps.sequence_no} ASC`);
 
     if (steps.length === 0) {
-      let v2Processes: any[] = [];
-      try {
-        const procQuery = this.db
-          .select({
-            id: recipesSchema.recipe_processes.id,
-            recipe_id: recipesSchema.recipe_processes.recipe_id,
-            process_id: recipesSchema.recipe_processes.process_id,
-            sequence_no: recipesSchema.recipe_processes.sequence_no,
-            notes: recipesSchema.recipe_processes.notes,
-            process_name: mastersSchema.processes.process_name,
-            process_code: mastersSchema.processes.process_code,
-            required_machine_class: mastersSchema.processes.required_machine_class,
-          })
-          .from(recipesSchema.recipe_processes)
-          .leftJoin(mastersSchema.processes, eq(recipesSchema.recipe_processes.process_id, mastersSchema.processes.id))
-          .where(eq(recipesSchema.recipe_processes.recipe_id, id));
-        v2Processes = await (procQuery.orderBy ? procQuery.orderBy(asc(recipesSchema.recipe_processes.sequence_no)) : procQuery);
-      } catch {
-        v2Processes = [];
-      }
-
-      if (Array.isArray(v2Processes) && v2Processes.length > 0) {
-        const procIds = v2Processes.map((p) => p.id);
-        const opQuery = this.db
-          .select()
-          .from(recipesSchema.recipe_operations)
-          .where(inArray(recipesSchema.recipe_operations.recipe_process_id, procIds));
-        const operations = await (opQuery.orderBy ? opQuery.orderBy(asc(recipesSchema.recipe_operations.sequence_no)) : opQuery);
-
-        const safeOps = Array.isArray(operations) ? operations : [];
-        const opIds = safeOps.map((o) => o.id);
-        let instructions: any[] = [];
-        if (opIds.length > 0) {
-          const instQuery = this.db
-            .select({
-              id: recipesSchema.recipe_instructions.id,
-              operation_id: recipesSchema.recipe_instructions.operation_id,
-              instruction_type: recipesSchema.recipe_instructions.instruction_type,
-              sequence_no: recipesSchema.recipe_instructions.sequence_no,
-              params: recipesSchema.recipe_instructions.params,
-              chemical_id: recipesSchema.recipe_instructions.chemical_id,
-              color_id: recipesSchema.recipe_instructions.color_id,
-              notes: recipesSchema.recipe_instructions.notes,
-              chemical_name: chemicalsSchema.chemicals.chemical_name,
-              chemical_code: chemicalsSchema.chemicals.chemical_code,
-              color_name: mastersSchema.colors.color_name,
-              color_code: mastersSchema.colors.color_code,
-            })
-            .from(recipesSchema.recipe_instructions)
-            .leftJoin(chemicalsSchema.chemicals, eq(recipesSchema.recipe_instructions.chemical_id, chemicalsSchema.chemicals.id))
-            .leftJoin(mastersSchema.colors, eq(recipesSchema.recipe_instructions.color_id, mastersSchema.colors.id))
-            .where(inArray(recipesSchema.recipe_instructions.operation_id, opIds));
-          instructions = await (instQuery.orderBy ? instQuery.orderBy(asc(recipesSchema.recipe_instructions.sequence_no)) : instQuery);
-        }
-
-        const safeInsts = Array.isArray(instructions) ? instructions : [];
-        const nestedProcesses = v2Processes.map((p) => ({
-          ...p,
-          operations: safeOps
-            .filter((o) => o.recipe_process_id === p.id)
-            .map((o) => ({
-              ...o,
-              instructions: safeInsts.filter((i) => i.operation_id === o.id),
-            })),
-        }));
-
-        return {
-          ...recipeRecord,
-          steps: [],
-          processes: nestedProcesses,
-        };
-      }
-
       return {
         ...recipeRecord,
         steps: [],

@@ -357,6 +357,176 @@ export class LabOperationsService {
     });
   }
 
+  async duplicateTrialProcess(
+    trialId: string,
+    procId: string,
+    userId?: string,
+  ) {
+    await this.validateTrialEditable(trialId);
+    const origProc = await this.validateTrialProcessOwnership(trialId, procId);
+
+    const [processMaster] = await this.db
+      .select()
+      .from(mastersSchema.processes)
+      .where(eq(mastersSchema.processes.id, origProc.process_id));
+
+    return this.db.transaction(async (tx) => {
+      // 1. Get existing processes for trial
+      const existingProcs = await tx
+        .select()
+        .from(labSchema.lab_trial_processes)
+        .where(eq(labSchema.lab_trial_processes.trial_id, trialId))
+        .orderBy(asc(labSchema.lab_trial_processes.sequence_no));
+
+      const foundIdx = existingProcs.findIndex((p) => p.id === procId);
+      const targetIndex = foundIdx >= 0 ? foundIdx + 1 : existingProcs.length;
+
+      // 2. Insert new duplicate process
+      const [newProc] = await tx
+        .insert(labSchema.lab_trial_processes)
+        .values({
+          trial_id: trialId,
+          process_id: origProc.process_id,
+          sequence_no: 999999,
+          notes: origProc.notes || null,
+        })
+        .returning();
+
+      // 3. Compact sequence numbers using two-phase update to prevent unique constraint conflicts
+      const combined = [...existingProcs];
+      combined.splice(targetIndex, 0, newProc);
+
+      for (let i = 0; i < combined.length; i++) {
+        await tx
+          .update(labSchema.lab_trial_processes)
+          .set({ sequence_no: 1000000 + (i + 1) * 100 })
+          .where(eq(labSchema.lab_trial_processes.id, combined[i].id));
+      }
+      for (let i = 0; i < combined.length; i++) {
+        await tx
+          .update(labSchema.lab_trial_processes)
+          .set({ sequence_no: (i + 1) * 100 })
+          .where(eq(labSchema.lab_trial_processes.id, combined[i].id));
+      }
+      newProc.sequence_no = (targetIndex + 1) * 100;
+
+      // 4. Fetch all operations of original process
+      const origOps = await tx
+        .select()
+        .from(labSchema.lab_trial_operations)
+        .where(eq(labSchema.lab_trial_operations.trial_process_id, procId))
+        .orderBy(asc(labSchema.lab_trial_operations.sequence_no));
+
+      const clonedOperations: any[] = [];
+
+      for (let opIdx = 0; opIdx < origOps.length; opIdx++) {
+        const op = origOps[opIdx];
+        const [newOp] = await tx
+          .insert(labSchema.lab_trial_operations)
+          .values({
+            trial_process_id: newProc.id,
+            operation_name: op.operation_name,
+            operation_type_id: op.operation_type_id || null,
+            sequence_no: (opIdx + 1) * 100,
+            notes: op.notes || null,
+          })
+          .returning();
+
+        // 5. Fetch all instructions for this operation
+        const origInstructions = await tx
+          .select()
+          .from(labSchema.lab_trial_instructions)
+          .where(eq(labSchema.lab_trial_instructions.operation_id, op.id))
+          .orderBy(asc(labSchema.lab_trial_instructions.sequence_no));
+
+        const clonedInstructions: any[] = [];
+        for (let instIdx = 0; instIdx < origInstructions.length; instIdx++) {
+          const inst = origInstructions[instIdx];
+          const [cloned] = await tx
+            .insert(labSchema.lab_trial_instructions)
+            .values({
+              operation_id: newOp.id,
+              instruction_type: inst.instruction_type,
+              sequence_no: (instIdx + 1) * 100,
+              params: inst.params || {},
+              chemical_id: inst.chemical_id || null,
+              color_id: inst.color_id || null,
+              notes: inst.notes || null,
+            })
+            .returning();
+
+          let chemical_name: string | null = null;
+          let chemical_code: string | null = null;
+          let chemical_unit: string | null = null;
+          if (cloned.chemical_id) {
+            const [chem] = await tx
+              .select()
+              .from(chemicalsSchema.chemicals)
+              .where(eq(chemicalsSchema.chemicals.id, cloned.chemical_id));
+            if (chem) {
+              chemical_name = chem.chemical_name;
+              chemical_code = chem.chemical_code;
+              chemical_unit = chem.unit;
+            }
+          }
+
+          let color_name: string | null = null;
+          let color_code: string | null = null;
+          let color_group: string | null = null;
+          if (cloned.color_id) {
+            const [col] = await tx
+              .select()
+              .from(mastersSchema.colors)
+              .where(eq(mastersSchema.colors.id, cloned.color_id));
+            if (col) {
+              color_name = col.color_name;
+              color_code = col.color_code;
+              color_group = col.color_group;
+            }
+          }
+
+          clonedInstructions.push({
+            ...cloned,
+            chemical_name,
+            chemical_code,
+            chemical_unit,
+            color_name,
+            color_code,
+            color_group,
+          });
+        }
+
+        let sub_process_name: string | null = null;
+        let sub_process_code: string | null = null;
+        if (newOp.operation_type_id) {
+          const [sp] = await tx
+            .select()
+            .from(mastersSchema.sub_processes)
+            .where(eq(mastersSchema.sub_processes.id, newOp.operation_type_id));
+          if (sp) {
+            sub_process_name = sp.sub_process_name;
+            sub_process_code = sp.sub_process_code;
+          }
+        }
+
+        clonedOperations.push({
+          ...newOp,
+          sub_process_name,
+          sub_process_code,
+          instructions: clonedInstructions,
+        });
+      }
+
+      return {
+        ...newProc,
+        process_name: processMaster?.process_name || null,
+        process_code: processMaster?.process_code || null,
+        required_machine_class: processMaster?.required_machine_class || null,
+        operations: clonedOperations,
+      };
+    });
+  }
+
   // ---------------------------------------------------------------------------
   // Operations
   // ---------------------------------------------------------------------------
@@ -535,6 +705,142 @@ export class LabOperationsService {
       }
 
       return { success: true, message: 'Operations reordered successfully' };
+    });
+  }
+
+  async duplicateOperation(
+    trialId: string,
+    procId: string,
+    opId: string,
+    userId?: string,
+  ) {
+    await this.validateTrialEditable(trialId);
+    const origOp = await this.validateOperationOwnership(trialId, procId, opId);
+
+    return this.db.transaction(async (tx) => {
+      // 1. Get existing operations in this process
+      const existingOps = await tx
+        .select()
+        .from(labSchema.lab_trial_operations)
+        .where(eq(labSchema.lab_trial_operations.trial_process_id, procId))
+        .orderBy(asc(labSchema.lab_trial_operations.sequence_no));
+
+      const foundIdx = existingOps.findIndex((o) => o.id === opId);
+      const targetIndex = foundIdx >= 0 ? foundIdx + 1 : existingOps.length;
+
+      // 2. Insert new duplicate operation
+      const [newOp] = await tx
+        .insert(labSchema.lab_trial_operations)
+        .values({
+          trial_process_id: procId,
+          operation_name: origOp.operation_name,
+          operation_type_id: origOp.operation_type_id || null,
+          sequence_no: 999999,
+          notes: origOp.notes || null,
+        })
+        .returning();
+
+      // 3. Compact sequence numbers using two-phase update to prevent unique constraint conflicts
+      const combined = [...existingOps];
+      combined.splice(targetIndex, 0, newOp);
+
+      for (let i = 0; i < combined.length; i++) {
+        await tx
+          .update(labSchema.lab_trial_operations)
+          .set({ sequence_no: 1000000 + (i + 1) * 100 })
+          .where(eq(labSchema.lab_trial_operations.id, combined[i].id));
+      }
+      for (let i = 0; i < combined.length; i++) {
+        await tx
+          .update(labSchema.lab_trial_operations)
+          .set({ sequence_no: (i + 1) * 100 })
+          .where(eq(labSchema.lab_trial_operations.id, combined[i].id));
+      }
+      newOp.sequence_no = (targetIndex + 1) * 100;
+
+      // 4. Copy all instructions from origOp to newOp
+      const origInstructions = await tx
+        .select()
+        .from(labSchema.lab_trial_instructions)
+        .where(eq(labSchema.lab_trial_instructions.operation_id, opId))
+        .orderBy(asc(labSchema.lab_trial_instructions.sequence_no));
+
+      const clonedInstructions: any[] = [];
+      for (let i = 0; i < origInstructions.length; i++) {
+        const inst = origInstructions[i];
+        const [cloned] = await tx
+          .insert(labSchema.lab_trial_instructions)
+          .values({
+            operation_id: newOp.id,
+            instruction_type: inst.instruction_type,
+            sequence_no: (i + 1) * 100,
+            params: inst.params || {},
+            chemical_id: inst.chemical_id || null,
+            color_id: inst.color_id || null,
+            notes: inst.notes || null,
+          })
+          .returning();
+
+        let chemical_name: string | null = null;
+        let chemical_code: string | null = null;
+        let chemical_unit: string | null = null;
+        if (cloned.chemical_id) {
+          const [chem] = await tx
+            .select()
+            .from(chemicalsSchema.chemicals)
+            .where(eq(chemicalsSchema.chemicals.id, cloned.chemical_id));
+          if (chem) {
+            chemical_name = chem.chemical_name;
+            chemical_code = chem.chemical_code;
+            chemical_unit = chem.unit;
+          }
+        }
+
+        let color_name: string | null = null;
+        let color_code: string | null = null;
+        let color_group: string | null = null;
+        if (cloned.color_id) {
+          const [col] = await tx
+            .select()
+            .from(mastersSchema.colors)
+            .where(eq(mastersSchema.colors.id, cloned.color_id));
+          if (col) {
+            color_name = col.color_name;
+            color_code = col.color_code;
+            color_group = col.color_group;
+          }
+        }
+
+        clonedInstructions.push({
+          ...cloned,
+          chemical_name,
+          chemical_code,
+          chemical_unit,
+          color_name,
+          color_code,
+          color_group,
+        });
+      }
+
+      let sub_process_name: string | null = null;
+      let sub_process_code: string | null = null;
+      if (newOp.operation_type_id) {
+        const [sp] = await tx
+          .select()
+          .from(mastersSchema.sub_processes)
+          .where(eq(mastersSchema.sub_processes.id, newOp.operation_type_id));
+        if (sp) {
+          sub_process_name = sp.sub_process_name;
+          sub_process_code = sp.sub_process_code;
+        }
+      }
+
+      return {
+        ...newOp,
+        sub_process_name,
+        sub_process_code,
+        instructions: clonedInstructions,
+      };
     });
   }
 
@@ -726,6 +1032,107 @@ export class LabOperationsService {
       }
 
       return { success: true, message: 'Instructions reordered successfully' };
+    });
+  }
+
+  async duplicateInstruction(
+    trialId: string,
+    procId: string,
+    opId: string,
+    instId: string,
+    userId?: string,
+  ) {
+    await this.validateTrialEditable(trialId);
+    const origInst = await this.validateInstructionOwnership(
+      trialId,
+      procId,
+      opId,
+      instId,
+    );
+
+    return this.db.transaction(async (tx) => {
+      const existing = await tx
+        .select()
+        .from(labSchema.lab_trial_instructions)
+        .where(eq(labSchema.lab_trial_instructions.operation_id, opId))
+        .orderBy(asc(labSchema.lab_trial_instructions.sequence_no));
+
+      const foundIdx = existing.findIndex((i) => i.id === instId);
+      const targetIndex = foundIdx >= 0 ? foundIdx + 1 : existing.length;
+
+      const [newInst] = await tx
+        .insert(labSchema.lab_trial_instructions)
+        .values({
+          operation_id: opId,
+          instruction_type: origInst.instruction_type,
+          sequence_no: 999999,
+          params: origInst.params || {},
+          chemical_id: origInst.chemical_id || null,
+          color_id: origInst.color_id || null,
+          notes: origInst.notes || null,
+        })
+        .returning();
+
+      const combined = [...existing];
+      combined.splice(targetIndex, 0, newInst);
+
+      // Phase 1: offset to temporary sequence numbers to avoid unique constraint conflicts
+      for (let i = 0; i < combined.length; i++) {
+        await tx
+          .update(labSchema.lab_trial_instructions)
+          .set({ sequence_no: 1000000 + (i + 1) * 100 })
+          .where(eq(labSchema.lab_trial_instructions.id, combined[i].id));
+      }
+
+      // Phase 2: final compact sequence numbers
+      for (let i = 0; i < combined.length; i++) {
+        await tx
+          .update(labSchema.lab_trial_instructions)
+          .set({ sequence_no: (i + 1) * 100 })
+          .where(eq(labSchema.lab_trial_instructions.id, combined[i].id));
+      }
+
+      newInst.sequence_no = (targetIndex + 1) * 100;
+
+      let chemical_name: string | null = null;
+      let chemical_code: string | null = null;
+      let chemical_unit: string | null = null;
+      if (newInst.chemical_id) {
+        const [chem] = await tx
+          .select()
+          .from(chemicalsSchema.chemicals)
+          .where(eq(chemicalsSchema.chemicals.id, newInst.chemical_id));
+        if (chem) {
+          chemical_name = chem.chemical_name;
+          chemical_code = chem.chemical_code;
+          chemical_unit = chem.unit;
+        }
+      }
+
+      let color_name: string | null = null;
+      let color_code: string | null = null;
+      let color_group: string | null = null;
+      if (newInst.color_id) {
+        const [col] = await tx
+          .select()
+          .from(mastersSchema.colors)
+          .where(eq(mastersSchema.colors.id, newInst.color_id));
+        if (col) {
+          color_name = col.color_name;
+          color_code = col.color_code;
+          color_group = col.color_group;
+        }
+      }
+
+      return {
+        ...newInst,
+        chemical_name,
+        chemical_code,
+        chemical_unit,
+        color_name,
+        color_code,
+        color_group,
+      };
     });
   }
 

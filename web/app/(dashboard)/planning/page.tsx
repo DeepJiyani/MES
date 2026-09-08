@@ -6,7 +6,9 @@ import Link from 'next/link';
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth/AuthContext';
 import { planningSocket } from '@/lib/websocket/planning-socket';
+import { useDragAutoScroll } from '@/lib/hooks/useDragAutoScroll';
 import html2canvas from 'html2canvas';
+import { ProcessDetailsModal } from '@/components/programs/ProcessDetailsModal';
 import {
   Play,
   Check,
@@ -64,6 +66,14 @@ export default function PlanningKanbanPage() {
 
   // Active dragging step
   const [draggingStep, setDraggingStep] = useState<any | null>(null);
+
+  // Auto-scroll the page when dragging process cards near the top or bottom edges of the viewport
+  useDragAutoScroll({
+    isDragging: Boolean(draggingStep),
+    edgeThreshold: 130,
+    maxSpeed: 28,
+    minSpeed: 6,
+  });
 
   // Hidden print sheet container ref
   const printSheetRef = useRef<HTMLDivElement | null>(null);
@@ -322,6 +332,7 @@ export default function PlanningKanbanPage() {
     setDraggingStep(item);
     e.dataTransfer.setData('stepId', item.step.id);
     e.dataTransfer.setData('requiredClass', item.step.required_machine_class || item.process?.required_machine_class);
+    e.dataTransfer.effectAllowed = 'move';
   };
 
   const handleDragEnd = () => {
@@ -331,6 +342,7 @@ export default function PlanningKanbanPage() {
   const handleDragOver = (e: React.DragEvent, isAvailable: boolean, isClassCompatible: boolean) => {
     if (!isAvailable || !isClassCompatible) return;
     e.preventDefault();
+    e.dataTransfer.dropEffect = 'move';
   };
 
   const handleDrop = async (e: React.DragEvent, machine: any) => {
@@ -415,10 +427,9 @@ export default function PlanningKanbanPage() {
 
   // Open Finish Modal
   const openFinishModal = (machine: any, activeExec: any) => {
-    const assignedMeters = activeExec.program?.assigned_shade_meters || '0';
     setFinishForm({
-      input_meters: assignedMeters.toString(),
-      output_meters: assignedMeters.toString(),
+      input_meters: '',
+      output_meters: '',
       actual_temperature: '',
       actual_speed: '',
       notes: '',
@@ -437,34 +448,40 @@ export default function PlanningKanbanPage() {
     e.preventDefault();
     if (!finishModal) return;
 
-    const inputMeters = parseFloat(finishForm.input_meters);
-    const outputMeters = parseFloat(finishForm.output_meters);
+    const trimmedInput = finishForm.input_meters.trim();
+    const trimmedOutput = finishForm.output_meters.trim();
 
-    if (isNaN(inputMeters) || inputMeters <= 0) {
-      showNotification('Input meters must be greater than 0', true);
+    const inputMeters = trimmedInput ? parseFloat(trimmedInput) : undefined;
+    const outputMeters = trimmedOutput ? parseFloat(trimmedOutput) : undefined;
+
+    if (trimmedInput && (inputMeters === undefined || isNaN(inputMeters) || inputMeters <= 0)) {
+      showNotification('Input meters must be greater than 0 if provided', true);
       return;
     }
-    if (isNaN(outputMeters) || outputMeters <= 0) {
-      showNotification('Output meters must be greater than 0', true);
+    if (trimmedOutput && (outputMeters === undefined || isNaN(outputMeters) || outputMeters <= 0)) {
+      showNotification('Output meters must be greater than 0 if provided', true);
       return;
     }
-    if (outputMeters > inputMeters) {
+    if (inputMeters !== undefined && outputMeters !== undefined && outputMeters > inputMeters) {
       showNotification('Output meters cannot exceed input meters', true);
       return;
     }
 
     try {
       setActionLoading(true);
-      const payload: any = {
-        input_meters: inputMeters,
-        output_meters: outputMeters,
-        notes: finishForm.notes || undefined,
-      };
+      const payload: any = {};
+      if (inputMeters !== undefined) payload.input_meters = inputMeters;
+      if (outputMeters !== undefined) payload.output_meters = outputMeters;
       if (finishForm.actual_temperature.trim()) {
-        payload.actual_temperature = parseFloat(finishForm.actual_temperature);
+        const temp = parseFloat(finishForm.actual_temperature);
+        if (!isNaN(temp)) payload.actual_temperature = temp;
       }
       if (finishForm.actual_speed.trim()) {
-        payload.actual_speed = parseFloat(finishForm.actual_speed);
+        const speed = parseFloat(finishForm.actual_speed);
+        if (!isNaN(speed)) payload.actual_speed = speed;
+      }
+      if (finishForm.notes.trim()) {
+        payload.notes = finishForm.notes.trim();
       }
 
       await api.post(`/executions/${finishModal.execution.id}/complete`, payload);
@@ -1231,528 +1248,19 @@ export default function PlanningKanbanPage() {
       )}
 
       {/* ========================================================================= */}
-      {/* PROCESS DETAILS POPUP / MODAL (Sections 8-11 & 15-24) */}
+      {/* PROCESS DETAILS MODAL */}
       {/* ========================================================================= */}
       {selectedDetailStep && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-4 animate-in fade-in duration-150">
-          <div className="bg-white rounded-xl shadow-2xl max-w-2xl w-full max-h-[90vh] flex flex-col border border-slate-200 animate-in zoom-in-95 duration-150">
-            {/* Modal Header */}
-            <div className="p-4 sm:p-5 border-b border-slate-200 flex items-start justify-between bg-slate-50/90 rounded-t-xl">
-              <div className="space-y-1.5 w-full pr-4">
-                {/* Company Branding in Popup Header (Horizontal Layout: [ LOGO ] COMPANY NAME) */}
-                {(companyName || companyLogo) && (
-                  <div className="flex items-center gap-3 bg-white px-3 py-2 rounded-lg border border-slate-200 shadow-2xs mb-2">
-                    {companyLogo && (
-                      <img
-                        src={companyLogo}
-                        alt="Company Logo"
-                        className="h-8 w-auto max-w-[100px] object-contain rounded"
-                      />
-                    )}
-                    {companyName && (
-                      <span className="text-sm font-bold text-slate-900 tracking-wide">
-                        {companyName}
-                      </span>
-                    )}
-                  </div>
-                )}
-
-                <div className="flex items-center gap-2 flex-wrap">
-                  <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-blue-100 text-blue-800 uppercase tracking-wide">
-                    {selectedDetailStep.process?.process_name || 'Process'}
-                  </span>
-                  <span className="text-xs font-semibold text-slate-600">
-                    Step #{selectedDetailStep.step?.sequence_no || 1}
-                  </span>
-                  <span
-                    className={`text-[11px] font-bold px-2 py-0.5 rounded ${
-                      selectedDetailStep.step?.status === 'PENDING_RECIPE_APPROVAL'
-                        ? 'bg-amber-100 text-amber-800 border border-amber-200'
-                        : selectedDetailStep.step?.status === 'IN_PROGRESS' ||
-                          selectedDetailStep.execution?.status === 'IN_PROGRESS'
-                        ? 'bg-blue-100 text-blue-800'
-                        : 'bg-emerald-100 text-emerald-800'
-                    }`}
-                  >
-                    {selectedDetailStep.execution?.status || selectedDetailStep.step?.status || 'PENDING'}
-                  </span>
-                </div>
-                <h2 className="text-lg font-bold text-slate-900 flex items-center gap-2">
-                  <span>Program: {selectedDetailStep.program?.program_id}</span>
-                </h2>
-                <p className="text-xs text-slate-500">
-                  Required Machine Class:{' '}
-                  <strong className="text-blue-700 font-mono">
-                    {selectedDetailStep.step?.required_machine_class ||
-                      selectedDetailStep.process?.required_machine_class}
-                  </strong>
-                </p>
-              </div>
-
-              <button
-                type="button"
-                onClick={() => setSelectedDetailStep(null)}
-                className="text-slate-400 hover:text-slate-600 p-1.5 rounded-lg hover:bg-slate-200 transition shrink-0"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            {/* Modal Body */}
-            <div className="p-4 sm:p-6 overflow-y-auto space-y-5 text-xs text-slate-700">
-              {/* Section 1: Program & Production Context */}
-              <div className="rounded-lg border border-slate-200 p-3.5 bg-slate-50/60 space-y-2.5">
-                <h3 className="font-bold text-slate-800 text-xs uppercase tracking-wider flex items-center gap-1.5">
-                  <FileText className="w-3.5 h-3.5 text-blue-600" />
-                  Program Specifications
-                </h3>
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-                  <div>
-                    <span className="text-[10px] text-slate-400 block font-semibold uppercase">Customer</span>
-                    <span className="font-medium text-slate-900">
-                      {selectedDetailStep.customer?.company_name || 'N/A'}
-                    </span>
-                  </div>
-                  <div>
-                    <span className="text-[10px] text-slate-400 block font-semibold uppercase">Weaver</span>
-                    <span className="font-medium text-slate-900">
-                      {selectedDetailStep.weaver?.weaver_name || selectedDetailStep.lot?.weaver_name || 'N/A'}
-                    </span>
-                  </div>
-                  <div>
-                    <span className="text-[10px] text-slate-400 block font-semibold uppercase">Fabric Quality</span>
-                    <span className="font-medium text-slate-900">
-                      {selectedDetailStep.quality?.quality_name || selectedDetailStep.lot?.quality_name || 'N/A'}
-                    </span>
-                  </div>
-                  <div>
-                    <span className="text-[10px] text-slate-400 block font-semibold uppercase">Shade / Color</span>
-                    <span className="font-medium text-slate-900">
-                      {selectedDetailStep.shadeSplit?.shade_code || selectedDetailStep.color?.color_name || 'N/A'}
-                    </span>
-                  </div>
-                  <div>
-                    <span className="text-[10px] text-slate-400 block font-semibold uppercase">Assigned Quantity</span>
-                    <span className="font-bold text-blue-700 font-mono text-sm">
-                      {selectedDetailStep.program?.assigned_shade_meters} m
-                    </span>
-                  </div>
-                  <div>
-                    <span className="text-[10px] text-slate-400 block font-semibold uppercase">Recipe ID</span>
-                    <span className="font-medium text-purple-800 font-mono">
-                      {selectedDetailStep.recipe?.recipe_id || 'N/A'}
-                      {selectedDetailStep.recipe?.status ? ` (${selectedDetailStep.recipe.status})` : ''}
-                    </span>
-                  </div>
-                  <div>
-                    <span className="text-[10px] text-slate-400 block font-semibold uppercase">Target Due Date</span>
-                    <span className="font-medium text-slate-900">
-                      {selectedDetailStep.program?.expected_completion_date
-                        ? new Date(selectedDetailStep.program.expected_completion_date).toLocaleDateString()
-                        : 'N/A'}
-                    </span>
-                  </div>
-                  <div>
-                    <span className="text-[10px] text-slate-400 block font-semibold uppercase">Priority</span>
-                    <span className="font-semibold text-amber-800">
-                      Priority: {selectedDetailStep.program?.priority ?? 0}
-                    </span>
-                  </div>
-                </div>
-              </div>
-
-              {/* Section 2: Technical Parameters */}
-              <div className="rounded-lg border border-slate-200 p-3.5 bg-white space-y-3 shadow-2xs">
-                <h3 className="font-bold text-slate-800 text-xs uppercase tracking-wider flex items-center gap-1.5">
-                  <Cpu className="w-3.5 h-3.5 text-indigo-600" />
-                  Configured Technical Parameters
-                </h3>
-                {(() => {
-                  const recipeStep = selectedDetailStep.recipeStep;
-                  const params: { label: string; value: any; unit?: string }[] = [];
-
-                  if (recipeStep?.temperature_target || selectedDetailStep.step?.temperature_target) {
-                    params.push({
-                      label: 'Target Temperature',
-                      value: recipeStep?.temperature_target || selectedDetailStep.step?.temperature_target,
-                      unit: '°C',
-                    });
-                  }
-                  if (recipeStep?.ramp_rate || selectedDetailStep.step?.ramp_rate) {
-                    params.push({
-                      label: 'Ramp Rate',
-                      value: recipeStep?.ramp_rate || selectedDetailStep.step?.ramp_rate,
-                      unit: '°C/min',
-                    });
-                  }
-                  if (recipeStep?.dwell_time || selectedDetailStep.step?.dwell_time) {
-                    params.push({
-                      label: 'Dwell Time',
-                      value: recipeStep?.dwell_time || selectedDetailStep.step?.dwell_time,
-                      unit: 'min',
-                    });
-                  }
-
-                  // Custom step parameters if present
-                  const customParams = selectedDetailStep.step?.parameters || recipeStep?.parameters;
-                  if (customParams && typeof customParams === 'object') {
-                    for (const [k, v] of Object.entries(customParams)) {
-                      if (
-                        v !== undefined &&
-                        v !== null &&
-                        v !== '' &&
-                        !['TEMP_TARGET', 'RAMP_RATE', 'DWELL_TIME'].includes(k)
-                      ) {
-                        const def = paramCatalog[k] || { name: k.replace(/_/g, ' '), unit: '' };
-                        params.push({
-                          label: def.name,
-                          value: v,
-                          unit: def.unit,
-                        });
-                      }
-                    }
-                  }
-
-                  if (params.length === 0) {
-                    return (
-                      <div className="text-slate-400 italic py-2">
-                        No specific technical parameters configured for this process step.
-                      </div>
-                    );
-                  }
-
-                  return (
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                      {params.map((p, pIdx) => (
-                        <div
-                          key={pIdx}
-                          className="flex items-center justify-between p-2 rounded-lg bg-slate-50 border border-slate-200"
-                        >
-                          <span className="font-semibold text-slate-700">{p.label}:</span>
-                          <span className="font-bold text-slate-900 font-mono text-xs">
-                            {p.value} {p.unit || ''}
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-                  );
-                })()}
-              </div>
-
-              {/* Section 3: Chemicals & Auxiliaries */}
-              <div className="rounded-lg border border-emerald-200 bg-emerald-50/25 p-3.5 space-y-3">
-                <h3 className="font-bold text-emerald-900 text-xs uppercase tracking-wider flex items-center gap-1.5">
-                  <FlaskConical className="w-3.5 h-3.5 text-emerald-600" />
-                  Configured Chemicals &amp; Auxiliaries
-                </h3>
-                {(() => {
-                  const chemicalsList = selectedDetailStep.recipeStep?.chemicals || [];
-                  if (!chemicalsList || chemicalsList.length === 0) {
-                    return (
-                      <div className="text-slate-500 italic py-1">
-                        Chemicals: <strong className="text-slate-700 font-normal">None</strong>
-                      </div>
-                    );
-                  }
-
-                  return (
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                      {chemicalsList.map((c: any, cIdx: number) => (
-                        <div
-                          key={cIdx}
-                          className="flex items-center justify-between p-2 rounded-lg bg-white border border-emerald-200 shadow-2xs"
-                        >
-                          <div>
-                            <span className="font-semibold text-slate-800">
-                              {c.chemical_name || c.chemical_code || 'Chemical'}
-                            </span>
-                            {c.chemical_code && (
-                              <span className="text-[10px] text-slate-400 block font-mono">
-                                {c.chemical_code}
-                              </span>
-                            )}
-                          </div>
-                          <span className="font-mono font-bold text-emerald-800 text-xs bg-emerald-100 px-2 py-0.5 rounded border border-emerald-200">
-                            {c.dosage} {c.unit}
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-                  );
-                })()}
-              </div>
-            </div>
-
-            {/* Modal Footer with Download Action */}
-            <div className="p-3.5 border-t border-slate-200 bg-slate-50 rounded-b-xl flex items-center justify-between">
-              <button
-                type="button"
-                onClick={handleDownloadProcessSheet}
-                disabled={downloadingSheet}
-                className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-lg transition text-xs flex items-center gap-1.5 shadow-xs disabled:opacity-50"
-              >
-                <Download className="w-4 h-4" />
-                <span>{downloadingSheet ? 'Generating Sheet...' : 'Download Process Sheet'}</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setSelectedDetailStep(null)}
-                className="px-4 py-2 bg-slate-200 hover:bg-slate-300 text-slate-800 font-semibold rounded-lg transition text-xs"
-              >
-                Close
-              </button>
-            </div>
-          </div>
-        </div>
+        <ProcessDetailsModal
+          step={selectedDetailStep}
+          onClose={() => setSelectedDetailStep(null)}
+          companyName={companyName}
+          companyLogo={companyLogo}
+          paramCatalog={paramCatalog}
+        />
       )}
 
-      {/* ========================================================================= */}
-      {/* OFF-SCREEN HIGH-RES PRINT SHEET CONTAINER FOR DOWNLOAD (Part 4) */}
-      {/* ========================================================================= */}
-      {selectedDetailStep && (
-        <div style={{ position: 'absolute', left: '-9999px', top: '-9999px', width: '800px' }}>
-          <div
-            ref={printSheetRef}
-            className="bg-white p-8 space-y-6 text-slate-900 border border-slate-300 rounded"
-            style={{ width: '800px', backgroundColor: '#ffffff', color: '#0f172a' }}
-          >
-            {/* Branding Header: [ LOGO ]   COMPANY NAME (On ONE Horizontal Line) */}
-            {(companyName || companyLogo) && (
-              <div className="flex items-center gap-4 border-b pb-4 border-slate-300">
-                {companyLogo && (
-                  <img
-                    src={companyLogo}
-                    alt="Logo"
-                    className="h-12 w-auto max-w-[140px] object-contain rounded"
-                  />
-                )}
-                {companyName && (
-                  <span className="text-2xl font-black text-slate-900 tracking-wide uppercase">
-                    {companyName}
-                  </span>
-                )}
-              </div>
-            )}
 
-            {/* Document Title */}
-            <div className="flex items-center justify-between border-b pb-3 border-slate-200">
-              <div>
-                <h1 className="text-xl font-bold text-slate-900">PRODUCTION PROCESS SHEET</h1>
-                <p className="text-xs text-slate-500 font-mono mt-0.5">
-                  Program ID: {selectedDetailStep.program?.program_id} | Generated on{' '}
-                  {new Date().toLocaleString()}
-                </p>
-              </div>
-              <div className="text-right">
-                <span className="px-3 py-1 bg-slate-100 text-slate-800 text-xs font-bold rounded border border-slate-300 uppercase">
-                  {selectedDetailStep.process?.process_name || 'Process Step'}
-                </span>
-              </div>
-            </div>
-
-            {/* Program Context Grid */}
-            <div className="border border-slate-300 rounded p-4 bg-slate-50/50 space-y-3">
-              <h2 className="text-xs font-bold text-slate-800 uppercase tracking-wider">
-                1. Program Specifications
-              </h2>
-              <div className="grid grid-cols-3 gap-3 text-xs">
-                <div>
-                  <span className="text-[10px] text-slate-500 font-semibold block uppercase">Customer</span>
-                  <span className="font-bold">{selectedDetailStep.customer?.company_name || 'N/A'}</span>
-                </div>
-                <div>
-                  <span className="text-[10px] text-slate-500 font-semibold block uppercase">Weaver</span>
-                  <span className="font-bold">
-                    {selectedDetailStep.weaver?.weaver_name || selectedDetailStep.lot?.weaver_name || 'N/A'}
-                  </span>
-                </div>
-                <div>
-                  <span className="text-[10px] text-slate-500 font-semibold block uppercase">Fabric Quality</span>
-                  <span className="font-bold">
-                    {selectedDetailStep.quality?.quality_name || selectedDetailStep.lot?.quality_name || 'N/A'}
-                  </span>
-                </div>
-                <div>
-                  <span className="text-[10px] text-slate-500 font-semibold block uppercase">Shade / Color</span>
-                  <span className="font-bold">
-                    {selectedDetailStep.shadeSplit?.shade_code || selectedDetailStep.color?.color_name || 'N/A'}
-                  </span>
-                </div>
-                <div>
-                  <span className="text-[10px] text-slate-500 font-semibold block uppercase">Assigned Quantity</span>
-                  <span className="font-bold text-blue-700 font-mono text-sm">
-                    {selectedDetailStep.program?.assigned_shade_meters} m
-                  </span>
-                </div>
-                <div>
-                  <span className="text-[10px] text-slate-500 font-semibold block uppercase">Recipe ID</span>
-                  <span className="font-bold font-mono text-purple-800">
-                    {selectedDetailStep.recipe?.recipe_id || 'N/A'}
-                  </span>
-                </div>
-              </div>
-            </div>
-
-            {/* Process Step Specs */}
-            <div className="border border-slate-300 rounded p-4 bg-white space-y-2 text-xs">
-              <h2 className="text-xs font-bold text-slate-800 uppercase tracking-wider">
-                2. Process Step Details
-              </h2>
-              <div className="grid grid-cols-3 gap-3">
-                <div>
-                  <span className="text-[10px] text-slate-500 font-semibold block uppercase">Step Number</span>
-                  <span className="font-bold">#{selectedDetailStep.step?.sequence_no || 1}</span>
-                </div>
-                <div>
-                  <span className="text-[10px] text-slate-500 font-semibold block uppercase">Process Name</span>
-                  <span className="font-bold">{selectedDetailStep.process?.process_name}</span>
-                </div>
-                <div>
-                  <span className="text-[10px] text-slate-500 font-semibold block uppercase">Required Machine Class</span>
-                  <span className="font-bold font-mono">{selectedDetailStep.step?.required_machine_class}</span>
-                </div>
-              </div>
-            </div>
-
-            {/* Technical Parameters */}
-            <div className="border border-slate-300 rounded p-4 bg-white space-y-2.5 text-xs">
-              <h2 className="text-xs font-bold text-slate-800 uppercase tracking-wider">
-                3. Technical Parameters
-              </h2>
-              {(() => {
-                const recipeStep = selectedDetailStep.recipeStep;
-                const params: { label: string; value: any; unit?: string }[] = [];
-
-                if (recipeStep?.temperature_target || selectedDetailStep.step?.temperature_target) {
-                  params.push({
-                    label: 'Target Temperature',
-                    value: recipeStep?.temperature_target || selectedDetailStep.step?.temperature_target,
-                    unit: '°C',
-                  });
-                }
-                if (recipeStep?.ramp_rate || selectedDetailStep.step?.ramp_rate) {
-                  params.push({
-                    label: 'Ramp Rate',
-                    value: recipeStep?.ramp_rate || selectedDetailStep.step?.ramp_rate,
-                    unit: '°C/min',
-                  });
-                }
-                if (recipeStep?.dwell_time || selectedDetailStep.step?.dwell_time) {
-                  params.push({
-                    label: 'Dwell Time',
-                    value: recipeStep?.dwell_time || selectedDetailStep.step?.dwell_time,
-                    unit: 'min',
-                  });
-                }
-
-                const customParams = selectedDetailStep.step?.parameters || recipeStep?.parameters;
-                if (customParams && typeof customParams === 'object') {
-                  for (const [k, v] of Object.entries(customParams)) {
-                    if (
-                      v !== undefined &&
-                      v !== null &&
-                      v !== '' &&
-                      !['TEMP_TARGET', 'RAMP_RATE', 'DWELL_TIME'].includes(k)
-                    ) {
-                      const def = paramCatalog[k] || { name: k.replace(/_/g, ' '), unit: '' };
-                      params.push({
-                        label: def.name,
-                        value: v,
-                        unit: def.unit,
-                      });
-                    }
-                  }
-                }
-
-                if (params.length === 0) {
-                  return <p className="text-slate-400 italic">No specific technical parameters configured.</p>;
-                }
-
-                return (
-                  <table className="w-full text-left border-collapse border border-slate-300">
-                    <thead>
-                      <tr className="bg-slate-100 border-b border-slate-300 font-semibold text-slate-700">
-                        <th className="p-2 border-r border-slate-300">Parameter</th>
-                        <th className="p-2">Configured Value</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-300">
-                      {params.map((p, idx) => (
-                        <tr key={idx}>
-                          <td className="p-2 font-medium border-r border-slate-300">{p.label}</td>
-                          <td className="p-2 font-bold font-mono">
-                            {p.value} {p.unit || ''}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                );
-              })()}
-            </div>
-
-            {/* Chemicals & Auxiliaries */}
-            <div className="border border-slate-300 rounded p-4 bg-white space-y-2.5 text-xs">
-              <h2 className="text-xs font-bold text-slate-800 uppercase tracking-wider">
-                4. Chemicals &amp; Auxiliaries
-              </h2>
-              {(() => {
-                const chemicalsList = selectedDetailStep.recipeStep?.chemicals || [];
-                if (!chemicalsList || chemicalsList.length === 0) {
-                  return <p className="text-slate-400 italic">No chemicals configured for this step.</p>;
-                }
-
-                return (
-                  <table className="w-full text-left border-collapse border border-slate-300">
-                    <thead>
-                      <tr className="bg-slate-100 border-b border-slate-300 font-semibold text-slate-700">
-                        <th className="p-2 border-r border-slate-300">Chemical Name</th>
-                        <th className="p-2 border-r border-slate-300">Code</th>
-                        <th className="p-2">Dosage / Ratio</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-300">
-                      {chemicalsList.map((c: any, idx: number) => (
-                        <tr key={idx}>
-                          <td className="p-2 font-medium border-r border-slate-300">
-                            {c.chemical_name || 'Chemical'}
-                          </td>
-                          <td className="p-2 font-mono text-slate-600 border-r border-slate-300">
-                            {c.chemical_code || '-'}
-                          </td>
-                          <td className="p-2 font-bold font-mono text-emerald-800">
-                            {c.dosage} {c.unit}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                );
-              })()}
-            </div>
-
-            {/* Sign-off Footer */}
-            <div className="pt-8 border-t border-slate-300 grid grid-cols-3 gap-8 text-center text-xs">
-              <div>
-                <div className="border-t border-slate-400 pt-1 font-semibold text-slate-700">
-                  Machine Operator Signature
-                </div>
-              </div>
-              <div>
-                <div className="border-t border-slate-400 pt-1 font-semibold text-slate-700">
-                  QC Inspector Signature
-                </div>
-              </div>
-              <div>
-                <div className="border-t border-slate-400 pt-1 font-semibold text-slate-700">
-                  Mill Master Authorization
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
 
       {/* ========================================================================= */}
       {/* COMPANY BRANDING CONFIGURATION MODAL (Part 5) */}
@@ -1891,22 +1399,22 @@ export default function PlanningKanbanPage() {
             <form onSubmit={handleFinishSubmit} className="space-y-4 text-xs">
               <div className="grid grid-cols-2 gap-4">
                 <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Input Meters (m) *</label>
+                  <label className="block font-semibold text-slate-700 mb-1">Input Meters (m)</label>
                   <input
                     type="number"
                     step="0.01"
-                    required
+                    placeholder="e.g. 1000"
                     value={finishForm.input_meters}
                     onChange={(e) => setFinishForm({ ...finishForm, input_meters: e.target.value })}
                     className="w-full border border-slate-300 rounded-lg px-3 py-2 text-slate-900 focus:ring-2 focus:ring-blue-500 focus:outline-none font-mono text-sm"
                   />
                 </div>
                 <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Output Meters (m) *</label>
+                  <label className="block font-semibold text-slate-700 mb-1">Output Meters (m)</label>
                   <input
                     type="number"
                     step="0.01"
-                    required
+                    placeholder="e.g. 985"
                     value={finishForm.output_meters}
                     onChange={(e) => setFinishForm({ ...finishForm, output_meters: e.target.value })}
                     className="w-full border border-slate-300 rounded-lg px-3 py-2 text-slate-900 focus:ring-2 focus:ring-blue-500 focus:outline-none font-mono text-sm"

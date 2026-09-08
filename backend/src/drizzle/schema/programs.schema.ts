@@ -1,4 +1,5 @@
-import { pgTable, uuid, varchar, numeric, date, timestamp, integer } from 'drizzle-orm/pg-core';
+import { pgTable, uuid, varchar, numeric, date, timestamp, integer, boolean, jsonb } from 'drizzle-orm/pg-core';
+import { sql } from 'drizzle-orm';
 import { inward_lots, inward_pieces, shade_splits } from './inward.schema';
 import { recipes } from './recipes.schema';
 import { users } from './security.schema';
@@ -16,6 +17,7 @@ export const programs = pgTable('programs', {
   expected_completion_date: date('expected_completion_date').notNull(),
   status: varchar('status', { length: 32 }).notNull(),
   priority: integer('priority').default(0),
+  is_recipe_customized: boolean('is_recipe_customized').default(false),
   created_by: uuid('created_by').references(() => users.id),
   created_at: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updated_at: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
@@ -40,3 +42,18 @@ export const program_rolls = pgTable('program_rolls', {
   piece_id: uuid('piece_id').references(() => inward_pieces.id).notNull(),
   created_at: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 });
+
+export const program_recipe_overrides = pgTable('program_recipe_overrides', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  program_id: uuid('program_id').references(() => programs.id, { onDelete: 'cascade' }).notNull().unique(),
+  master_recipe_id: uuid('master_recipe_id').references(() => recipes.id).notNull(),
+  master_revision_no: integer('master_revision_no').notNull().default(1),
+  custom_processes: jsonb('custom_processes').$type<any[]>().notNull(),
+  modified_parameters: jsonb('modified_parameters').$type<any[]>().default(sql`'[]'::jsonb`),
+  updated_by: uuid('updated_by').references(() => users.id),
+  created_at: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updated_at: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const programRecipeOverrides = program_recipe_overrides;
+

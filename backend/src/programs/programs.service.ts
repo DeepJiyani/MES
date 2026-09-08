@@ -1,9 +1,10 @@
-import { Injectable, Inject, OnModuleInit, NotFoundException, ConflictException, BadRequestException } from '@nestjs/common';
+import { Injectable, Inject, OnModuleInit, NotFoundException, ConflictException, BadRequestException, ForbiddenException } from '@nestjs/common';
 import { DRIZZLE } from '../drizzle/drizzle.module';
 import { PostgresJsDatabase } from 'drizzle-orm/postgres-js';
 import { sql, eq, and, desc, asc, or, inArray } from 'drizzle-orm';
 import { AuditService } from '../audit/audit.service';
 import { PlanningGateway } from '../notifications/planning.gateway';
+import { RecipesService } from '../recipes/recipes.service';
 import * as inwardSchema from '../drizzle/schema/inward.schema';
 import * as recipesSchema from '../drizzle/schema/recipes.schema';
 import * as mastersSchema from '../drizzle/schema/masters.schema';
@@ -18,6 +19,7 @@ import * as labSchema from '../drizzle/schema/lab.schema';
 import { CreateProgramDto } from './dto/create-program.dto';
 import { CreateProgramDirectDto } from './dto/create-program-direct.dto';
 import { ProgramsQueryDto } from './dto/programs-query.dto';
+import { UpdateProgramRecipeDto } from './dto/update-program-recipe.dto';
 import { getPaginationParams, buildPaginatedResult } from '../common/utils/pagination.util';
 
 type Schema = typeof inwardSchema & typeof recipesSchema & typeof mastersSchema & typeof programsSchema & typeof executionSchema & typeof qcSchema & typeof outwardSchema & typeof auditSchema & typeof securitySchema & typeof hrSchema & typeof labSchema;
@@ -28,6 +30,7 @@ export class ProgramsService implements OnModuleInit {
     @Inject(DRIZZLE) private db: PostgresJsDatabase<Schema>,
     private auditService: AuditService,
     private planningGateway: PlanningGateway,
+    private recipesService: RecipesService,
   ) {}
 
   async onModuleInit() {
@@ -35,6 +38,7 @@ export class ProgramsService implements OnModuleInit {
     await this.db.execute(sql`ALTER TABLE programs ALTER COLUMN assigned_shade_meters DROP NOT NULL;`);
     await this.db.execute(sql`ALTER TABLE programs ADD COLUMN IF NOT EXISTS number_of_rolls integer;`);
     await this.db.execute(sql`ALTER TABLE programs ADD COLUMN IF NOT EXISTS meters_used numeric(14, 3);`);
+    await this.db.execute(sql`ALTER TABLE programs ADD COLUMN IF NOT EXISTS is_recipe_customized boolean DEFAULT false;`);
     await this.db.execute(sql`
       CREATE TABLE IF NOT EXISTS program_rolls (
         id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -42,6 +46,20 @@ export class ProgramsService implements OnModuleInit {
         piece_id uuid NOT NULL REFERENCES inward_pieces(id),
         created_at timestamp with time zone NOT NULL DEFAULT now(),
         UNIQUE(program_id, piece_id)
+      );
+    `);
+    await this.db.execute(sql`
+      CREATE TABLE IF NOT EXISTS program_recipe_overrides (
+        id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+        program_id uuid NOT NULL REFERENCES programs(id) ON DELETE CASCADE,
+        master_recipe_id uuid NOT NULL REFERENCES recipes(id),
+        master_revision_no integer NOT NULL DEFAULT 1,
+        custom_processes jsonb NOT NULL,
+        modified_parameters jsonb DEFAULT '[]'::jsonb,
+        updated_by uuid REFERENCES users(id),
+        created_at timestamp with time zone NOT NULL DEFAULT now(),
+        updated_at timestamp with time zone NOT NULL DEFAULT now(),
+        UNIQUE(program_id)
       );
     `);
   }
@@ -88,13 +106,38 @@ export class ProgramsService implements OnModuleInit {
       if (lots.length === 0) throw new NotFoundException('Inward lot not found');
       const inwardLot = lots[0];
 
-      // 5. Get recipe
+      // 5. Get recipe / lab trial
       const recipeRows = await tx
         .select()
         .from(recipesSchema.recipes)
         .where(eq(recipesSchema.recipes.id, dto.recipe_id));
-      if (recipeRows.length === 0) throw new NotFoundException('Recipe not found');
-      const recipe = recipeRows[0];
+      let recipe: any = recipeRows.length > 0 ? recipeRows[0] : null;
+      if (!recipe) {
+        const trialRows = await tx
+          .select()
+          .from(labSchema.lab_trials)
+          .where(eq(labSchema.lab_trials.id, dto.recipe_id));
+        if (trialRows.length > 0) {
+          recipe = trialRows[0];
+          const existingInRecipes = await tx
+            .select()
+            .from(recipesSchema.recipes)
+            .where(eq(recipesSchema.recipes.id, recipe.id));
+          if (existingInRecipes.length === 0) {
+            await tx.insert(recipesSchema.recipes).values({
+              id: recipe.id,
+              recipe_id: recipe.lab_process_id,
+              customer_id: recipe.customer_id || null,
+              weaver_id: recipe.weaver_id || null,
+              quality_id: recipe.quality_id,
+              color_id: recipe.color_id || null,
+              revision_no: 1,
+              status: recipe.status === 'DRAFT' ? 'DRAFT' : 'PENDING',
+            } as any);
+          }
+        }
+      }
+      if (!recipe) throw new NotFoundException('Recipe not found');
 
       const isApproved = recipe.status === 'ACTIVE' || recipe.status === 'APPROVED';
       const programStatus = isApproved ? 'PENDING_ALLOTMENT' : 'PENDING_RECIPE_APPROVAL';
@@ -134,17 +177,53 @@ export class ProgramsService implements OnModuleInit {
         }
       }
 
-      // 7. Get recipe steps
-      const steps = await tx
+      // 7. Get recipe steps (support v2 Master Recipe -> v2 Lab Trial -> v1 legacy)
+      let steps: {
+        sequence_no: number;
+        process_id: string;
+        required_machine_class: string | null;
+      }[] = await tx
         .select({
-           sequence_no: recipesSchema.recipe_steps.sequence_no,
-           process_id: recipesSchema.recipe_steps.process_id,
-           required_machine_class: mastersSchema.processes.required_machine_class,
+          sequence_no: recipesSchema.recipe_processes.sequence_no,
+          process_id: recipesSchema.recipe_processes.process_id,
+          required_machine_class: mastersSchema.processes.required_machine_class,
         })
-        .from(recipesSchema.recipe_steps)
-        .innerJoin(mastersSchema.processes, eq(recipesSchema.recipe_steps.process_id, mastersSchema.processes.id))
-        .where(eq(recipesSchema.recipe_steps.recipe_id, recipe.id))
-        .orderBy(recipesSchema.recipe_steps.sequence_no);
+        .from(recipesSchema.recipe_processes)
+        .innerJoin(mastersSchema.processes, eq(recipesSchema.recipe_processes.process_id, mastersSchema.processes.id))
+        .where(eq(recipesSchema.recipe_processes.recipe_id, recipe.id))
+        .orderBy(asc(recipesSchema.recipe_processes.sequence_no));
+
+      if (steps.length === 0) {
+        steps = await tx
+          .select({
+            sequence_no: labSchema.lab_trial_processes.sequence_no,
+            process_id: labSchema.lab_trial_processes.process_id,
+            required_machine_class: mastersSchema.processes.required_machine_class,
+          })
+          .from(labSchema.lab_trial_processes)
+          .innerJoin(mastersSchema.processes, eq(labSchema.lab_trial_processes.process_id, mastersSchema.processes.id))
+          .where(eq(labSchema.lab_trial_processes.trial_id, recipe.id))
+          .orderBy(asc(labSchema.lab_trial_processes.sequence_no));
+      }
+
+      if (steps.length === 0) {
+        const v1Steps = await tx
+          .select({
+            sequence_no: recipesSchema.recipe_steps.sequence_no,
+            process_id: recipesSchema.recipe_steps.process_id,
+            required_machine_class: mastersSchema.processes.required_machine_class,
+          })
+          .from(recipesSchema.recipe_steps)
+          .innerJoin(mastersSchema.processes, eq(recipesSchema.recipe_steps.process_id, mastersSchema.processes.id))
+          .where(
+            or(
+              eq(recipesSchema.recipe_steps.recipe_id, recipe.id),
+              eq(recipesSchema.recipe_steps.lab_trial_id, recipe.id)
+            )
+          )
+          .orderBy(asc(recipesSchema.recipe_steps.sequence_no));
+        steps = v1Steps.filter((s): s is { sequence_no: number; process_id: string; required_machine_class: string | null } => Boolean(s.process_id));
+      }
 
       if (steps.length === 0) {
         throw new ConflictException('Recipe has no steps');
@@ -223,9 +302,13 @@ export class ProgramsService implements OnModuleInit {
       throw new BadRequestException('number_of_rolls must be a positive integer');
     }
 
-    const requestedMeters = parseFloat(dto.meters_used);
-    if (isNaN(requestedMeters) || requestedMeters <= 0) {
-      throw new BadRequestException('meters_used must be a positive number');
+    const hasMetersUsed = dto.meters_used !== undefined && dto.meters_used !== null && String(dto.meters_used).trim() !== '';
+    let requestedMeters: number | null = null;
+    if (hasMetersUsed) {
+      requestedMeters = parseFloat(dto.meters_used!);
+      if (isNaN(requestedMeters) || requestedMeters <= 0) {
+        throw new BadRequestException('meters_used must be a positive number');
+      }
     }
 
     return await this.db.transaction(async (tx) => {
@@ -266,7 +349,7 @@ export class ProgramsService implements OnModuleInit {
       const totalReceivedMeters = inwardLot.total_received_meters ? parseFloat(inwardLot.total_received_meters) : 0;
       const currentRemainingMeters = Math.max(0, totalReceivedMeters - totalConsumedMeters);
 
-      if (requestedMeters > currentRemainingMeters) {
+      if (requestedMeters !== null && requestedMeters > currentRemainingMeters) {
         throw new ConflictException(`Insufficient remaining meters. Requested ${requestedMeters} m, but only ${currentRemainingMeters.toFixed(3)} m available.`);
       }
 
@@ -283,6 +366,22 @@ export class ProgramsService implements OnModuleInit {
           .where(eq(labSchema.lab_trials.id, dto.recipe_id));
         if (trialRows.length > 0) {
           recipe = trialRows[0];
+          const existingInRecipes = await tx
+            .select()
+            .from(recipesSchema.recipes)
+            .where(eq(recipesSchema.recipes.id, recipe.id));
+          if (existingInRecipes.length === 0) {
+            await tx.insert(recipesSchema.recipes).values({
+              id: recipe.id,
+              recipe_id: recipe.lab_process_id,
+              customer_id: recipe.customer_id || null,
+              weaver_id: recipe.weaver_id || null,
+              quality_id: recipe.quality_id,
+              color_id: recipe.color_id || null,
+              revision_no: 1,
+              status: recipe.status === 'DRAFT' ? 'DRAFT' : 'PENDING',
+            } as any);
+          }
         }
       }
       if (!recipe) throw new NotFoundException('Recipe not found');
@@ -358,22 +457,53 @@ export class ProgramsService implements OnModuleInit {
         }
       }
 
-      // 5. Get recipe steps
-      const steps = await tx
+      // 5. Get recipe steps (support v2 Master Recipe -> v2 Lab Trial -> v1 legacy)
+      let steps: {
+        sequence_no: number;
+        process_id: string;
+        required_machine_class: string | null;
+      }[] = await tx
         .select({
-          sequence_no: recipesSchema.recipe_steps.sequence_no,
-          process_id: recipesSchema.recipe_steps.process_id,
+          sequence_no: recipesSchema.recipe_processes.sequence_no,
+          process_id: recipesSchema.recipe_processes.process_id,
           required_machine_class: mastersSchema.processes.required_machine_class,
         })
-        .from(recipesSchema.recipe_steps)
-        .innerJoin(mastersSchema.processes, eq(recipesSchema.recipe_steps.process_id, mastersSchema.processes.id))
-        .where(
-          or(
-            eq(recipesSchema.recipe_steps.recipe_id, recipe.id),
-            eq(recipesSchema.recipe_steps.lab_trial_id, recipe.id)
+        .from(recipesSchema.recipe_processes)
+        .innerJoin(mastersSchema.processes, eq(recipesSchema.recipe_processes.process_id, mastersSchema.processes.id))
+        .where(eq(recipesSchema.recipe_processes.recipe_id, recipe.id))
+        .orderBy(asc(recipesSchema.recipe_processes.sequence_no));
+
+      if (steps.length === 0) {
+        steps = await tx
+          .select({
+            sequence_no: labSchema.lab_trial_processes.sequence_no,
+            process_id: labSchema.lab_trial_processes.process_id,
+            required_machine_class: mastersSchema.processes.required_machine_class,
+          })
+          .from(labSchema.lab_trial_processes)
+          .innerJoin(mastersSchema.processes, eq(labSchema.lab_trial_processes.process_id, mastersSchema.processes.id))
+          .where(eq(labSchema.lab_trial_processes.trial_id, recipe.id))
+          .orderBy(asc(labSchema.lab_trial_processes.sequence_no));
+      }
+
+      if (steps.length === 0) {
+        const v1Steps = await tx
+          .select({
+            sequence_no: recipesSchema.recipe_steps.sequence_no,
+            process_id: recipesSchema.recipe_steps.process_id,
+            required_machine_class: mastersSchema.processes.required_machine_class,
+          })
+          .from(recipesSchema.recipe_steps)
+          .innerJoin(mastersSchema.processes, eq(recipesSchema.recipe_steps.process_id, mastersSchema.processes.id))
+          .where(
+            or(
+              eq(recipesSchema.recipe_steps.recipe_id, recipe.id),
+              eq(recipesSchema.recipe_steps.lab_trial_id, recipe.id)
+            )
           )
-        )
-        .orderBy(recipesSchema.recipe_steps.sequence_no);
+          .orderBy(asc(recipesSchema.recipe_steps.sequence_no));
+        steps = v1Steps.filter((s): s is { sequence_no: number; process_id: string; required_machine_class: string | null } => Boolean(s.process_id));
+      }
 
       if (steps.length === 0) {
         throw new ConflictException('Recipe has no steps');
@@ -428,7 +558,7 @@ export class ProgramsService implements OnModuleInit {
         shade_split_id: null,
         recipe_id: recipe.id,
         assigned_shade_meters: null,
-        meters_used: requestedMeters.toFixed(3),
+        meters_used: requestedMeters !== null ? requestedMeters.toFixed(3) : null,
         number_of_rolls: requestedRolls,
         expected_completion_date: dto.expected_completion_date.split('T')[0],
         status: programStatus,
@@ -439,20 +569,22 @@ export class ProgramsService implements OnModuleInit {
       const newProgram = insertedPrograms[0];
 
       // 9. Update inward lot remaining_unassigned_meters
-      const newLotRemainingMeters = Math.max(0, currentRemainingMeters - requestedMeters);
-      await tx.update(inwardSchema.inward_lots)
-        .set({
-          remaining_unassigned_meters: newLotRemainingMeters.toFixed(3),
-          updated_at: new Date(),
-        })
-        .where(eq(inwardSchema.inward_lots.id, inwardLot.id));
+      if (requestedMeters !== null) {
+        const newLotRemainingMeters = Math.max(0, currentRemainingMeters - requestedMeters);
+        await tx.update(inwardSchema.inward_lots)
+          .set({
+            remaining_unassigned_meters: newLotRemainingMeters.toFixed(3),
+            updated_at: new Date(),
+          })
+          .where(eq(inwardSchema.inward_lots.id, inwardLot.id));
+      }
 
       // 10. INSERT program steps
       const programStepsToInsert = steps.map((s, idx) => ({
         program_id: newProgram.id,
         sequence_no: s.sequence_no,
         process_id: s.process_id,
-        recipe_revision_no: recipe.revision_no,
+        recipe_revision_no: recipe.revision_no || 1,
         required_machine_class: s.required_machine_class,
         status: (idx === 0) ? firstStepStatus : 'PENDING',
       }));
@@ -475,7 +607,7 @@ export class ProgramsService implements OnModuleInit {
         newData: {
           ...newProgram,
           number_of_rolls: requestedRolls,
-          meters_used: requestedMeters.toFixed(3),
+          meters_used: requestedMeters !== null ? requestedMeters.toFixed(3) : null,
           assigned_rolls: assignedPieces.map((p) => ({ id: p.id, piece_number: p.piece_number, barcode: p.barcode })),
         },
         result: 'SUCCESS',
@@ -592,8 +724,21 @@ export class ProgramsService implements OnModuleInit {
       .where(eq(programsSchema.program_rolls.program_id, id))
       .orderBy(asc(inwardSchema.inward_pieces.piece_number));
       
+    let overrideInfo: any = null;
+    if (row.program.is_recipe_customized) {
+      const ovRows = await this.db
+        .select()
+        .from(programsSchema.program_recipe_overrides)
+        .where(eq(programsSchema.program_recipe_overrides.program_id, id));
+      if (ovRows.length > 0) {
+        overrideInfo = ovRows[0];
+      }
+    }
+
     return {
       ...row.program,
+      is_recipe_customized: row.program.is_recipe_customized ?? false,
+      recipe_override: overrideInfo,
       lot: row.lot,
       shadeSplit: row.shadeSplit,
       recipe: row.recipe,
@@ -871,4 +1016,285 @@ export class ProgramsService implements OnModuleInit {
       return { success: true, message: 'Program deleted successfully', deleted: deleted[0] };
     });
   }
+
+  async getEffectiveRecipe(programId: string) {
+    const prog = await this.findOne(programId);
+    if (!prog) throw new NotFoundException('Program not found');
+
+    const overrides = await this.db
+      .select()
+      .from(programsSchema.program_recipe_overrides)
+      .where(eq(programsSchema.program_recipe_overrides.program_id, programId));
+
+    if (overrides.length > 0) {
+      const ov = overrides[0];
+      let userName: string | null = null;
+      if (ov.updated_by) {
+        const userRow = await this.db
+          .select({
+            username: securitySchema.users.username,
+            fullName: hrSchema.employees.full_name,
+          })
+          .from(securitySchema.users)
+          .leftJoin(hrSchema.employees, eq(securitySchema.users.employee_id, hrSchema.employees.id))
+          .where(eq(securitySchema.users.id, ov.updated_by));
+        if (userRow.length > 0) {
+          userName = userRow[0].fullName || userRow[0].username;
+        }
+      }
+
+      return {
+        id: prog.recipe?.id || ov.master_recipe_id,
+        recipe_id: prog.recipe?.recipe_id || 'RECIPE',
+        program_id: prog.program_id,
+        program_db_id: prog.id,
+        is_customized: true,
+        master_recipe_id: ov.master_recipe_id,
+        master_recipe_code: prog.recipe?.recipe_id,
+        master_revision_no: ov.master_revision_no,
+        customized_at: ov.updated_at,
+        customized_by: ov.updated_by,
+        customized_by_user: userName,
+        modified_parameters: ov.modified_parameters || [],
+        processes: ov.custom_processes,
+        steps: [],
+        customer: prog.customer,
+        weaver: prog.weaver,
+        quality: prog.quality,
+        color: prog.color,
+        shadeSplit: prog.shadeSplit,
+        recipe: prog.recipe,
+      };
+    }
+
+    if (!prog.recipe_id) {
+      return {
+        program_id: prog.program_id,
+        program_db_id: prog.id,
+        is_customized: false,
+        processes: [],
+        steps: [],
+      };
+    }
+
+    const masterRecipeData = await this.recipesService.findStepsForRecipe(prog.recipe_id);
+    return {
+      ...masterRecipeData,
+      program_id: prog.program_id,
+      program_db_id: prog.id,
+      is_customized: false,
+      master_recipe_id: masterRecipeData.id,
+      master_recipe_code: masterRecipeData.recipe_id,
+      master_revision_no: masterRecipeData.revision_no || 1,
+      customer: prog.customer,
+      weaver: prog.weaver,
+      quality: prog.quality,
+      color: prog.color,
+      shadeSplit: prog.shadeSplit,
+      recipe: prog.recipe,
+    };
+  }
+
+  async updateProgramRecipeInstance(
+    programId: string,
+    dto: UpdateProgramRecipeDto,
+    userId: string,
+    userRole: string,
+  ) {
+    if (userRole !== 'MILL_MASTER') {
+      throw new ForbiddenException('Only MILL_MASTER can modify recipe parameters for a program instance');
+    }
+
+    return await this.db.transaction(async (tx) => {
+      const progRows = await tx
+        .select()
+        .from(programsSchema.programs)
+        .where(eq(programsSchema.programs.id, programId))
+        .for('update', { noWait: true });
+
+      if (progRows.length === 0) throw new NotFoundException('Program not found');
+      const program = progRows[0];
+
+      if (program.status === 'COMPLETED' || program.status === 'CANCELLED') {
+        throw new BadRequestException(`Cannot customize recipe for program with status ${program.status}`);
+      }
+
+      if (!program.recipe_id) {
+        throw new BadRequestException('Program does not have an assigned recipe to customize');
+      }
+
+      const masterRecipeRows = await tx
+        .select()
+        .from(recipesSchema.recipes)
+        .where(eq(recipesSchema.recipes.id, program.recipe_id));
+
+      const masterRecipe = masterRecipeRows.length > 0 ? masterRecipeRows[0] : null;
+      const masterRevisionNo = masterRecipe?.revision_no || 1;
+
+      const originalMaster = await this.recipesService.findStepsForRecipe(program.recipe_id);
+      const originalProcesses = originalMaster.processes || [];
+
+      const modifiedParams = this.calculateModifiedParametersDiff(originalProcesses, dto.processes);
+
+      const existingOverrides = await tx
+        .select()
+        .from(programsSchema.program_recipe_overrides)
+        .where(eq(programsSchema.program_recipe_overrides.program_id, programId));
+
+      let savedOverride: any;
+      const now = new Date();
+
+      if (existingOverrides.length > 0) {
+        const [updated] = await tx
+          .update(programsSchema.program_recipe_overrides)
+          .set({
+            master_recipe_id: program.recipe_id,
+            master_revision_no: masterRevisionNo,
+            custom_processes: dto.processes,
+            modified_parameters: modifiedParams,
+            updated_by: userId,
+            updated_at: now,
+          })
+          .where(eq(programsSchema.program_recipe_overrides.program_id, programId))
+          .returning();
+        savedOverride = updated;
+      } else {
+        const [inserted] = await tx
+          .insert(programsSchema.program_recipe_overrides)
+          .values({
+            program_id: programId,
+            master_recipe_id: program.recipe_id,
+            master_revision_no: masterRevisionNo,
+            custom_processes: dto.processes,
+            modified_parameters: modifiedParams,
+            updated_by: userId,
+            created_at: now,
+            updated_at: now,
+          })
+          .returning();
+        savedOverride = inserted;
+      }
+
+      await tx
+        .update(programsSchema.programs)
+        .set({
+          is_recipe_customized: true,
+          updated_at: now,
+        })
+        .where(eq(programsSchema.programs.id, programId));
+
+      await this.auditService.logTx(tx, {
+        userId,
+        action: 'PROGRAM_RECIPE_CUSTOMIZED',
+        entityType: 'programs',
+        entityId: programId,
+        oldData: {
+          is_recipe_customized: program.is_recipe_customized,
+          master_recipe_id: program.recipe_id,
+        },
+        newData: {
+          program_id: program.program_id,
+          master_recipe_id: program.recipe_id,
+          modified_parameters: modifiedParams,
+          changes_count: modifiedParams.length,
+        },
+        result: 'SUCCESS',
+      });
+
+      return {
+        success: true,
+        message: 'Program-specific recipe updated successfully',
+        override: savedOverride,
+        modified_parameters: modifiedParams,
+      };
+    });
+  }
+
+  async revertProgramRecipeInstance(
+    programId: string,
+    userId: string,
+    userRole: string,
+  ) {
+    if (userRole !== 'MILL_MASTER') {
+      throw new ForbiddenException('Only MILL_MASTER can revert program recipe customization');
+    }
+
+    return await this.db.transaction(async (tx) => {
+      const progRows = await tx
+        .select()
+        .from(programsSchema.programs)
+        .where(eq(programsSchema.programs.id, programId))
+        .for('update', { noWait: true });
+
+      if (progRows.length === 0) throw new NotFoundException('Program not found');
+      const program = progRows[0];
+
+      await tx
+        .delete(programsSchema.program_recipe_overrides)
+        .where(eq(programsSchema.program_recipe_overrides.program_id, programId));
+
+      await tx
+        .update(programsSchema.programs)
+        .set({
+          is_recipe_customized: false,
+          updated_at: new Date(),
+        })
+        .where(eq(programsSchema.programs.id, programId));
+
+      await this.auditService.logTx(tx, {
+        userId,
+        action: 'PROGRAM_RECIPE_REVERTED',
+        entityType: 'programs',
+        entityId: programId,
+        newData: { program_id: program.program_id, reverted_to_master: program.recipe_id },
+        result: 'SUCCESS',
+      });
+
+      return { success: true, message: 'Custom recipe reverted to master recipe' };
+    });
+  }
+
+  private calculateModifiedParametersDiff(origProcs: any[], customProcs: any[]) {
+    const diffs: any[] = [];
+    const origInstMap = new Map<string, any>();
+    for (const p of origProcs || []) {
+      for (const o of p.operations || []) {
+        for (const i of o.instructions || []) {
+          const key = i.id || `${p.sequence_no}_${o.sequence_no}_${i.sequence_no}`;
+          origInstMap.set(key, i);
+        }
+      }
+    }
+
+    for (const p of customProcs || []) {
+      for (const o of p.operations || []) {
+        for (const i of o.instructions || []) {
+          const key = i.id || `${p.sequence_no}_${o.sequence_no}_${i.sequence_no}`;
+          const orig = origInstMap.get(key);
+          if (orig) {
+            const origParams = orig.params || {};
+            const newParams = i.params || {};
+            for (const [paramKey, newVal] of Object.entries(newParams)) {
+              const oldVal = origParams[paramKey];
+              if (String(oldVal ?? '') !== String(newVal ?? '')) {
+                diffs.push({
+                  process_name: p.process_name,
+                  operation_name: o.operation_name,
+                  instruction_type: i.instruction_type,
+                  chemical_name: i.chemical_name || orig.chemical_name || null,
+                  color_name: i.color_name || orig.color_name || null,
+                  parameter: paramKey,
+                  old_value: oldVal ?? null,
+                  new_value: newVal,
+                });
+              }
+            }
+          }
+        }
+      }
+    }
+
+    return diffs;
+  }
 }
+

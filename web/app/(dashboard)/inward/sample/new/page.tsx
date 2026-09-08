@@ -1,12 +1,13 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 "use client";
 
-import { useEffect, useState, Suspense, useCallback } from 'react';
+import { useEffect, useState, Suspense, useCallback, useMemo } from 'react';
 import { api } from '@/lib/api';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { Plus, Trash2, FlaskConical } from 'lucide-react';
 import { AddNewButton } from '@/components/ui/AddNewButton';
+import { Autocomplete } from '@/components/ui/Autocomplete';
 import { useFormStatePreservation } from '@/lib/hooks/useFormStatePreservation';
 
 interface InwardSampleRow {
@@ -23,6 +24,7 @@ function NewInwardSampleContent() {
 
   const [customerId, setCustomerId] = useState('');
   const [weaverId, setWeaverId] = useState('');
+  const [remarks, setRemarks] = useState('');
 
   const [sampleRows, setSampleRows] = useState<InwardSampleRow[]>([
     {
@@ -46,6 +48,7 @@ function NewInwardSampleContent() {
   const handleRestore = useCallback((restoredData: any) => {
     if (restoredData.customerId) setCustomerId(restoredData.customerId);
     if (restoredData.weaverId) setWeaverId(restoredData.weaverId);
+    if (restoredData.remarks) setRemarks(restoredData.remarks);
     if (restoredData.sampleRows && Array.isArray(restoredData.sampleRows)) setSampleRows(restoredData.sampleRows);
   }, []);
 
@@ -75,9 +78,39 @@ function NewInwardSampleContent() {
     loadMasters();
   }, []);
 
+  // Dynamic Fabric Quality Filtering:
+  // - If Customer is selected: show GLOBAL qualities + CUSTOMER_SPECIFIC qualities belonging to the selected Customer.
+  // - If no Customer is selected: show only GLOBAL qualities.
+  // - Never show another customer's CUSTOMER_SPECIFIC qualities.
+  const filteredQualities = useMemo(() => {
+    if (!customerId) {
+      return qualities.filter((q: any) => (q.customer_scope || 'GLOBAL') === 'GLOBAL');
+    }
+    return qualities.filter((q: any) => {
+      if (q.customer_scope === 'CUSTOMER_SPECIFIC') {
+        const assignedIds = Array.isArray(q.customer_ids) ? q.customer_ids : [];
+        return assignedIds.includes(customerId);
+      }
+      return true; // GLOBAL
+    });
+  }, [qualities, customerId]);
+
+  // Clear selected quality if it is no longer valid for the selected customer
+  useEffect(() => {
+    setSampleRows((prevRows) =>
+      prevRows.map((row) => {
+        if (row.quality_id && !filteredQualities.some((q: any) => q.id === row.quality_id)) {
+          return { ...row, quality_id: '' };
+        }
+        return row;
+      })
+    );
+  }, [filteredQualities]);
+
   const getCurrentFormData = () => ({
     customerId,
     weaverId,
+    remarks,
     sampleRows,
   });
 
@@ -165,6 +198,7 @@ function NewInwardSampleContent() {
         inward_type: 'SAMPLE',
         customer_id: customerId,
         weaver_id: weaverId || undefined,
+        remarks: remarks.trim() || undefined,
         lots: sampleRows.map((r) => ({
           quality_id: r.quality_id,
           challan_number: r.challan_number.trim() || undefined,
@@ -227,22 +261,20 @@ function NewInwardSampleContent() {
                   <label className="block text-sm font-semibold text-slate-800">Customer *</label>
                   <AddNewButton
                     onAddNew={() => navigateToCreate('/customers/new', 'customerId', getCurrentFormData())}
-                    allowedRoles={['MILL_MASTER', 'GATE_CLERK', 'DISPATCH_BILLING']}
+                    allowedRoles={['MILL_MASTER', 'GATE_CLERK']}
                   />
                 </div>
-                <select
+                <Autocomplete
                   value={customerId}
-                  onChange={(e) => setCustomerId(e.target.value)}
-                  required
-                  className="w-full border border-slate-300 rounded px-3 py-2 text-sm bg-white text-slate-900 focus:ring-amber-500 focus:border-amber-500"
-                >
-                  <option value="">-- Select Customer --</option>
-                  {customers.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.company_name} ({c.customer_code})
-                    </option>
-                  ))}
-                </select>
+                  onChange={(val) => setCustomerId(val || '')}
+                  placeholder="-- Select Customer --"
+                  allValue=""
+                  staticOptions={customers.map((c) => ({
+                    id: c.id,
+                    label: c.company_name,
+                    subLabel: `(${c.customer_code})`,
+                  }))}
+                />
               </div>
 
               <div>
@@ -253,18 +285,31 @@ function NewInwardSampleContent() {
                     allowedRoles={['MILL_MASTER', 'GATE_CLERK']}
                   />
                 </div>
-                <select
+                <Autocomplete
                   value={weaverId}
-                  onChange={(e) => setWeaverId(e.target.value)}
+                  onChange={(val) => setWeaverId(val || '')}
+                  placeholder="-- No Weaver (Optional) --"
+                  allValue=""
+                  staticOptions={weavers.map((w) => ({
+                    id: w.id,
+                    label: w.weaver_name,
+                    subLabel: `(${w.weaver_code})`,
+                  }))}
+                />
+              </div>
+
+              {/* Remarks (Optional) */}
+              <div className="md:col-span-2">
+                <label className="block text-sm font-semibold text-slate-800 mb-1">
+                  Remarks
+                </label>
+                <textarea
+                  rows={3}
+                  placeholder="Enter any relevant notes, production/processing details, or testing instructions..."
+                  value={remarks}
+                  onChange={(e) => setRemarks(e.target.value)}
                   className="w-full border border-slate-300 rounded px-3 py-2 text-sm bg-white text-slate-900 focus:ring-amber-500 focus:border-amber-500"
-                >
-                  <option value="">-- No Weaver (Optional) --</option>
-                  {weavers.map((w) => (
-                    <option key={w.id} value={w.id}>
-                      {w.weaver_name} ({w.weaver_code})
-                    </option>
-                  ))}
-                </select>
+                />
               </div>
             </div>
           </div>
@@ -287,7 +332,7 @@ function NewInwardSampleContent() {
               </button>
             </div>
 
-            <div className="overflow-x-auto">
+            <div className="overflow-x-auto min-h-[260px] pb-12">
               <table className="w-full text-left text-sm border-collapse">
                 <thead>
                   <tr className="bg-slate-50 border-b border-slate-200 text-xs font-semibold text-slate-700 uppercase tracking-wider">
@@ -313,19 +358,18 @@ function NewInwardSampleContent() {
                     <tr key={idx} className="hover:bg-slate-50/50">
                       {/* 1. Quality */}
                       <td className="py-2 px-3">
-                        <select
+                        <Autocomplete
                           value={row.quality_id}
-                          onChange={(e) => handleRowChange(idx, 'quality_id', e.target.value)}
-                          required
-                          className="w-full border border-slate-300 rounded px-2.5 py-1.5 text-xs bg-white text-slate-900 focus:ring-amber-500 focus:border-amber-500"
-                        >
-                          <option value="">-- Select Quality --</option>
-                          {qualities.map((q) => (
-                            <option key={q.id} value={q.id}>
-                              {q.quality_name} ({q.quality_code})
-                            </option>
-                          ))}
-                        </select>
+                          onChange={(val) => handleRowChange(idx, 'quality_id', val || '')}
+                          placeholder="-- Select Quality --"
+                          allValue=""
+                          size="sm"
+                          staticOptions={filteredQualities.map((q) => ({
+                            id: q.id,
+                            label: q.quality_name,
+                            subLabel: `(${q.quality_code})${q.customer_scope === 'CUSTOMER_SPECIFIC' ? ' [Customer Specific]' : ''}`,
+                          }))}
+                        />
                       </td>
 
                       {/* 2. Challan Number */}

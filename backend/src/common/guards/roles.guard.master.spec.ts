@@ -61,7 +61,6 @@ describe('Master Data RBAC Matrix Tests', () => {
       'GATE_CLERK',
       'LAB_ASSISTANT',
       'PRODUCTION_PLANNER',
-      'DISPATCH_BILLING',
       'HR_ADMIN',
     ]);
     expect(() => guard.canActivate(ctx)).toThrow(ForbiddenException);
@@ -73,7 +72,6 @@ describe('Master Data RBAC Matrix Tests', () => {
       'GATE_CLERK',
       'LAB_ASSISTANT',
       'PRODUCTION_PLANNER',
-      'DISPATCH_BILLING',
       'HR_ADMIN',
     ]);
     expect(guard.canActivate(ctx)).toBe(true);

@@ -1,4 +1,4 @@
-import { Controller, Get, Post, Put, Delete, Body, Param, Query, UseGuards } from '@nestjs/common';
+import { Controller, Get, Post, Put, Patch, Delete, Body, Param, Query, UseGuards } from '@nestjs/common';
 import { InwardService } from './inward.service';
 import { CreateInwardLotDto } from './dto/create-inward-lot.dto';
 import { CreateMultipleInwardLotsDto } from './dto/create-multiple-inward-lots.dto';
@@ -7,6 +7,7 @@ import { UpdateInwardPieceDto } from './dto/update-inward-piece.dto';
 import { SavePiecesBatchDto } from './dto/save-pieces-batch.dto';
 import { CreateShadeSplitDto } from './dto/create-shade-split.dto';
 import { ImportExcelLotsDto } from './dto/import-excel-lots.dto';
+import { UpdateInwardLotDto } from './dto/update-inward-lot.dto';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
 import { Roles } from '../common/decorators/roles.decorator';
@@ -39,19 +40,19 @@ export class InwardController {
   }
 
   @Get()
-  @Roles('MILL_MASTER', 'GATE_CLERK', 'LAB_ASSISTANT', 'PRODUCTION_PLANNER', 'DISPATCH_BILLING')
+  @Roles('MILL_MASTER', 'GATE_CLERK', 'LAB_ASSISTANT', 'PRODUCTION_PLANNER')
   findAllLots(@Query() query: InwardQueryDto) {
     return this.service.findAllLots(query);
   }
 
   @Get(':id')
-  @Roles('MILL_MASTER', 'GATE_CLERK', 'LAB_ASSISTANT', 'PRODUCTION_PLANNER', 'DISPATCH_BILLING')
+  @Roles('MILL_MASTER', 'GATE_CLERK', 'LAB_ASSISTANT', 'PRODUCTION_PLANNER')
   findOneLot(@Param('id') id: string) {
     return this.service.findOneLot(id);
   }
 
   @Get(':id/available-rolls')
-  @Roles('MILL_MASTER', 'GATE_CLERK', 'LAB_ASSISTANT', 'PRODUCTION_PLANNER', 'DISPATCH_BILLING')
+  @Roles('MILL_MASTER', 'GATE_CLERK', 'LAB_ASSISTANT', 'PRODUCTION_PLANNER')
   getAvailableRolls(@Param('id') id: string) {
     return this.service.getAvailableRolls(id);
   }
@@ -126,6 +127,16 @@ export class InwardController {
   @Roles('MILL_MASTER', 'GATE_CLERK', 'LAB_ASSISTANT', 'PRODUCTION_PLANNER')
   findShadeSplitsForLot(@Param('id') id: string) {
     return this.service.findShadeSplitsForLot(id);
+  }
+
+  @Patch(':id')
+  @Roles('MILL_MASTER', 'GATE_CLERK')
+  updateLot(
+    @Param('id') id: string,
+    @Body() updateDto: UpdateInwardLotDto,
+    @CurrentUser() user: any
+  ) {
+    return this.service.updateLot(id, updateDto, user.userId);
   }
 
   @Delete(':id')

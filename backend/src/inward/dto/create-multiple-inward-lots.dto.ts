@@ -35,6 +35,10 @@ export class InwardLotItemDto {
   @IsOptional()
   @IsString()
   reference_number?: string;
+
+  @IsOptional()
+  @IsString()
+  remarks?: string;
 }
 
 export class CreateMultipleInwardLotsDto {
@@ -52,6 +56,10 @@ export class CreateMultipleInwardLotsDto {
   weaver_id?: string;
 
   @IsOptional()
+  @IsString()
+  lot_number?: string;
+
+  @IsOptional()
   @IsNumberString()
   total_received_meters?: string;
 
@@ -64,6 +72,10 @@ export class CreateMultipleInwardLotsDto {
   @IsInt()
   @Min(1)
   received_takas?: number;
+
+  @IsOptional()
+  @IsString()
+  remarks?: string;
 
   @IsArray()
   @ArrayMinSize(1)

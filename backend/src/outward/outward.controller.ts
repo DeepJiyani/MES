@@ -1,35 +1,28 @@
-import { Controller, Post, Get, Param, Body, Query, UseGuards, ValidationPipe } from '@nestjs/common';
+import { Controller, Post, Get, Param, Body, UseGuards, ValidationPipe } from '@nestjs/common';
 import { OutwardService } from './outward.service';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
 import { Roles } from '../common/decorators/roles.decorator';
 import { CurrentUser } from '../auth/current-user.decorator';
-import { CreateOutwardBillDto } from './dto/outward.dto';
-import { OutwardQueryDto } from './dto/outward-query.dto';
+import { ImportOutwardLotsDto } from './dto/import-outward-lots.dto';
 
 @Controller('outward')
 @UseGuards(JwtAuthGuard, RolesGuard)
 export class OutwardController {
   constructor(private readonly outwardService: OutwardService) {}
 
-  @Post()
-  @Roles('MILL_MASTER', 'DISPATCH_BILLING')
-  async createOutwardBill(
-    @Body(new ValidationPipe({ transform: true })) dto: CreateOutwardBillDto,
+  @Post('import-lots')
+  @Roles('MILL_MASTER', 'GATE_CLERK', 'PRODUCTION_PLANNER')
+  async importOutwardLots(
+    @Body(new ValidationPipe({ transform: true })) dto: ImportOutwardLotsDto,
     @CurrentUser() user: any,
   ) {
-    return this.outwardService.createOutwardBill(dto, user.userId);
+    return this.outwardService.importOutwardLots(dto, user.userId);
   }
 
-  @Get()
-  @Roles('MILL_MASTER', 'DISPATCH_BILLING', 'HR_ADMIN', 'PRODUCTION_PLANNER', 'GATE_CLERK')
-  async getOutwardBills(@Query() query: OutwardQueryDto) {
-    return this.outwardService.getOutwardBills(query);
-  }
-
-  @Get(':id')
-  @Roles('MILL_MASTER', 'DISPATCH_BILLING', 'HR_ADMIN', 'PRODUCTION_PLANNER', 'GATE_CLERK')
-  async getOutwardBillById(@Param('id') id: string) {
-    return this.outwardService.getOutwardBillById(id);
+  @Get('lot-transactions/:lotId')
+  @Roles('MILL_MASTER', 'GATE_CLERK', 'PRODUCTION_PLANNER', 'LAB_ASSISTANT', 'MACHINE_OPERATOR', 'HR_ADMIN')
+  async getOutwardTransactionsForLot(@Param('lotId') lotId: string) {
+    return this.outwardService.getOutwardTransactionsForLot(lotId);
   }
 }

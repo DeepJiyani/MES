@@ -5,8 +5,9 @@ import { useEffect, useState } from 'react';
 import { api } from '@/lib/api';
 import { useParams } from 'next/navigation';
 import Link from 'next/link';
-import { Copy, Layers, FlaskConical } from 'lucide-react';
+import { Copy, Layers, FlaskConical, Printer } from 'lucide-react';
 import { useAuth } from '@/lib/auth/AuthContext';
+import { PrintDocumentModal, RecipePrintDocument } from '@/components/print';
 
 export default function MasterRecipeDetailPage() {
   const params = useParams();
@@ -16,6 +17,7 @@ export default function MasterRecipeDetailPage() {
   const [recipe, setRecipe] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [showPrintModal, setShowPrintModal] = useState(false);
 
   const canDuplicate = user && ['MILL_MASTER', 'LAB_ASSISTANT'].includes(user.role);
 
@@ -65,6 +67,15 @@ export default function MasterRecipeDetailPage() {
         </div>
 
         <div className="flex items-center gap-3">
+          <button
+            type="button"
+            onClick={() => setShowPrintModal(true)}
+            className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-sm font-semibold border border-slate-300 transition flex items-center gap-1.5 shadow-xs cursor-pointer"
+            title="Print Master Recipe Card"
+          >
+            <Printer className="w-4 h-4 text-slate-600" />
+            <span>Print</span>
+          </button>
           {canDuplicate && (
             <Link
               href={`/lab/new?duplicateRecipeId=${recipe.id}`}
@@ -428,6 +439,16 @@ export default function MasterRecipeDetailPage() {
           </div>
         )}
       </div>
+
+      {/* Reusable Print Document Modal */}
+      <PrintDocumentModal
+        isOpen={showPrintModal}
+        onClose={() => setShowPrintModal(false)}
+        title="Master Recipe Print Preview"
+        documentNumber={recipe.recipe_id}
+      >
+        <RecipePrintDocument recipe={recipe} />
+      </PrintDocumentModal>
     </div>
   );
 }

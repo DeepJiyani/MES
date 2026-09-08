@@ -8,6 +8,7 @@ import Link from 'next/link';
 import { AddNewButton } from '@/components/ui/AddNewButton';
 import { useFormStatePreservation } from '@/lib/hooks/useFormStatePreservation';
 import { Layers } from 'lucide-react';
+import { Autocomplete } from '@/components/ui/Autocomplete';
 
 interface ProgramFormState {
   customerId: string;
@@ -37,6 +38,7 @@ function NewProgramContent() {
   const [availableRollsData, setAvailableRollsData] = useState<{ total_rolls: number; available_rolls: number; allocated_rolls: number; total_received_meters?: string; remaining_meters?: string } | null>(null);
   const [loadingRolls, setLoadingRolls] = useState(false);
   const [loadingLots, setLoadingLots] = useState(false);
+  const [loadingRecipes, setLoadingRecipes] = useState(false);
   const [formData, setFormData] = useState({
     recipe_id: '',
     number_of_rolls: '',
@@ -54,7 +56,7 @@ function NewProgramContent() {
     if (restored.qualityId !== undefined) setQualityId(restored.qualityId);
     if (restored.selectedLotId) {
       setSelectedLotId(restored.selectedLotId);
-      handleLotChange(restored.selectedLotId);
+      handleLotChange(restored.selectedLotId, restored.formData?.recipe_id);
     }
     if (restored.formData) {
       setFormData(restored.formData);
@@ -79,14 +81,12 @@ function NewProgramContent() {
       api.get('/customers?all=true').catch(() => ({ data: [] })),
       api.get('/weavers?all=true').catch(() => ({ data: [] })),
       api.get('/qualities?all=true').catch(() => ({ data: [] })),
-      api.get('/recipes?all=true').catch(() => ({ data: [] })),
     ])
-      .then(([cRes, wRes, qRes, rRes]: any) => {
+      .then(([cRes, wRes, qRes]: any) => {
         const getList = (r: any) => (Array.isArray(r?.data) ? r.data : (r?.data?.data || []));
         setCustomers(getList(cRes).filter((c: any) => c.is_active !== false));
         setWeavers(getList(wRes).filter((w: any) => w.is_active !== false));
         setQualities(getList(qRes).filter((q: any) => q.is_active !== false));
-        setRecipes(getList(rRes));
       })
       .catch(console.error);
   }, []);
@@ -99,10 +99,10 @@ function NewProgramContent() {
   // - If Customer is selected: show all GLOBAL qualities + CUSTOMER_SPECIFIC qualities assigned to this customer.
   // - If no Customer is selected: show only GLOBAL qualities.
   const filteredQualities = useMemo(() => {
+    if (!customerId) {
+      return [];
+    }
     return qualities.filter((q: any) => {
-      if (!customerId) {
-        return q.customer_scope !== 'CUSTOMER_SPECIFIC';
-      }
       if (q.customer_scope === 'CUSTOMER_SPECIFIC') {
         const assignedIds = Array.isArray(q.customer_ids) ? q.customer_ids : [];
         return assignedIds.includes(customerId);
@@ -117,6 +117,10 @@ function NewProgramContent() {
       const isValid = filteredQualities.some((q: any) => q.id === qualityId);
       if (!isValid) {
         setQualityId('');
+        setSelectedLotId('');
+        setRecipes([]);
+        setAvailableRollsData(null);
+        setFormData((prev) => ({ ...prev, recipe_id: '', number_of_rolls: '', meters_used: '' }));
       }
     }
   }, [filteredQualities, qualityId]);
@@ -126,8 +130,9 @@ function NewProgramContent() {
     if (!customerId || !qualityId) {
       setLots([]);
       setSelectedLotId('');
+      setRecipes([]);
       setAvailableRollsData(null);
-      setFormData((prev) => ({ ...prev, number_of_rolls: '', meters_used: '' }));
+      setFormData((prev) => ({ ...prev, recipe_id: '', number_of_rolls: '', meters_used: '' }));
       return;
     }
 
@@ -174,7 +179,8 @@ function NewProgramContent() {
         setSelectedLotId((prev) => {
           if (prev && !matchedLots.some((l) => l.id === prev)) {
             setAvailableRollsData(null);
-            setFormData((f) => ({ ...f, number_of_rolls: '', meters_used: '' }));
+            setRecipes([]);
+            setFormData((f) => ({ ...f, recipe_id: '', number_of_rolls: '', meters_used: '' }));
             return '';
           }
           return prev;
@@ -184,50 +190,35 @@ function NewProgramContent() {
         console.error('Failed to load matching lots:', err);
         setLots([]);
         setSelectedLotId('');
+        setRecipes([]);
         setAvailableRollsData(null);
-        setFormData((prev) => ({ ...prev, number_of_rolls: '', meters_used: '' }));
+        setFormData((prev) => ({ ...prev, recipe_id: '', number_of_rolls: '', meters_used: '' }));
       })
       .finally(() => {
         setLoadingLots(false);
       });
   }, [customerId, qualityId, weaverId]);
 
-  // Dynamic Recipe Filtering based on Customer + Quality + optional Weaver
-  const filteredRecipes = useMemo(() => {
-    if (!customerId || !qualityId) {
-      return [];
-    }
-    return recipes.filter((r: any) => {
-      const isApproved = r.status === 'ACTIVE' || r.status === 'APPROVED';
-      if (!isApproved) return false;
-
-      // Customer match (Required)
-      if (r.customer_id !== customerId) return false;
-
-      // Quality match (Required)
-      if (r.quality_id !== qualityId) return false;
-
-      // Weaver match (Optional: only applies if weaverId is selected)
-      if (weaverId && r.weaver_id !== weaverId) return false;
-
-      return true;
-    });
-  }, [recipes, customerId, qualityId, weaverId]);
-
   // Clear previously selected recipe if it becomes invalid under new filters
   useEffect(() => {
     if (formData.recipe_id) {
-      const isValid = filteredRecipes.some((r: any) => r.id === formData.recipe_id);
+      const isValid = recipes.some((r: any) => r.id === formData.recipe_id);
       if (!isValid) {
         setFormData((prev) => ({ ...prev, recipe_id: '' }));
       }
     }
-  }, [filteredRecipes, formData.recipe_id]);
+  }, [recipes, formData.recipe_id]);
 
-  const handleLotChange = async (lotId: string) => {
+  const handleLotChange = async (lotId: string, keepRecipeId?: string) => {
     setSelectedLotId(lotId);
     setAvailableRollsData(null);
-    setFormData((prev) => ({ ...prev, number_of_rolls: '', meters_used: '' }));
+    setRecipes([]);
+    setFormData((prev) => ({
+      ...prev,
+      recipe_id: keepRecipeId || '',
+      number_of_rolls: '',
+      meters_used: '',
+    }));
 
     if (!lotId) return;
 
@@ -240,6 +231,56 @@ function NewProgramContent() {
       setError('Failed to load available rolls for the selected lot.');
     } finally {
       setLoadingRolls(false);
+    }
+
+    try {
+      setLoadingRecipes(true);
+      const currentLot = lots.find((l: any) => l.id === lotId);
+      const targetWeaverId = weaverId || currentLot?.weaver_id || undefined;
+      const res: any = await api.get('/recipes', {
+        params: {
+          customer_id: customerId,
+          quality_id: qualityId,
+          weaver_id: targetWeaverId,
+          include_draft: 'true',
+          all: 'true',
+        },
+      });
+      const rawList = Array.isArray(res.data) ? res.data : (res.data?.data || []);
+      const approvedMasterRecipes = rawList.filter((r: any) => {
+        return (r.status === 'ACTIVE' || r.status === 'APPROVED') && !r.recipe_id?.startsWith('LAB-');
+      });
+      const approvedKeys = new Set(
+        approvedMasterRecipes.map((r: any) => `${r.customer_id || ''}_${r.quality_id || ''}_${r.color_id || ''}_${r.weaver_id || ''}`)
+      );
+      const approvedIds = new Set(approvedMasterRecipes.map((r: any) => r.id));
+
+      const filtered = rawList.filter((item: any) => {
+        const isLabTrial = item.recipe_id?.startsWith('LAB-') || Boolean(item.lab_process_id) || item.status === 'DRAFT' || item.status === 'PENDING';
+        if (isLabTrial) {
+          // Show only Lab Trials that are still Draft/Pending. NEVER show APPROVED Lab Trials.
+          if (item.status !== 'DRAFT' && item.status !== 'PENDING') {
+            return false;
+          }
+          const comboKey = `${item.customer_id || ''}_${item.quality_id || ''}_${item.color_id || ''}_${item.weaver_id || ''}`;
+          if (item.color_id && approvedKeys.has(comboKey)) {
+            return false;
+          }
+          return true;
+        }
+        // Master Recipe: show as currently applicable (must be approved/active master recipe)
+        return approvedIds.has(item.id);
+      });
+
+      setRecipes(filtered);
+      if (keepRecipeId && !filtered.some((r: any) => r.id === keepRecipeId)) {
+        setFormData((prev) => ({ ...prev, recipe_id: '' }));
+      }
+    } catch (err) {
+      console.error('Failed to load matching recipes/trials:', err);
+      setRecipes([]);
+    } finally {
+      setLoadingRecipes(false);
     }
   };
 
@@ -315,15 +356,25 @@ function NewProgramContent() {
       return;
     }
 
-    const metersUsed = parseFloat(formData.meters_used);
-    if (isNaN(metersUsed) || metersUsed <= 0) {
-      setError('Please enter a valid positive quantity for Meters Used.');
-      return;
+    const metersUsedStr = formData.meters_used ? formData.meters_used.trim() : '';
+    let metersUsedValue: string | undefined = undefined;
+    if (metersUsedStr) {
+      const metersUsed = parseFloat(metersUsedStr);
+      if (isNaN(metersUsed) || metersUsed <= 0) {
+        setError('Please enter a valid positive quantity for Meters Used.');
+        return;
+      }
+
+      const remainingMeters = availableRollsData?.remaining_meters ? parseFloat(availableRollsData.remaining_meters) : Infinity;
+      if (metersUsed > remainingMeters) {
+        setError(`Entered meters (${metersUsed} m) exceed remaining available meters for this lot (${remainingMeters} m).`);
+        return;
+      }
+      metersUsedValue = metersUsedStr;
     }
 
-    const remainingMeters = availableRollsData?.remaining_meters ? parseFloat(availableRollsData.remaining_meters) : Infinity;
-    if (metersUsed > remainingMeters) {
-      setError(`Entered meters (${metersUsed} m) exceed remaining available meters for this lot (${remainingMeters} m).`);
+    if (!formData.expected_completion_date) {
+      setError('Please select an Expected Completion Date.');
       return;
     }
 
@@ -336,7 +387,7 @@ function NewProgramContent() {
         weaver_id: weaverId || undefined,
         quality_id: qualityId,
         number_of_rolls: rollsCount,
-        meters_used: formData.meters_used.trim(),
+        meters_used: metersUsedValue,
         expected_completion_date: formData.expected_completion_date,
         priority: formData.priority,
       });
@@ -356,7 +407,7 @@ function NewProgramContent() {
       <div className="flex justify-between items-center">
         <div>
           <h1 className="text-3xl font-bold text-slate-900">New Program</h1>
-          <p className="text-sm text-slate-500 mt-1">Assign whole physical rolls to an approved master recipe</p>
+          <p className="text-sm text-slate-500 mt-1">Assign whole physical rolls to an approved master recipe or lab trial</p>
         </div>
         <Link href="/programs" className="text-blue-600 hover:underline font-medium text-sm">
           Back to Programs
@@ -375,19 +426,25 @@ function NewProgramContent() {
               allowedRoles={['MILL_MASTER', 'GATE_CLERK']}
             />
           </div>
-          <select
-            required
-            className="w-full border border-slate-300 rounded p-2 text-slate-900 bg-white"
+          <Autocomplete
             value={customerId}
-            onChange={(e) => setCustomerId(e.target.value)}
-          >
-            <option value="">Select a customer...</option>
-            {customers.map((c: any) => (
-              <option key={c.id} value={c.id}>
-                {c.company_name} ({c.customer_code})
-              </option>
-            ))}
-          </select>
+            onChange={(val) => {
+              const newCustId = val || '';
+              setCustomerId(newCustId);
+              setQualityId('');
+              setSelectedLotId('');
+              setRecipes([]);
+              setAvailableRollsData(null);
+              setFormData((prev) => ({ ...prev, recipe_id: '', number_of_rolls: '', meters_used: '' }));
+            }}
+            placeholder="Select a customer..."
+            allValue=""
+            staticOptions={customers.map((c: any) => ({
+              id: c.id,
+              label: c.company_name,
+              subLabel: `(${c.customer_code})`,
+            }))}
+          />
         </div>
 
         {/* Top Field 2: Weaver (Optional) */}
@@ -399,18 +456,24 @@ function NewProgramContent() {
               allowedRoles={['MILL_MASTER', 'GATE_CLERK']}
             />
           </div>
-          <select
-            className="w-full border border-slate-300 rounded p-2 text-slate-900 bg-white"
+          <Autocomplete
             value={weaverId}
-            onChange={(e) => setWeaverId(e.target.value)}
-          >
-            <option value="">Select a weaver (optional)...</option>
-            {weavers.map((w: any) => (
-              <option key={w.id} value={w.id}>
-                {w.weaver_name} ({w.weaver_code})
-              </option>
-            ))}
-          </select>
+            onChange={(val) => {
+              const newWeavId = val || '';
+              setWeaverId(newWeavId);
+              setSelectedLotId('');
+              setRecipes([]);
+              setAvailableRollsData(null);
+              setFormData((prev) => ({ ...prev, recipe_id: '', number_of_rolls: '', meters_used: '' }));
+            }}
+            placeholder="Select a weaver (optional)..."
+            allValue=""
+            staticOptions={weavers.map((w: any) => ({
+              id: w.id,
+              label: w.weaver_name,
+              subLabel: `(${w.weaver_code})`,
+            }))}
+          />
         </div>
 
         {/* Top Field 3: Quality (Mandatory) */}
@@ -422,19 +485,36 @@ function NewProgramContent() {
               allowedRoles={['MILL_MASTER', 'LAB_ASSISTANT']}
             />
           </div>
-          <select
-            required
-            className="w-full border border-slate-300 rounded p-2 text-slate-900 bg-white"
+          <Autocomplete
             value={qualityId}
-            onChange={(e) => setQualityId(e.target.value)}
-          >
-            <option value="">Select a fabric quality...</option>
-            {filteredQualities.map((q: any) => (
-              <option key={q.id} value={q.id}>
-                {q.quality_name} ({q.quality_code}){q.customer_scope === 'CUSTOMER_SPECIFIC' ? ' [Customer Specific]' : ''}
-              </option>
-            ))}
-          </select>
+            disabled={!customerId}
+            onChange={(val) => {
+              const newQualId = val || '';
+              setQualityId(newQualId);
+              setSelectedLotId('');
+              setRecipes([]);
+              setAvailableRollsData(null);
+              setFormData((prev) => ({ ...prev, recipe_id: '', number_of_rolls: '', meters_used: '' }));
+            }}
+            placeholder={
+              !customerId
+                ? 'Select Customer first...'
+                : filteredQualities.length === 0
+                ? 'No fabric qualities available for this customer'
+                : 'Select a fabric quality...'
+            }
+            allValue=""
+            staticOptions={filteredQualities.map((q: any) => ({
+              id: q.id,
+              label: q.quality_name,
+              subLabel: `(${q.quality_code})${q.customer_scope === 'CUSTOMER_SPECIFIC' ? ' [Customer Specific]' : ''}`,
+            }))}
+          />
+          {!customerId ? (
+            <span className="text-xs text-slate-500 mt-1 block">
+              Select Customer above to view matching Fabric Qualities.
+            </span>
+          ) : null}
         </div>
 
         {/* Inward Lot Selection (Dynamically Filtered based on Customer + Quality + optional Weaver) */}
@@ -446,30 +526,26 @@ function NewProgramContent() {
               allowedRoles={['MILL_MASTER', 'GATE_CLERK']}
             />
           </div>
-          <select
-            required
-            disabled={!customerId || !qualityId || loadingLots}
-            className="w-full border border-slate-300 rounded p-2 text-slate-900 bg-white disabled:opacity-50 disabled:bg-slate-50"
+          <Autocomplete
             value={selectedLotId}
-            onChange={(e) => handleLotChange(e.target.value)}
-          >
-            {!customerId || !qualityId ? (
-              <option value="">Select Customer and Quality first...</option>
-            ) : loadingLots ? (
-              <option value="">Loading matching lots...</option>
-            ) : lots.length === 0 ? (
-              <option value="">No matching lots available</option>
-            ) : (
-              <>
-                <option value="">Select an inward lot...</option>
-                {lots.map((lot: any) => (
-                  <option key={lot.id} value={lot.id}>
-                    {lot.lot_id} {lot.parent_code ? `(${lot.parent_code})` : ''} - {lot.quality_name || 'Quality N/A'} {lot.received_takas ? `(${lot.received_takas} Takas / ${lot.received_kg ? lot.received_kg + ' kg' : (lot.total_received_meters ? lot.total_received_meters + ' m' : '')})` : ''}
-                  </option>
-                ))}
-              </>
-            )}
-          </select>
+            disabled={!customerId || !qualityId || loadingLots}
+            onChange={(val) => handleLotChange(val || '')}
+            placeholder={
+              !customerId || !qualityId
+                ? 'Select Customer and Quality first...'
+                : loadingLots
+                ? 'Loading matching lots...'
+                : lots.length === 0
+                ? 'No matching lots available'
+                : 'Select an inward lot...'
+            }
+            allValue=""
+            staticOptions={lots.map((lot: any) => ({
+              id: lot.id,
+              label: `${lot.lot_id}${lot.parent_code ? ` (${lot.parent_code})` : ''}`,
+              subLabel: `${lot.quality_name || 'Quality N/A'}${lot.received_takas ? ` (${lot.received_takas} Takas / ${lot.received_kg ? lot.received_kg + ' kg' : (lot.total_received_meters ? lot.total_received_meters + ' m' : '')})` : ''}`,
+            }))}
+          />
           {!customerId || !qualityId ? (
             <span className="text-xs text-slate-500 mt-1 block">
               Select Customer and Quality above to view matching inward lots.
@@ -529,7 +605,7 @@ function NewProgramContent() {
           </div>
         )}
 
-        {/* Recipe Selection (Dynamically Filtered based on Customer + Quality + optional Weaver) */}
+        {/* Recipe Selection (Dynamically Filtered based on Customer + Quality + Inward Lot) */}
         <div>
           <div className="flex justify-between items-center mb-1">
             <label className="block text-sm font-medium text-slate-700">Recipe / Lab Trial *</label>
@@ -539,35 +615,48 @@ function NewProgramContent() {
               label="+ Add New (Lab Trial)"
             />
           </div>
-          <select
-            required
-            disabled={!customerId || !qualityId}
-            className="w-full border border-slate-300 rounded p-2 text-slate-900 bg-white disabled:opacity-50 disabled:bg-slate-50"
+          <Autocomplete
             value={formData.recipe_id}
-            onChange={e => setFormData({ ...formData, recipe_id: e.target.value })}
-          >
-            {!customerId || !qualityId ? (
-              <option value="">Select Customer and Quality first...</option>
-            ) : filteredRecipes.length === 0 ? (
-              <option value="">No matching recipes / lab trials found for this selection</option>
-            ) : (
-              <>
-                <option value="">Select an active recipe / lab trial...</option>
-                {filteredRecipes.map((r: any) => (
-                  <option key={r.id} value={r.id}>
-                    {r.recipe_id} (Rev {r.revision_no || 1}) - {r.target_shade || r.color_name || 'Master Recipe'}
-                  </option>
-                ))}
-              </>
-            )}
-          </select>
-          {!customerId || !qualityId ? (
+            disabled={!selectedLotId || loadingRecipes}
+            onChange={(val) => setFormData((prev) => ({ ...prev, recipe_id: val || '' }))}
+            placeholder={
+              !selectedLotId
+                ? 'Select Quality and Inward Lot first...'
+                : loadingRecipes
+                ? 'Loading matching recipes / lab trials...'
+                : recipes.length === 0
+                ? 'No matching recipes / lab trials found for this inward lot'
+                : 'Select a recipe / lab trial...'
+            }
+            allValue=""
+            staticOptions={recipes.map((r: any) => {
+              const isApprovedMaster = (r.status === 'APPROVED' || r.status === 'ACTIVE') && !r.recipe_id?.startsWith('LAB-');
+              const tag = isApprovedMaster
+                ? 'Master Recipe'
+                : r.status === 'DRAFT'
+                ? 'Draft Lab Trial'
+                : r.status === 'PENDING'
+                ? 'Pending Lab Trial'
+                : 'Lab Trial';
+              const shade = r.target_shade || r.color_name || (isApprovedMaster ? 'Master Recipe' : 'Lab Trial');
+              return {
+                id: r.id,
+                label: `${r.recipe_id}${r.revision_no ? ` (Rev ${r.revision_no})` : ''} - ${shade}`,
+                subLabel: `[${tag}]`,
+              };
+            })}
+          />
+          {!selectedLotId ? (
             <span className="text-xs text-slate-500 mt-1 block">
-              Select Customer and Quality above to view matching recipes and lab trials.
+              Select Customer, Quality, and Inward Lot above to view matching recipes and lab trials.
             </span>
-          ) : filteredRecipes.length === 0 ? (
+          ) : loadingRecipes ? (
+            <span className="text-xs text-slate-500 mt-1 block">
+              Fetching matching recipes and lab trials...
+            </span>
+          ) : recipes.length === 0 ? (
             <span className="text-xs text-amber-600 mt-1 block">
-              No approved Master Recipes or Lab Trials match the selected Customer, Quality{weaverId ? ', and Weaver' : ''}.
+              No approved Master Recipes or Lab Trials match the selected Inward Lot.
             </span>
           ) : null}
         </div>
@@ -604,10 +693,10 @@ function NewProgramContent() {
           </span>
         </div>
 
-        {/* Meters Used * */}
+        {/* Meters Used (Optional) */}
         <div>
           <div className="flex justify-between items-center mb-1">
-            <label className="block text-sm font-medium text-slate-700">Meters Used *</label>
+            <label className="block text-sm font-medium text-slate-700">Meters Used (Optional)</label>
             {availableRollsData?.remaining_meters && (
               <span className="text-xs text-slate-500">
                 Remaining in lot: <strong className="text-emerald-700 font-mono">{parseFloat(availableRollsData.remaining_meters).toFixed(3)} m</strong>
@@ -619,14 +708,13 @@ function NewProgramContent() {
             step="0.001"
             min="0.001"
             max={availableRollsData?.remaining_meters ? parseFloat(availableRollsData.remaining_meters) : undefined}
-            required
-            placeholder="e.g. 600.000"
+            placeholder="e.g. 600.000 (optional)"
             className="w-full border border-slate-300 rounded p-2 text-slate-900 bg-white font-semibold"
             value={formData.meters_used}
             onChange={e => setFormData({ ...formData, meters_used: e.target.value })}
           />
           <span className="text-xs text-slate-500 mt-1 block">
-            Total fabric meters consumed from the inward lot balance for this program.
+            Optional: Total fabric meters consumed from inward lot balance. Leave blank if not specifying exact meters.
           </span>
         </div>
 
@@ -634,7 +722,7 @@ function NewProgramContent() {
         <div>
           <label className="block text-sm font-medium mb-1 text-slate-700">Expected Completion Date *</label>
           <input
-            type="datetime-local"
+            type="date"
             required
             className="w-full border border-slate-300 rounded p-2 text-slate-900 bg-white"
             value={formData.expected_completion_date}
@@ -655,7 +743,7 @@ function NewProgramContent() {
 
         <button
           type="submit"
-          disabled={submitting || !customerId || !qualityId || !formData.meters_used || (availableRollsData !== null && availableRollsData.available_rolls < 1)}
+          disabled={submitting || !customerId || !qualityId || !selectedLotId || !formData.recipe_id || !formData.number_of_rolls || (availableRollsData !== null && availableRollsData.available_rolls < 1)}
           className="w-full bg-blue-600 text-white font-bold p-3 rounded hover:bg-blue-700 transition disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
         >
           {submitting ? 'Creating Program & Assigning Rolls...' : 'Create Program'}

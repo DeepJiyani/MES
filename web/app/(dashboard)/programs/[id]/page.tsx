@@ -19,11 +19,24 @@ import {
   ShieldAlert,
   ArrowRight,
   Sparkles,
+  Truck,
+  Eye,
+  Printer,
 } from 'lucide-react';
+import { ProcessDetailsModal } from '@/components/programs/ProcessDetailsModal';
+import { UpdateRecipeChoiceModal } from '@/components/programs/UpdateRecipeChoiceModal';
+import { ProgramRecipeEditorModal } from '@/components/programs/ProgramRecipeEditorModal';
+import { useAuth } from '@/lib/auth/AuthContext';
+import { PrintDocumentModal, ProgramPrintDocument } from '@/components/print';
 
 export default function ProgramDetailPage() {
+  const { user } = useAuth();
   const [program, setProgram] = useState<any>(null);
   const [historyData, setHistoryData] = useState<any[]>([]);
+  const [selectedDetailStep, setSelectedDetailStep] = useState<any | null>(null);
+  const [showUpdateChoiceModal, setShowUpdateChoiceModal] = useState(false);
+  const [showInstanceEditorModal, setShowInstanceEditorModal] = useState(false);
+  const [showPrintModal, setShowPrintModal] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const params = useParams();
@@ -74,6 +87,8 @@ export default function ProgramDetailPage() {
         return { label: 'Breakdown Resolved', bg: 'bg-emerald-100 text-emerald-800 border-emerald-200', icon: CheckCircle2 };
       case 'PROGRAM_ADVANCED_TO_NEXT_STEP':
         return { label: 'Advanced to Next Step', bg: 'bg-indigo-100 text-indigo-800 border-indigo-200', icon: ArrowRight };
+      case 'PROGRAM_COMPLETED':
+        return { label: 'Program Completed', bg: 'bg-emerald-100 text-emerald-800 border-emerald-200', icon: CheckCircle2 };
       case 'PROGRAM_FINAL_INSPECTION':
         return { label: 'Sent to Final Inspection', bg: 'bg-cyan-100 text-cyan-800 border-cyan-200', icon: Sparkles };
       case 'QC_PASS_RECORDED':
@@ -159,13 +174,45 @@ export default function ProgramDetailPage() {
           </p>
         </div>
 
-        <button
-          onClick={() => router.push('/programs')}
-          className="px-3.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold rounded-lg transition flex items-center gap-1.5"
-        >
-          <ArrowLeft className="w-4 h-4" />
-          <span>Back to Programs</span>
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setShowPrintModal(true)}
+            className="px-3.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold rounded-lg border border-slate-300 transition flex items-center gap-1.5 shadow-xs cursor-pointer"
+            title="Print Program Run Sheet"
+          >
+            <Printer className="w-4 h-4 text-slate-600" />
+            <span>Print</span>
+          </button>
+          {user?.role === 'MILL_MASTER' && program.status !== 'COMPLETED' && program.status !== 'CANCELLED' && (
+            <button
+              type="button"
+              onClick={() => setShowUpdateChoiceModal(true)}
+              className="px-3.5 py-1.5 bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold rounded-lg transition flex items-center gap-1.5 shadow-xs"
+              title="Update Recipe (Master or Single Instance)"
+            >
+              <Sparkles className="w-4 h-4" />
+              <span>Update Recipe</span>
+            </button>
+          )}
+          {program.status === 'COMPLETED' && (
+            <Link
+              href={`/outward/import?lot=${encodeURIComponent(program.lot?.lot_number || program.lot?.lot_id || '')}`}
+              className="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold rounded-lg transition flex items-center gap-1.5 shadow-xs"
+              title="Outward completed lot fabric"
+            >
+              <Truck className="w-4 h-4" />
+              <span>Outward Fabric</span>
+            </Link>
+          )}
+          <button
+            onClick={() => router.push('/programs')}
+            className="px-3.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold rounded-lg transition flex items-center gap-1.5"
+          >
+            <ArrowLeft className="w-4 h-4" />
+            <span>Back to Programs</span>
+          </button>
+        </div>
       </div>
 
       {/* Program Specifications / Metadata Grid */}
@@ -222,10 +269,31 @@ export default function ProgramDetailPage() {
             </span>
           </div>
           <div>
-            <span className="text-slate-400 block font-semibold uppercase text-[10px]">Recipe ID</span>
-            <span className="font-mono text-purple-700 font-medium">
-              {program.recipe?.recipe_id || 'N/A'}
-            </span>
+            <span className="text-slate-400 block font-semibold uppercase text-[10px]">Recipe &amp; Customization</span>
+            <div className="flex items-center gap-1.5 mt-0.5 flex-wrap">
+              <span className="font-mono text-purple-700 font-bold">
+                {program.recipe?.recipe_id || 'N/A'}
+              </span>
+              {program.is_recipe_customized ? (
+                <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-100 text-amber-900 border border-amber-300 inline-flex items-center gap-1">
+                  <Sparkles className="w-2.5 h-2.5 text-amber-600" />
+                  Customized Instance
+                </span>
+              ) : (
+                <span className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-slate-100 text-slate-700 border border-slate-300">
+                  Master Recipe
+                </span>
+              )}
+            </div>
+            {user?.role === 'MILL_MASTER' && program.status !== 'COMPLETED' && program.status !== 'CANCELLED' && (
+              <button
+                type="button"
+                onClick={() => setShowUpdateChoiceModal(true)}
+                className="mt-1 text-[11px] text-amber-700 hover:text-amber-900 font-semibold underline block"
+              >
+                Update Recipe
+              </button>
+            )}
           </div>
           <div>
             <span className="text-slate-400 block font-semibold uppercase text-[10px]">Expected Completion</span>
@@ -279,6 +347,7 @@ export default function ProgramDetailPage() {
                 <th className="p-3.5">Process Name</th>
                 <th className="p-3.5">Required Machine Class</th>
                 <th className="p-3.5">Status</th>
+                <th className="p-3.5 text-right">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200">
@@ -314,6 +383,32 @@ export default function ProgramDetailPage() {
                     >
                       {step.status}
                     </span>
+                  </td>
+                  <td className="p-3.5 text-right">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setSelectedDetailStep({
+                          step,
+                          program,
+                          process: step.process || {
+                            process_name: step.process_name,
+                            required_machine_class: step.required_machine_class,
+                          },
+                          customer: program.customer,
+                          weaver: program.weaver,
+                          quality: program.quality,
+                          shadeSplit: program.shadeSplit,
+                          color: program.color,
+                          recipe: program.recipe,
+                        })
+                      }
+                      className="text-xs font-semibold text-blue-600 hover:text-blue-800 inline-flex items-center gap-1 hover:underline px-2.5 py-1 rounded bg-blue-50 hover:bg-blue-100 border border-blue-200 transition"
+                      title="View process parameters and chemicals"
+                    >
+                      <Eye className="w-3.5 h-3.5" />
+                      <span>View Process Details</span>
+                    </button>
                   </td>
                 </tr>
               ))}
@@ -452,6 +547,40 @@ export default function ProgramDetailPage() {
           </div>
         )}
       </div>
+
+      {/* Process Details Modal */}
+      {selectedDetailStep && (
+        <ProcessDetailsModal
+          step={selectedDetailStep}
+          onClose={() => setSelectedDetailStep(null)}
+        />
+      )}
+
+      {/* Update Recipe Choice Modal */}
+      <UpdateRecipeChoiceModal
+        isOpen={showUpdateChoiceModal}
+        onClose={() => setShowUpdateChoiceModal(false)}
+        program={program}
+        onSelectInstanceOnly={() => setShowInstanceEditorModal(true)}
+      />
+
+      {/* Program Instance Recipe Editor Modal */}
+      <ProgramRecipeEditorModal
+        isOpen={showInstanceEditorModal}
+        onClose={() => setShowInstanceEditorModal(false)}
+        program={program}
+        onSaved={fetchProgramDetail}
+      />
+
+      {/* Program Print Document Modal */}
+      <PrintDocumentModal
+        isOpen={showPrintModal}
+        onClose={() => setShowPrintModal(false)}
+        title="Production Program Print Preview"
+        documentNumber={program.program_id}
+      >
+        <ProgramPrintDocument program={program} />
+      </PrintDocumentModal>
     </div>
   );
 }

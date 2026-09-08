@@ -31,13 +31,13 @@ export class QcController {
   }
 
   @Get()
-  @Roles('MILL_MASTER', 'PRODUCTION_PLANNER', 'MACHINE_OPERATOR', 'LAB_ASSISTANT', 'DISPATCH_BILLING')
+  @Roles('MILL_MASTER', 'PRODUCTION_PLANNER', 'MACHINE_OPERATOR', 'LAB_ASSISTANT')
   async listQcRecords(@Query() query: QcQueryDto) {
     return this.qcService.listQcRecords(query);
   }
 
   @Get('defect-types')
-  @Roles('MILL_MASTER', 'PRODUCTION_PLANNER', 'MACHINE_OPERATOR', 'LAB_ASSISTANT', 'DISPATCH_BILLING')
+  @Roles('MILL_MASTER', 'PRODUCTION_PLANNER', 'MACHINE_OPERATOR', 'LAB_ASSISTANT')
   async listDefectTypes() {
     return this.qcService.findAllDefectTypes();
   }

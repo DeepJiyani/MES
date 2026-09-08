@@ -174,10 +174,11 @@ export function Autocomplete({
   };
 
   // Combine static options: filtered by debouncedSearch if provided
+  const searchTrimmed = (debouncedSearch || '').trim().toLowerCase();
   const filteredStatic = staticOptions.filter((s) =>
-    debouncedSearch.trim()
-      ? s.label.toLowerCase().includes(debouncedSearch.toLowerCase()) ||
-        (s.subLabel && s.subLabel.toLowerCase().includes(debouncedSearch.toLowerCase()))
+    searchTrimmed
+      ? (s.label || '').toLowerCase().includes(searchTrimmed) ||
+        (s.subLabel && s.subLabel.toLowerCase().includes(searchTrimmed))
       : true
   );
 
@@ -399,7 +400,7 @@ export function Autocomplete({
           ) : (
             !loading && (
               <div className="p-3 text-center text-slate-400">
-                {debouncedSearch.trim()
+                {(debouncedSearch || '').trim()
                   ? `No results for "${debouncedSearch}"`
                   : 'Type to search records...'}
               </div>

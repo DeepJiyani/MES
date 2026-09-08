@@ -964,6 +964,7 @@ export default function InwardExcelImportPage() {
           received_takas: r.receivedTakas!,
           glm: r.glm || undefined,
           description: r.description || undefined,
+          remarks: r.description || undefined,
         })),
       };
 

@@ -19,6 +19,7 @@ export default function InwardPage() {
 
   // Filter States
   const [statusFilter, setStatusFilter] = useState('ALL');
+  const [outwardStatusFilter, setOutwardStatusFilter] = useState('ALL');
   const [customerSearch, setCustomerSearch] = useState('');
   const [debouncedCustomer, setDebouncedCustomer] = useState('');
   const [weaverSearch, setWeaverSearch] = useState('');
@@ -48,7 +49,7 @@ export default function InwardPage() {
   // Reset page to 1 when filters or search change
   useEffect(() => {
     setPage(1);
-  }, [debouncedSearch, statusFilter, debouncedCustomer, debouncedWeaver, debouncedQuality]);
+  }, [debouncedSearch, statusFilter, outwardStatusFilter, debouncedCustomer, debouncedWeaver, debouncedQuality]);
 
   const fetchItems = () => {
     setLoading(true);
@@ -59,6 +60,7 @@ export default function InwardPage() {
         pageSize,
         search: debouncedSearch.trim() || undefined,
         status: statusFilter !== 'ALL' ? statusFilter : undefined,
+        outward_status: outwardStatusFilter !== 'ALL' ? outwardStatusFilter : undefined,
         customer_id: debouncedCustomer.trim() || undefined,
         weaver_id: debouncedWeaver.trim() || undefined,
         quality_id: debouncedQuality.trim() || undefined,
@@ -84,10 +86,11 @@ export default function InwardPage() {
 
   useEffect(() => {
     fetchItems();
-  }, [page, pageSize, debouncedSearch, statusFilter, debouncedCustomer, debouncedWeaver, debouncedQuality]);
+  }, [page, pageSize, debouncedSearch, statusFilter, outwardStatusFilter, debouncedCustomer, debouncedWeaver, debouncedQuality]);
 
   const hasActiveFilters =
     statusFilter !== 'ALL' ||
+    outwardStatusFilter !== 'ALL' ||
     customerSearch.trim().length > 0 ||
     weaverSearch.trim().length > 0 ||
     qualitySearch.trim().length > 0 ||
@@ -95,6 +98,7 @@ export default function InwardPage() {
 
   const handleClearFilters = () => {
     setStatusFilter('ALL');
+    setOutwardStatusFilter('ALL');
     setCustomerSearch('');
     setWeaverSearch('');
     setQualitySearch('');
@@ -126,6 +130,14 @@ export default function InwardPage() {
         </div>
         {canCreate && (
           <div className="flex flex-wrap items-center gap-2">
+            <Link
+              href="/outward/import"
+              className="px-4 py-2 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 transition font-semibold whitespace-nowrap shadow-sm inline-flex items-center gap-2"
+              title="Import outward transactions from Excel"
+            >
+              <FileSpreadsheet className="w-4 h-4" />
+              Import Outward (Excel)
+            </Link>
             <Link
               href="/inward/import"
               className="px-4 py-2 bg-emerald-600 text-white rounded-lg hover:bg-emerald-700 transition font-semibold whitespace-nowrap shadow-sm inline-flex items-center gap-2"
@@ -160,17 +172,33 @@ export default function InwardPage() {
       {/* Filters Toolbar */}
       <div className="bg-slate-50 p-4 rounded-xl border border-slate-200 space-y-3 shadow-xs">
         <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
-          <StatusFilter
-            value={statusFilter}
-            onChange={setStatusFilter}
-            options={[
-              { label: 'All', value: 'ALL' },
-              { label: 'RECEIVED', value: 'RECEIVED' },
-              { label: 'PARTIALLY_ASSIGNED', value: 'PARTIALLY_ASSIGNED' },
-              { label: 'FULLY_ASSIGNED', value: 'FULLY_ASSIGNED' },
-              { label: 'CLOSED', value: 'CLOSED' },
-            ]}
-          />
+          <div className="flex flex-wrap items-center gap-3">
+            <StatusFilter
+              value={statusFilter}
+              onChange={setStatusFilter}
+              options={[
+                { label: 'All', value: 'ALL' },
+                { label: 'RECEIVED', value: 'RECEIVED' },
+                { label: 'COMPLETED', value: 'COMPLETED' },
+                { label: 'PARTIALLY_ASSIGNED', value: 'PARTIALLY_ASSIGNED' },
+                { label: 'FULLY_ASSIGNED', value: 'FULLY_ASSIGNED' },
+                { label: 'CLOSED', value: 'CLOSED' },
+              ]}
+            />
+            <div className="flex items-center gap-1.5 pl-2 border-l border-slate-300">
+              <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Outward:</span>
+              <select
+                value={outwardStatusFilter}
+                onChange={(e) => setOutwardStatusFilter(e.target.value)}
+                className="bg-white border border-slate-300 text-slate-800 text-xs rounded-lg px-2.5 py-1 focus:ring-2 focus:ring-blue-500 focus:border-blue-500 font-medium"
+              >
+                <option value="ALL">All Outward Status</option>
+                <option value="AVAILABLE">AVAILABLE</option>
+                <option value="PARTIALLY_OUTWARDED">PARTIALLY_OUTWARDED</option>
+                <option value="FULLY_OUTWARDED">FULLY_OUTWARDED</option>
+              </select>
+            </div>
+          </div>
           {hasActiveFilters && (
             <button
               onClick={handleClearFilters}
@@ -384,13 +412,31 @@ export default function InwardPage() {
 
                   {/* Status */}
                   <td className="px-5 py-4 whitespace-nowrap text-sm">
-                    <span className="px-2.5 py-1 text-xs rounded-full font-semibold bg-emerald-100 text-emerald-800 border border-emerald-200">
-                      {item.status}
-                    </span>
+                    <div className="flex flex-col gap-1 items-start">
+                      <span className="px-2.5 py-0.5 text-xs rounded-full font-semibold bg-emerald-100 text-emerald-800 border border-emerald-200">
+                        {item.status}
+                      </span>
+                      {item.outward_status && item.outward_status !== 'AVAILABLE' && (
+                        <span className={`px-2 py-0.5 text-[11px] rounded-full font-semibold border ${
+                          item.outward_status === 'FULLY_OUTWARDED'
+                            ? 'bg-purple-100 text-purple-800 border-purple-200'
+                            : 'bg-amber-100 text-amber-800 border-amber-200'
+                        }`}>
+                          {item.outward_status}
+                        </span>
+                      )}
+                    </div>
                   </td>
 
                   {/* Actions */}
                   <td className="px-5 py-4 whitespace-nowrap text-right text-sm font-medium space-x-2">
+                    <Link
+                      href={item.quality_lots_count > 1 ? `/inward/${item.id}#quality-inventory-lots` : `/outward/import?lot=${encodeURIComponent(item.lot_number || item.display_lot_id || item.lot_id)}`}
+                      className="px-2.5 py-1.5 bg-indigo-50 text-indigo-700 hover:bg-indigo-100 rounded-lg border border-indigo-200 font-semibold text-xs transition inline-flex items-center gap-1 shadow-2xs"
+                      title={item.quality_lots_count > 1 ? 'View quality lots to outward' : `Record outward transaction for lot ${item.display_lot_id || item.lot_id}`}
+                    >
+                      Outward
+                    </Link>
                     <Link href={`/inward/${item.id}`} className="px-3 py-1.5 bg-blue-50 text-blue-700 hover:bg-blue-100 rounded-lg border border-blue-200 font-semibold transition inline-block">
                       View Details & Rolls →
                     </Link>

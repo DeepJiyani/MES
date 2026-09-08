@@ -1,7 +1,7 @@
 import { Injectable, Inject, NotFoundException, ConflictException, ForbiddenException, BadRequestException } from '@nestjs/common';
 import { DRIZZLE } from '../drizzle/drizzle.module';
 import { PostgresJsDatabase } from 'drizzle-orm/postgres-js';
-import { eq, and, inArray, sql, desc } from 'drizzle-orm';
+import { eq, and, inArray, sql, desc, asc } from 'drizzle-orm';
 import { AuditService } from '../audit/audit.service';
 import { PlanningGateway } from '../notifications/planning.gateway';
 import * as programsSchema from '../drizzle/schema/programs.schema';
@@ -213,18 +213,35 @@ export class BreakdownsService {
           }
         }
 
-        // Fetch steps of the new recipe
-        const newSteps = await tx
+        // Fetch steps of the new recipe (support v2 recipe_processes -> v1 recipe_steps)
+        let newSteps: {
+          sequence_no: number;
+          process_id: string;
+          required_machine_class: string | null;
+        }[] = await tx
           .select({
-            id: recipesSchema.recipe_steps.id,
-            sequence_no: recipesSchema.recipe_steps.sequence_no,
-            process_id: recipesSchema.recipe_steps.process_id,
+            sequence_no: recipesSchema.recipe_processes.sequence_no,
+            process_id: recipesSchema.recipe_processes.process_id,
             required_machine_class: mastersSchema.processes.required_machine_class,
           })
-          .from(recipesSchema.recipe_steps)
-          .innerJoin(mastersSchema.processes, eq(recipesSchema.recipe_steps.process_id, mastersSchema.processes.id))
-          .where(eq(recipesSchema.recipe_steps.recipe_id, newRecipe.id))
-          .orderBy(recipesSchema.recipe_steps.sequence_no);
+          .from(recipesSchema.recipe_processes)
+          .innerJoin(mastersSchema.processes, eq(recipesSchema.recipe_processes.process_id, mastersSchema.processes.id))
+          .where(eq(recipesSchema.recipe_processes.recipe_id, newRecipe.id))
+          .orderBy(asc(recipesSchema.recipe_processes.sequence_no));
+
+        if (newSteps.length === 0) {
+          const v1Steps = await tx
+            .select({
+              sequence_no: recipesSchema.recipe_steps.sequence_no,
+              process_id: recipesSchema.recipe_steps.process_id,
+              required_machine_class: mastersSchema.processes.required_machine_class,
+            })
+            .from(recipesSchema.recipe_steps)
+            .innerJoin(mastersSchema.processes, eq(recipesSchema.recipe_steps.process_id, mastersSchema.processes.id))
+            .where(eq(recipesSchema.recipe_steps.recipe_id, newRecipe.id))
+            .orderBy(asc(recipesSchema.recipe_steps.sequence_no));
+          newSteps = v1Steps.filter((s): s is { sequence_no: number; process_id: string; required_machine_class: string | null } => Boolean(s.process_id));
+        }
 
         if (newSteps.length === 0) {
           throw new ConflictException('Recipe has no steps');

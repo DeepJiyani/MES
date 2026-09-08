@@ -132,3 +132,82 @@ export function generateInwardExcelTemplate() {
 
   XLSX.writeFile(workbook, 'Inward_Lots_Import_Template.xlsx');
 }
+
+export function generateOutwardExcelTemplate(defaultLotNumber?: string) {
+  const lotCode = defaultLotNumber?.trim() || 'LOT-A1';
+  const dataRows = [
+    {
+      'Outward Date': '12/08/2026',
+      'Lot Number': lotCode,
+      'Outward Takas': 6,
+      'Outward Meters': 600,
+      'Challan Number': 'DC-2026-001',
+      'Remarks': 'Partial dispatch to processing',
+    },
+    {
+      'Outward Date': '12/08/2026',
+      'Lot Number': defaultLotNumber ? `${lotCode}` : 'LOT-A2',
+      'Outward Takas': 8,
+      'Outward Meters': 800,
+      'Challan Number': 'DC-2026-001',
+      'Remarks': 'Full lot outward',
+    },
+  ];
+
+  const instructionRows = [
+    {
+      'Field Name': 'Outward Date',
+      'Required?': 'OPTIONAL',
+      'Description': 'Outward transaction date (DD/MM/YYYY or YYYY-MM-DD). If blank/omitted, automatically defaults to today.',
+    },
+    {
+      'Field Name': 'Lot Number',
+      'Required?': 'YES',
+      'Description': 'Lot identification number or lot code (e.g. LOT-A1 or LOT-20260811-0001) matching an existing inward lot.',
+    },
+    {
+      'Field Name': 'Outward Takas',
+      'Required?': 'YES',
+      'Description': 'Number of physical takas/rolls being outwarded (positive integer >= 1). Must not exceed current remaining takas.',
+    },
+    {
+      'Field Name': 'Outward Meters',
+      'Required?': 'YES',
+      'Description': 'Total length in meters being outwarded (positive decimal). Must not exceed current remaining meters.',
+    },
+    {
+      'Field Name': 'Challan Number',
+      'Required?': 'OPTIONAL',
+      'Description': 'Delivery challan or dispatch reference number.',
+    },
+    {
+      'Field Name': 'Remarks',
+      'Required?': 'OPTIONAL',
+      'Description': 'Optional notes or remarks regarding this outward transaction.',
+    },
+  ];
+
+  const workbook = XLSX.utils.book_new();
+
+  const dataSheet = XLSX.utils.json_to_sheet(dataRows);
+  dataSheet['!cols'] = [
+    { wch: 16 }, // Outward Date
+    { wch: 18 }, // Lot Number
+    { wch: 16 }, // Outward Takas
+    { wch: 16 }, // Outward Meters
+    { wch: 18 }, // Challan Number
+    { wch: 30 }, // Remarks
+  ];
+  XLSX.utils.book_append_sheet(workbook, dataSheet, 'Outward_Transactions');
+
+  const instructionSheet = XLSX.utils.json_to_sheet(instructionRows);
+  instructionSheet['!cols'] = [
+    { wch: 20 },
+    { wch: 12 },
+    { wch: 80 },
+  ];
+  XLSX.utils.book_append_sheet(workbook, instructionSheet, 'Instructions');
+
+  XLSX.writeFile(workbook, 'Outward_Lots_Import_Template.xlsx');
+}
+

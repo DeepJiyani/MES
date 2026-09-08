@@ -1,18 +1,16 @@
-import { Injectable, Inject, NotFoundException, ConflictException, UnprocessableEntityException } from '@nestjs/common';
+import { Injectable, Inject, NotFoundException, BadRequestException, UnprocessableEntityException, ConflictException } from '@nestjs/common';
 import { DRIZZLE } from '../drizzle/drizzle.module';
 import { PostgresJsDatabase } from 'drizzle-orm/postgres-js';
-import { eq, and, sql, desc } from 'drizzle-orm';
+import { eq, and, or, sql, asc } from 'drizzle-orm';
+import { randomUUID } from 'crypto';
 import { AuditService } from '../audit/audit.service';
 import { PlanningGateway } from '../notifications/planning.gateway';
 import * as outwardSchema from '../drizzle/schema/outward.schema';
-import * as programsSchema from '../drizzle/schema/programs.schema';
-import * as inventorySchema from '../drizzle/schema/inventory.schema';
 import * as inwardSchema from '../drizzle/schema/inward.schema';
-import { CreateOutwardBillDto } from './dto/outward.dto';
-import { OutwardQueryDto } from './dto/outward-query.dto';
-import { getPaginationParams, buildPaginatedResult } from '../common/utils/pagination.util';
+import * as inventorySchema from '../drizzle/schema/inventory.schema';
+import { ImportOutwardLotsDto } from './dto/import-outward-lots.dto';
 
-type Schema = typeof outwardSchema & typeof programsSchema & typeof inventorySchema & typeof inwardSchema;
+type Schema = typeof outwardSchema & typeof inwardSchema & typeof inventorySchema;
 
 @Injectable()
 export class OutwardService {
@@ -22,285 +20,270 @@ export class OutwardService {
     private planningGateway: PlanningGateway,
   ) {}
 
-  async onModuleInit() {
-    await this.db.execute(sql`CREATE SEQUENCE IF NOT EXISTS outward_bill_id_seq START 1`);
+  private parseOutwardDate(val?: string | null, rowNum?: number): Date {
+    const rowPrefix = rowNum !== undefined ? `Row #${rowNum}: ` : '';
+    if (!val || !String(val).trim()) {
+      return new Date();
+    }
+    const trimmed = String(val).trim();
+    // YYYY-MM-DD or YYYY/MM/DD
+    const isoMatch = trimmed.match(/^(\d{4})[-\/](\d{1,2})[-\/](\d{1,2})(?:T.*)?$/);
+    if (isoMatch) {
+      const y = parseInt(isoMatch[1], 10);
+      const m = parseInt(isoMatch[2], 10);
+      const d = parseInt(isoMatch[3], 10);
+      if (m >= 1 && m <= 12 && d >= 1 && d <= 31) {
+        const dt = new Date(y, m - 1, d);
+        if (dt.getFullYear() === y && dt.getMonth() === m - 1 && dt.getDate() === d) {
+          return dt;
+        }
+      }
+    }
+    // DD/MM/YYYY or DD-MM-YYYY
+    const dmyMatch = trimmed.match(/^(\d{1,2})[-\/](\d{1,2})[-\/](\d{4})$/);
+    if (dmyMatch) {
+      const d = parseInt(dmyMatch[1], 10);
+      const m = parseInt(dmyMatch[2], 10);
+      const y = parseInt(dmyMatch[3], 10);
+      if (m >= 1 && m <= 12 && d >= 1 && d <= 31) {
+        const dt = new Date(y, m - 1, d);
+        if (dt.getFullYear() === y && dt.getMonth() === m - 1 && dt.getDate() === d) {
+          return dt;
+        }
+      }
+    }
+    const parsed = new Date(trimmed);
+    if (!isNaN(parsed.getTime())) {
+      return parsed;
+    }
+    throw new BadRequestException(`${rowPrefix}Invalid Outward Date "${val}". Please use DD/MM/YYYY or YYYY-MM-DD format.`);
   }
 
-  async createOutwardBill(dto: CreateOutwardBillDto, userId: string) {
-    // 1. Pre-Transaction Validations
-    if (dto.billing_unit === 'PIECE') {
-      throw new UnprocessableEntityException('BILLING_UNIT_NOT_SUPPORTED');
+  async importOutwardLots(dto: ImportOutwardLotsDto, userId: string) {
+    if (!dto.rows || dto.rows.length === 0) {
+      throw new BadRequestException('At least one outward row must be provided');
     }
 
-    const programIds = new Set<string>();
-    for (const item of dto.items) {
-      if (programIds.has(item.program_id)) {
-        throw new ConflictException('DUPLICATE_PROGRAM_IN_REQUEST');
+    // 1. Pre-transaction row format validation
+    for (let i = 0; i < dto.rows.length; i++) {
+      const row = dto.rows[i];
+      const rowNum = i + 1;
+      if (!row.lot_number || !row.lot_number.trim()) {
+        throw new BadRequestException(`Row #${rowNum}: Lot Number is required`);
       }
-      programIds.add(item.program_id);
+      this.parseOutwardDate(row.outward_date, rowNum);
 
-      if (dto.billing_unit === 'METER' && (!item.quantity_meters || item.quantity_meters <= 0)) {
-        throw new UnprocessableEntityException('MISSING_REQUIRED_QUANTITY_FOR_BILLING_UNIT');
+      const takas = Number(row.outward_takas);
+      if (!takas || isNaN(takas) || takas <= 0 || !Number.isInteger(takas)) {
+        throw new BadRequestException(`Row #${rowNum}: Outward Takas is required and must be a positive integer`);
       }
-      if (dto.billing_unit === 'KG' && (!item.quantity_kg || item.quantity_kg <= 0)) {
-        throw new UnprocessableEntityException('MISSING_REQUIRED_QUANTITY_FOR_BILLING_UNIT');
-      }
-      if (item.rate <= 0) {
-        throw new UnprocessableEntityException('INVALID_RATE');
+
+      const meters = parseFloat(row.outward_meters);
+      if (isNaN(meters) || meters <= 0) {
+        throw new BadRequestException(`Row #${rowNum}: Outward Meters is required and must be positive`);
       }
     }
 
+    const batchId = randomUUID();
+
+    // 2. Transaction execution
     return await this.db.transaction(async (tx) => {
-      let totalJobWorkAmount = 0;
-      let totalDispatchedMeters = 0;
-      const lotsFound = new Set<string>();
-      const validItemsData: any[] = [];
-      let firstLotId: string | null = null;
-      let firstItemRate = dto.items[0].rate;
+      const results: any[] = [];
 
-      // 6. FOR EACH program_id
-      for (const item of dto.items) {
-        // a. SELECT programs FOR UPDATE NOWAIT
-        const programRows = await tx.select().from(programsSchema.programs)
-          .where(eq(programsSchema.programs.id, item.program_id))
-          .for('update', { noWait: true });
+      for (let i = 0; i < dto.rows.length; i++) {
+        const row = dto.rows[i];
+        const rowNum = i + 1;
+        const lotNumTrim = row.lot_number.trim();
+        const parsedDate = this.parseOutwardDate(row.outward_date, rowNum);
+        const takas = Number(row.outward_takas);
+        const meters = parseFloat(row.outward_meters);
 
-        if (programRows.length === 0) {
-          throw new NotFoundException('Program not found');
+        // Lock child lot record
+        let lotRows: any[];
+        try {
+          lotRows = await tx
+            .select()
+            .from(inwardSchema.inward_lots)
+            .where(
+              and(
+                sql`${inwardSchema.inward_lots.parent_lot_id} IS NOT NULL`,
+                or(
+                  sql`LOWER(TRIM(${inwardSchema.inward_lots.lot_id})) = LOWER(${lotNumTrim})`,
+                  sql`LOWER(TRIM(${inwardSchema.inward_lots.lot_number})) = LOWER(${lotNumTrim})`
+                )
+              )
+            )
+            .for('update', { noWait: true });
+        } catch (err: any) {
+          if (err.code === '55P03') {
+            throw new ConflictException(`LOCK_CONTENTION: Lot "${lotNumTrim}" is currently being modified by another transaction.`);
+          }
+          throw err;
         }
-        const program = programRows[0];
 
-        // b. Assert status
-        if (program.status !== 'FINAL_INSPECTION' && program.status !== 'QC_PASSED') {
-          throw new ConflictException('PROGRAM_NOT_READY_FOR_DISPATCH');
+        if (lotRows.length === 0) {
+          throw new NotFoundException(`Row #${rowNum}: Inward Lot "${lotNumTrim}" not found or is not a valid child lot.`);
         }
 
-        // c. Check already dispatched
-        const existingItems = await tx.select().from(outwardSchema.outward_items)
-          .where(eq(outwardSchema.outward_items.program_id, item.program_id));
-        if (existingItems.length > 0) {
-          throw new ConflictException('PROGRAM_ALREADY_DISPATCHED');
-        }
-
-        // d. Assert customer
-        const lotRows = await tx.select().from(inwardSchema.inward_lots)
-          .where(eq(inwardSchema.inward_lots.id, program.lot_id!));
         const lot = lotRows[0];
-        
-        if (lot.customer_id !== dto.customer_id) {
-          throw new ConflictException('CUSTOMER_MISMATCH');
+
+        // Authoritative query: current outward totals from lot_outward_transactions
+        const [sumRes] = await tx
+          .select({
+            total_takas: sql<number>`COALESCE(SUM(${inwardSchema.lot_outward_transactions.outward_takas}), 0)::int`,
+            total_meters: sql<string>`COALESCE(SUM(${inwardSchema.lot_outward_transactions.outward_meters}), 0)::text`,
+          })
+          .from(inwardSchema.lot_outward_transactions)
+          .where(eq(inwardSchema.lot_outward_transactions.lot_id, lot.id));
+
+        const currentOutwardTakas = Number(sumRes?.total_takas || 0);
+        const currentOutwardMeters = parseFloat(sumRes?.total_meters || '0');
+
+        const receivedTakas = lot.received_takas !== null && lot.received_takas !== undefined ? Number(lot.received_takas) : 0;
+        const receivedMeters = lot.total_received_meters ? parseFloat(lot.total_received_meters) : 0;
+
+        const remainingTakas = Math.max(0, receivedTakas - currentOutwardTakas);
+        const remainingMeters = Math.max(0, receivedMeters - currentOutwardMeters);
+
+        // Validations: Takas cannot exceed remaining
+        if (takas > remainingTakas) {
+          throw new UnprocessableEntityException(
+            `Row #${rowNum}: Outward Takas (${takas}) exceeds current remaining takas (${remainingTakas}) for lot "${lot.lot_number || lot.lot_id}". Received: ${receivedTakas}, Already Outwarded: ${currentOutwardTakas}.`
+          );
         }
 
-        lotsFound.add(lot.id);
-        if (!firstLotId) firstLotId = lot.id;
-
-        // e. Assert quantity
-        if (dto.billing_unit === 'METER') {
-          if (item.quantity_meters! > parseFloat(program.assigned_shade_meters as string)) {
-            throw new UnprocessableEntityException('QUANTITY_EXCEEDS_ASSIGNED');
-          }
-        } else if (dto.billing_unit === 'KG') {
-          if (!item.quantity_kg || item.quantity_kg <= 0) {
-            throw new UnprocessableEntityException('MISSING_WEIGHT_DATA');
-          }
+        // Validations: Meters cannot exceed remaining (with 0.001 tolerance)
+        if (meters > remainingMeters + 0.001) {
+          throw new UnprocessableEntityException(
+            `Row #${rowNum}: Outward Meters (${meters.toFixed(3)}m) exceeds current remaining meters (${remainingMeters.toFixed(3)}m) for lot "${lot.lot_number || lot.lot_id}". Received: ${receivedMeters.toFixed(3)}m, Already Outwarded: ${currentOutwardMeters.toFixed(3)}m.`
+          );
         }
 
-        // 7. Calculate amounts
-        let qty = 0;
-        if (dto.billing_unit === 'METER') qty = item.quantity_meters!;
-        else if (dto.billing_unit === 'KG') qty = item.quantity_kg!;
+        // Insert into lot_outward_transactions
+        const [insertedTx] = await tx
+          .insert(inwardSchema.lot_outward_transactions)
+          .values({
+            lot_id: lot.id,
+            outward_date: parsedDate,
+            outward_takas: takas,
+            outward_meters: meters.toFixed(3),
+            challan_number: row.challan_number?.trim() || null,
+            remarks: row.remarks?.trim() || null,
+            import_batch_id: batchId,
+            created_by: userId,
+          })
+          .returning();
 
-        const amount = Math.round((qty * item.rate) * 100) / 100;
-        totalJobWorkAmount += amount;
-        if (dto.billing_unit === 'METER') {
-          totalDispatchedMeters += qty;
+        // Calculate new outward status based on takas (as verified)
+        const newTotalTakas = currentOutwardTakas + takas;
+        let newOutwardStatus = 'AVAILABLE';
+        if (newTotalTakas >= receivedTakas && receivedTakas > 0) {
+          newOutwardStatus = 'FULLY_OUTWARDED';
+        } else if (newTotalTakas > 0) {
+          newOutwardStatus = 'PARTIALLY_OUTWARDED';
         }
 
-        validItemsData.push({
-          program,
-          itemDto: item,
-          amount,
-        });
-      }
+        // Update lot's outward_status (keep status untouched)
+        await tx
+          .update(inwardSchema.inward_lots)
+          .set({
+            outward_status: newOutwardStatus,
+            updated_at: new Date(),
+          })
+          .where(eq(inwardSchema.inward_lots.id, lot.id));
 
-      // 8. Calculate bill totals and margin
-      const calculatedMarginAmount = Math.round((totalJobWorkAmount * (dto.configured_margin_percent / 100)) * 100) / 100;
-      
-      // Determine lot_id (multi-lot logic)
-      const billLotId = lotsFound.size === 1 ? firstLotId : null;
-
-      // Generate sequence
-      const seqRes = await tx.execute(sql`SELECT nextval('outward_bill_id_seq') as seq`);
-      const seq = seqRes[0].seq;
-      const dateStr = dto.dispatch_date.replace(/-/g, '');
-      const billIdStr = `OWB-${dateStr}-${String(seq).padStart(4, '0')}`;
-
-      // 9. INSERT outward_bills
-      const insertedBill = await tx.insert(outwardSchema.outward_bills).values({
-        outward_bill_id: billIdStr,
-        lot_id: billLotId,
-        customer_id: dto.customer_id,
-        dispatched_meters: totalDispatchedMeters.toString(),
-        job_work_rate: firstItemRate.toString(),
-        total_job_work_amount: totalJobWorkAmount.toString(),
-        configured_margin_percent: dto.configured_margin_percent.toString(),
-        calculated_margin_amount: calculatedMarginAmount.toString(),
-        dispatch_date: dto.dispatch_date,
-        billing_unit: dto.billing_unit,
-        created_by: userId,
-      }).returning();
-
-      const bill = insertedBill[0];
-
-      const returnedItems: any[] = [];
-
-      // 10 & 11 & 12
-      for (const vData of validItemsData) {
-        // 10. INSERT outward_items
-        const insertedItem = await tx.insert(outwardSchema.outward_items).values({
-          outward_bill_id: bill.id,
-          program_id: vData.program.id,
-          quantity_meters: (vData.itemDto.quantity_meters || 0).toString(),
-          quantity_kg: (vData.itemDto.quantity_kg || 0).toString(),
-          rate: vData.itemDto.rate.toString(),
-          amount: vData.amount.toString(),
-        }).returning();
-        returnedItems.push(insertedItem[0]);
-
-        // 11. INSERT inventory_movements
+        // Insert into inventory_movements
         await tx.insert(inventorySchema.inventory_movements).values({
-          lot_id: vData.program.lot_id, // Authoritative
-          program_id: vData.program.id,
-          movement_type: 'OUTWARD_DISPATCH',
-          quantity_meters: (vData.itemDto.quantity_meters || 0).toString(),
-          quantity_kg: (vData.itemDto.quantity_kg || 0).toString(),
-          reference_type: 'outward_bills',
-          reference_id: bill.id,
+          lot_id: lot.id,
+          piece_id: null,
+          program_id: null,
+          movement_type: 'LOT_OUTWARD',
+          quantity_meters: meters.toFixed(3),
+          quantity_kg: null,
+          reference_type: 'lot_outward_transactions',
+          reference_id: insertedTx.id,
           created_by: userId,
         });
 
-        // 12. UPDATE programs
-        const updatedProgram = await tx.update(programsSchema.programs)
-          .set({
-            status: 'DONE',
-            version: vData.program.version + 1,
-            updated_at: new Date(),
-          })
-          .where(
-            and(
-              eq(programsSchema.programs.id, vData.program.id),
-              eq(programsSchema.programs.version, vData.program.version)
-            )
-          ).returning();
-
-        if (updatedProgram.length === 0) {
-          throw new ConflictException('CONCURRENT_MODIFICATION');
-        }
-
-        // 14. Audit PROGRAM_DONE
+        // Audit log
         await this.auditService.logTx(tx, {
           userId,
-          action: 'PROGRAM_DONE',
-          entityType: 'programs',
-          entityId: vData.program.id,
-          oldData: { status: 'FINAL_INSPECTION' },
-          newData: { status: 'DONE' },
+          action: 'LOT_OUTWARD_CREATED',
+          entityType: 'lot_outward_transactions',
+          entityId: insertedTx.id,
+          newData: {
+            lot_id: lot.id,
+            lot_code: lot.lot_id,
+            lot_number: lot.lot_number,
+            outward_takas: takas,
+            outward_meters: meters.toFixed(3),
+            outward_date: parsedDate,
+            challan_number: insertedTx.challan_number,
+            outward_status: newOutwardStatus,
+          },
           result: 'SUCCESS',
         });
+
+        results.push(insertedTx);
       }
 
-      // 13. Audit OUTWARD_BILL_CREATED
-      await this.auditService.logTx(tx, {
-        userId,
-        action: 'OUTWARD_BILL_CREATED',
-        entityType: 'outward_bills',
-        entityId: bill.id,
-        newData: bill,
-        result: 'SUCCESS',
-      });
-
-      return { bill, items: returnedItems, programIds: Array.from(programIds) };
-    }).then((res) => {
-      // 15 & 16. Post Commit Events
-      this.planningGateway.emitToRoom('management', 'OUTWARD_COMPLETED', {
-        billId: res.bill.id,
-        outwardBillId: res.bill.outward_bill_id,
-        calculatedMarginAmount: res.bill.calculated_margin_amount,
-        programIds: res.programIds,
-      });
-
-      this.planningGateway.emitToRoom('planning', 'OUTWARD_COMPLETED', {
-        programIds: res.programIds,
-        newStatus: 'DONE',
-      });
-
-      return res;
-    }).catch(err => {
-      if (err.code === '55P03') throw new ConflictException('LOCK_CONTENTION');
-      throw err;
+      return {
+        success: true,
+        message: `Successfully imported ${results.length} outward transaction(s).`,
+        importedCount: results.length,
+        batchId,
+        transactions: results,
+      };
     });
   }
 
-  async getOutwardBills(queryOrLotId?: OutwardQueryDto | string, customerId?: string, dispatchDate?: string) {
-    const query: OutwardQueryDto = typeof queryOrLotId === 'string'
-      ? { lot_id: queryOrLotId, customer_id: customerId, dispatch_date: dispatchDate, all: 'true' }
-      : queryOrLotId || {};
+  async getOutwardTransactionsForLot(lotId: string) {
+    const lotRows = await this.db
+      .select({
+        id: inwardSchema.inward_lots.id,
+        lot_id: inwardSchema.inward_lots.lot_id,
+        lot_number: inwardSchema.inward_lots.lot_number,
+        received_takas: inwardSchema.inward_lots.received_takas,
+        total_received_meters: inwardSchema.inward_lots.total_received_meters,
+        outward_status: inwardSchema.inward_lots.outward_status,
+      })
+      .from(inwardSchema.inward_lots)
+      .where(eq(inwardSchema.inward_lots.id, lotId));
 
-    if (query?.all === 'true' || query?.all === true) {
-      const conditions: any[] = [];
-      if (query.lot_id) conditions.push(eq(outwardSchema.outward_bills.lot_id, query.lot_id));
-      if (query.customer_id) conditions.push(eq(outwardSchema.outward_bills.customer_id, query.customer_id));
-      if (query.dispatch_date) conditions.push(eq(outwardSchema.outward_bills.dispatch_date, query.dispatch_date));
-      const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
-      return this.db.select().from(outwardSchema.outward_bills).where(whereClause).orderBy(desc(outwardSchema.outward_bills.created_at));
+    if (lotRows.length === 0) {
+      throw new NotFoundException('Inward lot not found');
     }
 
-    const { page, pageSize, offset } = getPaginationParams(query);
-    const conditions: any[] = [];
+    const lot = lotRows[0];
 
-    if (query.lot_id) conditions.push(eq(outwardSchema.outward_bills.lot_id, query.lot_id));
-    if (query.customer_id) conditions.push(eq(outwardSchema.outward_bills.customer_id, query.customer_id));
-    if (query.dispatch_date) conditions.push(eq(outwardSchema.outward_bills.dispatch_date, query.dispatch_date));
-
-    if (query?.search && query.search.trim()) {
-      const s = `%${query.search.trim().toLowerCase()}%`;
-      conditions.push(
-        sql`(
-          LOWER(${outwardSchema.outward_bills.outward_bill_id}) LIKE ${s} OR
-          ${outwardSchema.outward_bills.customer_id} IN (
-            SELECT id FROM customers WHERE LOWER(company_name) LIKE ${s} OR LOWER(customer_code) LIKE ${s}
-          ) OR
-          ${outwardSchema.outward_bills.lot_id} IN (
-            SELECT id FROM inward_lots WHERE LOWER(lot_id) LIKE ${s} OR LOWER(COALESCE(lot_number, '')) LIKE ${s}
-          )
-        )`
-      );
-    }
-
-    const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
-
-    const [countRes] = await this.db
-      .select({ count: sql<number>`count(*)::int` })
-      .from(outwardSchema.outward_bills)
-      .where(whereClause);
-    const total = Number(countRes?.count || 0);
-
-    const rows = await this.db
+    const transactions = await this.db
       .select()
-      .from(outwardSchema.outward_bills)
-      .where(whereClause)
-      .orderBy(desc(outwardSchema.outward_bills.created_at), desc(outwardSchema.outward_bills.id))
-      .limit(pageSize)
-      .offset(offset);
+      .from(inwardSchema.lot_outward_transactions)
+      .where(eq(inwardSchema.lot_outward_transactions.lot_id, lotId))
+      .orderBy(asc(inwardSchema.lot_outward_transactions.outward_date), asc(inwardSchema.lot_outward_transactions.created_at));
 
-    return buildPaginatedResult(rows, total, page, pageSize);
-  }
+    const totalTakasOutwarded = transactions.reduce((sum, tx) => sum + tx.outward_takas, 0);
+    const totalMetersOutwarded = transactions.reduce((sum, tx) => sum + parseFloat(tx.outward_meters), 0);
 
-  async getOutwardBillById(id: string) {
-    const billRows = await this.db.select().from(outwardSchema.outward_bills).where(eq(outwardSchema.outward_bills.id, id));
-    if (billRows.length === 0) throw new NotFoundException('Outward bill not found');
-    
-    const items = await this.db.select().from(outwardSchema.outward_items).where(eq(outwardSchema.outward_items.outward_bill_id, id));
-    return { ...billRows[0], items };
+    const receivedTakas = lot.received_takas ?? 0;
+    const receivedMeters = lot.total_received_meters ? parseFloat(lot.total_received_meters) : 0;
+
+    const remainingTakas = Math.max(0, receivedTakas - totalTakasOutwarded);
+    const remainingMeters = Math.max(0, receivedMeters - totalMetersOutwarded);
+
+    return {
+      lot,
+      transactions,
+      summary: {
+        received_takas: receivedTakas,
+        received_meters: receivedMeters.toFixed(3),
+        outward_takas: totalTakasOutwarded,
+        outward_meters: totalMetersOutwarded.toFixed(3),
+        remaining_takas: remainingTakas,
+        remaining_meters: remainingMeters.toFixed(3),
+        outward_status: lot.outward_status || 'AVAILABLE',
+      },
+    };
   }
 }
+

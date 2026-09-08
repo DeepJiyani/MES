@@ -1,12 +1,13 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 "use client";
 
-import { useEffect, useState, Suspense, useCallback } from 'react';
+import { useEffect, useState, Suspense, useCallback, useMemo } from 'react';
 import { api } from '@/lib/api';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { Plus, Trash2, Layers, PackageCheck } from 'lucide-react';
 import { AddNewButton } from '@/components/ui/AddNewButton';
+import { Autocomplete } from '@/components/ui/Autocomplete';
 import { useFormStatePreservation } from '@/lib/hooks/useFormStatePreservation';
 
 interface InwardLotRow {
@@ -24,6 +25,8 @@ function NewInwardLotContent() {
   const [inwardType, setInwardType] = useState<'MATERIAL_TRANSFER' | 'SAMPLE'>('MATERIAL_TRANSFER');
   const [customerId, setCustomerId] = useState('');
   const [weaverId, setWeaverId] = useState('');
+  const [commonLotNumber, setCommonLotNumber] = useState('');
+  const [remarks, setRemarks] = useState('');
 
   const [lotRows, setLotRows] = useState<InwardLotRow[]>([
     {
@@ -48,6 +51,8 @@ function NewInwardLotContent() {
     if (restoredData.inwardType) setInwardType(restoredData.inwardType);
     if (restoredData.customerId) setCustomerId(restoredData.customerId);
     if (restoredData.weaverId) setWeaverId(restoredData.weaverId);
+    if (restoredData.commonLotNumber) setCommonLotNumber(restoredData.commonLotNumber);
+    if (restoredData.remarks) setRemarks(restoredData.remarks);
     if (restoredData.lotRows && Array.isArray(restoredData.lotRows)) setLotRows(restoredData.lotRows);
   }, []);
 
@@ -77,10 +82,41 @@ function NewInwardLotContent() {
     loadMasters();
   }, []);
 
+  // Dynamic Fabric Quality Filtering:
+  // - If Customer is selected: show GLOBAL qualities + CUSTOMER_SPECIFIC qualities belonging to the selected Customer.
+  // - If no Customer is selected: show only GLOBAL qualities.
+  // - Never show another customer's CUSTOMER_SPECIFIC qualities.
+  const filteredQualities = useMemo(() => {
+    if (!customerId) {
+      return qualities.filter((q: any) => (q.customer_scope || 'GLOBAL') === 'GLOBAL');
+    }
+    return qualities.filter((q: any) => {
+      if (q.customer_scope === 'CUSTOMER_SPECIFIC') {
+        const assignedIds = Array.isArray(q.customer_ids) ? q.customer_ids : [];
+        return assignedIds.includes(customerId);
+      }
+      return true; // GLOBAL
+    });
+  }, [qualities, customerId]);
+
+  // Clear selected quality if it is no longer valid for the selected customer
+  useEffect(() => {
+    setLotRows((prevRows) =>
+      prevRows.map((row) => {
+        if (row.quality_id && !filteredQualities.some((q: any) => q.id === row.quality_id)) {
+          return { ...row, quality_id: '' };
+        }
+        return row;
+      })
+    );
+  }, [filteredQualities]);
+
   const getCurrentFormData = () => ({
     inwardType,
     customerId,
     weaverId,
+    commonLotNumber,
+    remarks,
     lotRows,
   });
 
@@ -168,10 +204,12 @@ function NewInwardLotContent() {
         inward_type: inwardType,
         customer_id: customerId,
         weaver_id: weaverId || undefined,
+        lot_number: commonLotNumber.trim() || undefined,
+        remarks: remarks.trim() || undefined,
         lots: lotRows.map((r) => ({
           quality_id: r.quality_id,
           challan_number: r.challan_number.trim() || undefined,
-          lot_number: r.lot_number.trim() || undefined,
+          lot_number: r.lot_number.trim() || (lotRows.length === 1 && commonLotNumber.trim() ? commonLotNumber.trim() : undefined),
           total_received_meters: r.total_received_meters.trim(),
           received_kg: r.received_kg.trim() || undefined,
           received_takas: parseInt(r.received_takas, 10),
@@ -230,22 +268,20 @@ function NewInwardLotContent() {
                   <label className="block text-sm font-semibold text-slate-800">Customer *</label>
                   <AddNewButton
                     onAddNew={() => navigateToCreate('/customers/new', 'customerId', getCurrentFormData())}
-                    allowedRoles={['MILL_MASTER', 'GATE_CLERK', 'DISPATCH_BILLING']}
+                    allowedRoles={['MILL_MASTER', 'GATE_CLERK']}
                   />
                 </div>
-                <select
+                <Autocomplete
                   value={customerId}
-                  onChange={(e) => setCustomerId(e.target.value)}
-                  required
-                  className="w-full border border-slate-300 rounded px-3 py-2 text-sm bg-white text-slate-900 focus:ring-blue-500 focus:border-blue-500"
-                >
-                  <option value="">-- Select Customer --</option>
-                  {customers.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.company_name} ({c.customer_code})
-                    </option>
-                  ))}
-                </select>
+                  onChange={(val) => setCustomerId(val || '')}
+                  placeholder="-- Select Customer --"
+                  allValue=""
+                  staticOptions={customers.map((c) => ({
+                    id: c.id,
+                    label: c.company_name,
+                    subLabel: `(${c.customer_code})`,
+                  }))}
+                />
               </div>
 
               <div>
@@ -256,18 +292,48 @@ function NewInwardLotContent() {
                     allowedRoles={['MILL_MASTER', 'GATE_CLERK']}
                   />
                 </div>
-                <select
+                <Autocomplete
                   value={weaverId}
-                  onChange={(e) => setWeaverId(e.target.value)}
+                  onChange={(val) => setWeaverId(val || '')}
+                  placeholder="-- Select Weaver (Optional) --"
+                  allValue=""
+                  staticOptions={weavers.map((w) => ({
+                    id: w.id,
+                    label: w.weaver_name,
+                    subLabel: `(${w.weaver_code})`,
+                  }))}
+                />
+              </div>
+
+              {/* Manual Lot Number (Optional) */}
+              <div className="md:col-span-2">
+                <label className="block text-sm font-semibold text-slate-800 mb-1">
+                  Lot Number (Manual / Optional)
+                </label>
+                <input
+                  type="text"
+                  placeholder="Enter custom Lot Number (leave blank to auto-generate, e.g. LOT-YYYYMMDD-XXXX)"
+                  value={commonLotNumber}
+                  onChange={(e) => setCommonLotNumber(e.target.value)}
+                  className="w-full border border-slate-300 rounded px-3 py-2 text-sm bg-white text-slate-900 focus:ring-blue-500 focus:border-blue-500 font-mono"
+                />
+                <p className="text-xs text-slate-500 mt-1">
+                  If entered, this exact value will be used as the Lot Number. If left blank, a unique Lot Number will be automatically generated.
+                </p>
+              </div>
+
+              {/* Remarks (Optional) */}
+              <div className="md:col-span-2">
+                <label className="block text-sm font-semibold text-slate-800 mb-1">
+                  Remarks
+                </label>
+                <textarea
+                  rows={3}
+                  placeholder="Enter any relevant notes, production/processing details, or delivery instructions..."
+                  value={remarks}
+                  onChange={(e) => setRemarks(e.target.value)}
                   className="w-full border border-slate-300 rounded px-3 py-2 text-sm bg-white text-slate-900 focus:ring-blue-500 focus:border-blue-500"
-                >
-                  <option value="">-- Select Weaver (Optional) --</option>
-                  {weavers.map((w) => (
-                    <option key={w.id} value={w.id}>
-                      {w.weaver_name} ({w.weaver_code})
-                    </option>
-                  ))}
-                </select>
+                />
               </div>
             </div>
           </div>
@@ -322,19 +388,18 @@ function NewInwardLotContent() {
                           allowedRoles={['MILL_MASTER', 'LAB_ASSISTANT', 'GATE_CLERK']}
                         />
                       </div>
-                      <select
+                      <Autocomplete
                         value={row.quality_id}
-                        onChange={(e) => handleRowChange(idx, 'quality_id', e.target.value)}
-                        required
-                        className="w-full border border-slate-300 rounded px-2.5 py-1.5 text-xs bg-white text-slate-900 focus:ring-blue-500 focus:border-blue-500"
-                      >
-                        <option value="">Select Quality</option>
-                        {qualities.map((q) => (
-                          <option key={q.id} value={q.id}>
-                            {q.quality_name} ({q.quality_code})
-                          </option>
-                        ))}
-                      </select>
+                        onChange={(val) => handleRowChange(idx, 'quality_id', val || '')}
+                        placeholder="Select Quality"
+                        allValue=""
+                        size="sm"
+                        staticOptions={filteredQualities.map((q) => ({
+                          id: q.id,
+                          label: q.quality_name,
+                          subLabel: `(${q.quality_code})${q.customer_scope === 'CUSTOMER_SPECIFIC' ? ' [Customer Specific]' : ''}`,
+                        }))}
+                      />
                     </div>
 
                     {/* 2. Challan Number */}
@@ -354,7 +419,7 @@ function NewInwardLotContent() {
                       <label className="block text-xs font-semibold text-slate-700 mb-1">Lot Number</label>
                       <input
                         type="text"
-                        placeholder="e.g. LOT-A1"
+                        placeholder={commonLotNumber ? `Auto (${commonLotNumber})` : 'Auto if blank'}
                         value={row.lot_number}
                         onChange={(e) => handleRowChange(idx, 'lot_number', e.target.value)}
                         className="w-full border border-slate-300 rounded px-2.5 py-1.5 text-xs bg-white text-slate-900 focus:ring-blue-500 focus:border-blue-500 font-mono"

@@ -9,13 +9,15 @@ export class CompleteExecutionDto {
   @IsNumber()
   actual_speed?: number;
 
+  @IsOptional()
   @IsNumber()
   @Min(0.01)
-  input_meters: number;
+  input_meters?: number;
 
+  @IsOptional()
   @IsNumber()
   @Min(0.01)
-  output_meters: number;
+  output_meters?: number;
 
   @IsOptional()
   @IsString()
