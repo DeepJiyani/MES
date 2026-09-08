@@ -224,7 +224,7 @@ export function PermissionsSelector({
           type="text"
           value={searchQuery}
           onChange={(e) => setSearchQuery(e.target.value)}
-          placeholder="Filter permissions by module or action (e.g. View, Create, Chemical Store, Weavers)..."
+          placeholder="Filter permissions by module or action (e.g. View, Create, Inward Lots, Weavers)..."
           className="w-full pl-8 pr-8 py-1.5 text-xs bg-white text-slate-900 border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:outline-none shadow-2xs"
         />
         {searchQuery && (

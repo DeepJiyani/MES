@@ -22,12 +22,8 @@ import { ExecutionModule } from './execution/execution.module';
 import { QcModule } from './qc/qc.module';
 import { ReworkModule } from './rework/rework.module';
 import { BreakdownsModule } from './breakdowns/breakdowns.module';
-import { StoreModule } from './store/store.module';
 import { OutwardModule } from './outward/outward.module';
 import { BillingModule } from './billing/billing.module';
-import { HrModule } from './hr/hr.module';
-import { PayrollModule } from './payroll/payroll.module';
-import { ReportsModule } from './reports/reports.module';
 import { NotificationsModule } from './notifications/notifications.module';
 import { AuditModule } from './audit/audit.module';
 import { CommonModule } from './common/common.module';
@@ -62,12 +58,8 @@ import { SettingsModule } from './settings/settings.module';
     QcModule,
     ReworkModule,
     BreakdownsModule,
-    StoreModule,
     OutwardModule,
     BillingModule,
-    HrModule,
-    PayrollModule,
-    ReportsModule,
     NotificationsModule,
     AuditModule,
     CommonModule,

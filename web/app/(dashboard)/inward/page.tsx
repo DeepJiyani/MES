@@ -126,7 +126,7 @@ export default function InwardPage() {
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
         <div>
           <h1 className="text-2xl font-bold text-slate-900">Inward Lots</h1>
-          <p className="text-sm text-slate-500 mt-1">Manage incoming raw grey fabric consignments, quality lots, and physical rolls</p>
+          <p className="text-sm text-slate-500 mt-1">Manage incoming raw grey fabric consignments, quality lots, and physical takas</p>
         </div>
         {canCreate && (
           <div className="flex flex-wrap items-center gap-2">
@@ -438,7 +438,7 @@ export default function InwardPage() {
                       Outward
                     </Link>
                     <Link href={`/inward/${item.id}`} className="px-3 py-1.5 bg-blue-50 text-blue-700 hover:bg-blue-100 rounded-lg border border-blue-200 font-semibold transition inline-block">
-                      View Details & Rolls →
+                      View Details & Takas →
                     </Link>
                     {canCreate && item.status === 'UNASSIGNED' && (
                       <button

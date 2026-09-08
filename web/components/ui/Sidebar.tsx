@@ -20,10 +20,8 @@ import {
   BookOpen,
   Layers,
   Kanban,
-  PlayCircle,
   ShieldCheck,
   AlertTriangle,
-  BarChart3,
   ChevronDown,
   LucideIcon,
 } from 'lucide-react';
@@ -59,7 +57,6 @@ const NAVIGATION_ITEMS: NavGroup[] = [
     children: [
       { href: '/inward', label: 'Inward Lots', icon: Package, roles: ['MILL_MASTER', 'GATE_CLERK', 'LAB_ASSISTANT', 'PRODUCTION_PLANNER'] },
       { href: '/inward/sample', label: 'Inward Sample', icon: FlaskConical, roles: ['MILL_MASTER', 'GATE_CLERK', 'LAB_ASSISTANT', 'PRODUCTION_PLANNER'] },
-      { href: '/store', label: 'Chemical Store', icon: Database, roles: ['MILL_MASTER', 'GATE_CLERK', 'MACHINE_OPERATOR', 'PRODUCTION_PLANNER', 'LAB_ASSISTANT'] },
     ],
   },
 
@@ -80,7 +77,6 @@ const NAVIGATION_ITEMS: NavGroup[] = [
     children: [
       { href: '/programs', label: 'Programs', icon: Layers, roles: ['MILL_MASTER', 'PRODUCTION_PLANNER', 'LAB_ASSISTANT', 'GATE_CLERK', 'MACHINE_OPERATOR'] },
       { href: '/planning', label: 'Planning / Kanban', icon: Kanban, roles: ['MILL_MASTER', 'PRODUCTION_PLANNER', 'LAB_ASSISTANT', 'MACHINE_OPERATOR'] },
-      { href: '/execution', label: 'Execution Workstation', icon: PlayCircle, roles: ['MILL_MASTER', 'MACHINE_OPERATOR', 'PRODUCTION_PLANNER', 'LAB_ASSISTANT'] },
     ],
   },
 
@@ -92,25 +88,7 @@ const NAVIGATION_ITEMS: NavGroup[] = [
     roles: ['MILL_MASTER', 'PRODUCTION_PLANNER', 'MACHINE_OPERATOR'],
   },
 
-  // 6. HR & PAYROLL
-  {
-    label: 'HR & Payroll',
-    icon: Users,
-    children: [
-      { href: '/hr', label: 'Employees & Attendance', icon: Users, roles: ['MILL_MASTER', 'HR_ADMIN'] },
-      { href: '/payroll', label: 'Payroll', icon: Database, roles: ['MILL_MASTER', 'HR_ADMIN'] },
-    ],
-  },
-
-  // 7. REPORTS
-  {
-    href: '/reports',
-    label: 'Reports & P&L',
-    icon: BarChart3,
-    roles: ['MILL_MASTER'],
-  },
-
-  // 8. MASTERS
+  // 6. MASTERS
   {
     label: 'Masters',
     icon: Database,
@@ -125,7 +103,7 @@ const NAVIGATION_ITEMS: NavGroup[] = [
     ],
   },
 
-  // 9. ADMINISTRATION
+  // 7. ADMINISTRATION
   {
     label: 'Administration',
     icon: Settings,
@@ -139,18 +117,13 @@ const ROUTE_PERMISSIONS: Record<string, string[]> = {
   '/dashboard': ['dashboard:read'],
   '/inward': ['inward:read', 'inwarding:read'],
   '/inward/sample': ['inward:read', 'inwarding:read', 'sample:read'],
-  '/store': ['store:read', 'chemicals:read'],
   '/lab': ['lab:read'],
   '/recipes': ['recipes:read', 'lab:read'],
   '/qc': ['qc:read'],
   '/programs': ['programs:read'],
   '/planning': ['planning:read', 'kanban:read'],
-  '/execution': ['execution:read'],
   '/breakdowns': ['breakdowns:read'],
   '/outward': ['outward:read', 'inward:read'],
-  '/hr': ['hr:read'],
-  '/payroll': ['payroll:read', 'hr:read'],
-  '/reports': ['reports:read'],
   '/customers': ['customers:read', 'masters:read'],
   '/weavers': ['weavers:read', 'masters:read'],
   '/qualities': ['qualities:read', 'masters:read'],

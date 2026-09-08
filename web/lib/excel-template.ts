@@ -93,7 +93,7 @@ export function generateInwardExcelTemplate() {
     {
       'Field Name': 'Received Takas',
       'Required?': 'YES',
-      'Description': 'Number of physical rolls / takas (integer >= 1). Generates that exact number of individual physical rolls.',
+      'Description': 'Number of physical takas (integer >= 1). Generates that exact number of individual physical takas.',
     },
     {
       'Field Name': 'Description',
@@ -168,7 +168,7 @@ export function generateOutwardExcelTemplate(defaultLotNumber?: string) {
     {
       'Field Name': 'Outward Takas',
       'Required?': 'YES',
-      'Description': 'Number of physical takas/rolls being outwarded (positive integer >= 1). Must not exceed current remaining takas.',
+      'Description': 'Number of physical takas being outwarded (positive integer >= 1). Must not exceed current remaining takas.',
     },
     {
       'Field Name': 'Outward Meters',

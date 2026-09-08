@@ -44,8 +44,6 @@ const BASELINE_PERMISSIONS = [
   { code: 'execution:execute', module: 'execution', action: 'execute', description: 'Start/complete step execution' },
   { code: 'billing:read', module: 'billing', action: 'read', description: 'View outward bills' },
   { code: 'billing:create', module: 'billing', action: 'create', description: 'Create outward bills' },
-  { code: 'hr:read', module: 'hr', action: 'read', description: 'View HR records' },
-  { code: 'hr:manage', module: 'hr', action: 'manage', description: 'Manage HR and payroll' },
   { code: 'users:manage', module: 'users', action: 'manage', description: 'Manage user accounts and roles' },
   { code: 'qc:create', module: 'qc', action: 'create', description: 'Record QC inspection result' },
   { code: 'qc:release', module: 'qc', action: 'release', description: 'Release a QC hold (MILL_MASTER only)' },
@@ -53,8 +51,6 @@ const BASELINE_PERMISSIONS = [
   { code: 'rework:approve', module: 'rework', action: 'approve', description: 'Approve/reject rework (MILL_MASTER only)' },
   { code: 'breakdowns:create', module: 'breakdowns', action: 'create', description: 'Report a machine breakdown' },
   { code: 'breakdowns:manage', module: 'breakdowns', action: 'manage', description: 'Reroute and resolve breakdowns' },
-  { code: 'chemicals:request', module: 'chemicals', action: 'request', description: 'Create a chemical requisition' },
-  { code: 'chemicals:fulfill', module: 'chemicals', action: 'fulfill', description: 'Issue/fulfill a chemical requisition' },
 ];
 
 const ROLE_PERMISSIONS_MAP: Record<string, string[]> = {
@@ -65,16 +61,15 @@ const ROLE_PERMISSIONS_MAP: Record<string, string[]> = {
     'kanban:read', 'kanban:manage',
     'execution:read', 'execution:execute',
     'billing:read', 'billing:create',
-    'hr:read', 'hr:manage',
     'users:manage',
     'qc:create', 'qc:release', 'rework:create', 'rework:approve',
-    'breakdowns:create', 'breakdowns:manage', 'chemicals:request', 'chemicals:fulfill',
+    'breakdowns:create', 'breakdowns:manage',
   ],
-  GATE_CLERK: ['masters:read', 'masters:create', 'inwarding:read', 'inwarding:create', 'lab:read', 'billing:read', 'chemicals:fulfill'],
+  GATE_CLERK: ['masters:read', 'masters:create', 'inwarding:read', 'inwarding:create', 'lab:read', 'billing:read'],
   LAB_ASSISTANT: ['masters:read', 'lab:read', 'lab:create', 'kanban:read', 'execution:read', 'rework:create'],
   PRODUCTION_PLANNER: ['masters:read', 'lab:read', 'kanban:read', 'kanban:manage', 'execution:read', 'billing:read', 'qc:create', 'rework:create', 'breakdowns:manage'],
-  MACHINE_OPERATOR: ['lab:read', 'execution:read', 'execution:execute', 'breakdowns:create', 'chemicals:request'],
-  HR_ADMIN: ['masters:read', 'billing:read', 'hr:read', 'hr:manage'],
+  MACHINE_OPERATOR: ['lab:read', 'execution:read', 'execution:execute', 'breakdowns:create'],
+  HR_ADMIN: [],
 };
 
 async function resetAndSeed() {

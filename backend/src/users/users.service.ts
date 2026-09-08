@@ -64,12 +64,7 @@ export const SYSTEM_PERMISSIONS = [
   { code: 'inward:delete', module: 'Inward Lots', action: 'Delete', description: 'Delete inward lots or pieces' },
   { code: 'inward:shade_split', module: 'Inward Lots', action: 'Shade Split', description: 'Perform shade splitting on rolls' },
 
-  // 9. Chemical Store
-  { code: 'store:read', module: 'Chemical Store', action: 'View', description: 'View chemical inventory and requisitions' },
-  { code: 'store:request', module: 'Chemical Store', action: 'Request', description: 'Create chemical requisition requests' },
-  { code: 'store:fulfill', module: 'Chemical Store', action: 'Fulfill', description: 'Issue and dispense requested chemicals' },
-
-  // 10. Lab Trials
+  // 9. Lab Trials
   { code: 'lab:read', module: 'Lab Trials', action: 'View', description: 'View lab process trials' },
   { code: 'lab:create', module: 'Lab Trials', action: 'Create', description: 'Create new lab process trials' },
   { code: 'lab:update', module: 'Lab Trials', action: 'Edit', description: 'Edit lab trial step recipes' },
@@ -77,56 +72,47 @@ export const SYSTEM_PERMISSIONS = [
   { code: 'lab:approve', module: 'Lab Trials', action: 'Approve', description: 'Approve trial into master recipe' },
   { code: 'lab:delete', module: 'Lab Trials', action: 'Delete', description: 'Delete unapproved lab trials' },
 
-  // 11. Master Recipes
+  // 10. Master Recipes
   { code: 'recipes:read', module: 'Master Recipes', action: 'View', description: 'View approved master recipes' },
   { code: 'recipes:create', module: 'Master Recipes', action: 'Create / Duplicate', description: 'Create or duplicate recipes' },
   { code: 'recipes:update', module: 'Master Recipes', action: 'Edit', description: 'Update recipe parameters and status' },
   { code: 'recipes:delete', module: 'Master Recipes', action: 'Delete', description: 'Deactivate master recipes' },
 
-  // 12. Quality Control (QC)
+  // 11. Quality Control (QC)
   { code: 'qc:read', module: 'Quality Control', action: 'View', description: 'View QC inspection records' },
   { code: 'qc:create', module: 'Quality Control', action: 'Perform QC', description: 'Record inspection and defect points' },
   { code: 'qc:release', module: 'Quality Control', action: 'Release Hold', description: 'Release quality hold / quarantine' },
 
-  // 13. Programs
+  // 12. Programs
   { code: 'programs:read', module: 'Programs', action: 'View', description: 'View production programs' },
   { code: 'programs:create', module: 'Programs', action: 'Create', description: 'Generate production programs from shade splits' },
   { code: 'programs:update', module: 'Programs', action: 'Edit', description: 'Update program settings and roll allocations' },
   { code: 'programs:delete', module: 'Programs', action: 'Delete', description: 'Delete draft or unstarted programs' },
   { code: 'programs:history', module: 'Programs', action: 'View History', description: 'Inspect full execution audit timeline' },
 
-  // 14. Planning / Kanban
+  // 13. Planning / Kanban
   { code: 'planning:read', module: 'Planning / Kanban', action: 'View', description: 'View visual Kanban schedule board' },
   { code: 'planning:allocate', module: 'Planning / Kanban', action: 'Allocate Machine', description: 'Allocate/deallocate programs to machines' },
   { code: 'planning:reroute', module: 'Planning / Kanban', action: 'Reroute', description: 'Reroute steps during breakdown or conflict' },
 
-  // 15. Execution Workstation
-  { code: 'execution:read', module: 'Execution Workstation', action: 'View', description: 'View assigned machine workstation' },
-  { code: 'execution:start', module: 'Execution Workstation', action: 'Start Process', description: 'Start process step execution on machine' },
-  { code: 'execution:complete', module: 'Execution Workstation', action: 'Complete Process', description: 'Complete step and record parameters' },
+  // 14. Production Execution
+  { code: 'execution:read', module: 'Production Execution', action: 'View', description: 'View production execution' },
+  { code: 'execution:start', module: 'Production Execution', action: 'Start Process', description: 'Start process step execution on machine' },
+  { code: 'execution:complete', module: 'Production Execution', action: 'Complete Process', description: 'Complete step and record parameters' },
 
-  // 16. Breakdowns & Maintenance
+  // 15. Breakdowns & Maintenance
   { code: 'breakdowns:read', module: 'Breakdowns', action: 'View', description: 'View breakdown logs and maintenance alerts' },
   { code: 'breakdowns:create', module: 'Breakdowns', action: 'Report Breakdown', description: 'Flag a machine as broken down' },
   { code: 'breakdowns:manage', module: 'Breakdowns', action: 'Resolve & Reroute', description: 'Resolve breakdown and reroute workload' },
 
-  // 17. Outward
+  // 16. Outward
   { code: 'outward:read', module: 'Outward', action: 'View', description: 'View outward lots and transactions' },
   { code: 'outward:create', module: 'Outward', action: 'Create Outward', description: 'Record outward lot transactions' },
   { code: 'outward:update', module: 'Outward', action: 'Edit', description: 'Update outward records' },
 
-  // 18. HR & Payroll
-  { code: 'hr:read', module: 'HR & Payroll', action: 'View HR', description: 'View employee profiles and attendance' },
-  { code: 'hr:manage', module: 'HR & Payroll', action: 'Manage HR', description: 'Manage employee shifts, attendance and records' },
-  { code: 'payroll:read', module: 'HR & Payroll', action: 'View Payroll', description: 'View payroll calculation records' },
-  { code: 'payroll:manage', module: 'HR & Payroll', action: 'Process Payroll', description: 'Calculate and finalize monthly payroll' },
-
-  // 19. Administration
+  // 17. Administration
   { code: 'users:read', module: 'Administration', action: 'View Users', description: 'View user accounts and role assignments' },
   { code: 'users:manage', module: 'Administration', action: 'Manage Users', description: 'Create/edit users and customize permissions' },
-
-  // 20. Reports
-  { code: 'reports:read', module: 'Reports', action: 'View Reports', description: 'Access operational, production and financial reports' },
 ];
 
 export const BASELINE_ROLE_PERMISSIONS: Record<string, string[]> = {
@@ -139,7 +125,6 @@ export const BASELINE_ROLE_PERMISSIONS: Record<string, string[]> = {
     'chemicals:read', 'chemicals:create', 'chemicals:update', 'chemicals:delete',
     'processes:read', 'processes:create', 'processes:update', 'processes:delete',
     'inward:read', 'inward:create', 'inward:update', 'inward:delete', 'inward:shade_split',
-    'store:read', 'store:request', 'store:fulfill',
     'lab:read', 'lab:create', 'lab:update', 'lab:submit', 'lab:approve', 'lab:delete',
     'recipes:read', 'recipes:create', 'recipes:update', 'recipes:delete',
     'qc:read', 'qc:create', 'qc:release',
@@ -148,31 +133,27 @@ export const BASELINE_ROLE_PERMISSIONS: Record<string, string[]> = {
     'execution:read', 'execution:start', 'execution:complete',
     'breakdowns:read', 'breakdowns:create', 'breakdowns:manage',
     'outward:read', 'outward:create', 'outward:update',
-    'hr:read', 'hr:manage', 'payroll:read', 'payroll:manage',
-    'users:read', 'users:manage', 'reports:read',
+    'users:read', 'users:manage',
     // legacy codes
     'masters:read', 'masters:create', 'masters:update', 'masters:delete',
     'inwarding:read', 'inwarding:create', 'kanban:read', 'kanban:manage',
     'execution:execute', 'billing:read', 'billing:create', 'rework:create', 'rework:approve',
-    'chemicals:request', 'chemicals:fulfill',
   ],
   GATE_CLERK: [
     'customers:read', 'customers:create', 'customers:update',
     'weavers:read', 'weavers:create', 'weavers:update',
     'qualities:read', 'colors:read', 'machines:read', 'chemicals:read', 'processes:read',
     'inward:read', 'inward:create', 'inward:update', 'inward:shade_split',
-    'store:read', 'store:fulfill',
     'outward:read', 'outward:create',
     'programs:read',
     // legacy codes
-    'masters:read', 'masters:create', 'inwarding:read', 'inwarding:create', 'billing:read', 'chemicals:fulfill',
+    'masters:read', 'masters:create', 'inwarding:read', 'inwarding:create', 'billing:read',
   ],
   LAB_ASSISTANT: [
     'lab:read', 'lab:create', 'lab:update', 'lab:submit',
     'recipes:read', 'recipes:create',
     'qualities:read', 'colors:read', 'chemicals:read', 'processes:read', 'machines:read',
     'inward:read', 'programs:read', 'planning:read', 'execution:read', 'qc:read',
-    'store:read', 'store:request',
     // legacy codes
     'masters:read', 'lab:read', 'lab:create', 'kanban:read', 'execution:read', 'rework:create',
   ],
@@ -184,7 +165,7 @@ export const BASELINE_ROLE_PERMISSIONS: Record<string, string[]> = {
     'lab:read', 'recipes:read', 'qc:read', 'qc:create',
     'breakdowns:read', 'breakdowns:manage',
     'customers:read', 'weavers:read', 'qualities:read', 'colors:read', 'chemicals:read', 'processes:read',
-    'execution:read', 'store:read', 'store:request', 'outward:read',
+    'execution:read', 'outward:read',
     // legacy codes
     'masters:read', 'lab:read', 'kanban:read', 'kanban:manage', 'execution:read', 'billing:read', 'qc:create', 'rework:create', 'breakdowns:manage',
   ],
@@ -192,17 +173,11 @@ export const BASELINE_ROLE_PERMISSIONS: Record<string, string[]> = {
     'execution:read', 'execution:start', 'execution:complete',
     'recipes:read', 'programs:read', 'planning:read',
     'breakdowns:read', 'breakdowns:create',
-    'store:read', 'store:request', 'qc:read',
+    'qc:read',
     // legacy codes
-    'lab:read', 'execution:read', 'execution:execute', 'breakdowns:create', 'chemicals:request',
+    'lab:read', 'execution:read', 'execution:execute', 'breakdowns:create',
   ],
-  HR_ADMIN: [
-    'hr:read', 'hr:manage',
-    'payroll:read', 'payroll:manage',
-    'customers:read', 'weavers:read', 'outward:read',
-    // legacy codes
-    'masters:read', 'billing:read', 'hr:read', 'hr:manage',
-  ],
+  HR_ADMIN: [],
 };
 
 @Injectable()

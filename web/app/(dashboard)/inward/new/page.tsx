@@ -236,7 +236,7 @@ function NewInwardLotContent() {
         <div>
           <h1 className="text-2xl font-bold text-slate-900">New Inward Lot</h1>
           <p className="text-sm text-slate-500 mt-1">
-            Register physical grey fabric stock arrival from Customer & Weaver with whole physical rolls auto-created per taka.
+            Register physical grey fabric stock arrival from Customer & Weaver with physical takas auto-created.
           </p>
         </div>
         <Link href="/inward" className="text-sm text-slate-600 hover:text-slate-900 font-medium">
@@ -487,7 +487,7 @@ function NewInwardLotContent() {
               className="px-6 py-2 bg-blue-600 text-white rounded hover:bg-blue-700 transition font-medium text-sm disabled:opacity-50 disabled:cursor-not-allowed shadow-sm cursor-pointer"
             >
               {submitting
-                ? 'Creating Inward Receipt & Rolls...'
+                ? 'Creating Inward Receipt & Takas...'
                 : `Create Inward Receipt (${lotRows.length} Quality Lot${lotRows.length > 1 ? 's' : ''})`}
             </button>
           </div>

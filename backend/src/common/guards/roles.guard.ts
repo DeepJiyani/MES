@@ -37,7 +37,7 @@ export function getRequiredPermissionsForRequest(method: string, url: string): s
   if (cleanUrl.match(/\/planning\/reroute$/i)) return ['planning:reroute', 'breakdowns:manage'];
   if (cleanUrl.match(/\/planning(\/kanban)?$/i)) return ['planning:read', 'kanban:read'];
 
-  // 4. Execution Workstation
+  // 4. Production Execution
   if (cleanUrl.match(/\/executions\/[^\/]+\/(start|resume)$/i)) return ['execution:start', 'execution:execute'];
   if (cleanUrl.match(/\/executions\/[^\/]+\/complete$/i)) return ['execution:complete', 'execution:execute'];
   if (cleanUrl.match(/\/executions(\/[^\/]+)?$/i)) {
@@ -84,12 +84,7 @@ export function getRequiredPermissionsForRequest(method: string, url: string): s
     if (m === 'DELETE') return ['inward:delete'];
   }
 
-  // 9. Store & Chemicals Requisitions
-  if (cleanUrl.match(/\/store\/fulfill$/i)) return ['store:fulfill', 'chemicals:fulfill'];
-  if (cleanUrl.match(/\/store\/requisitions$/i)) return ['store:request', 'chemicals:request'];
-  if (cleanUrl.match(/\/store(\/[^\/]+)?$/i)) return ['store:read', 'chemicals:read'];
-
-  // 10. Masters - Customers
+  // 9. Masters - Customers
   if (cleanUrl.match(/\/customers(\/[^\/]+)?$/i)) {
     if (m === 'GET') return ['customers:read', 'masters:read'];
     if (m === 'POST') return ['customers:create', 'masters:create'];
@@ -152,24 +147,11 @@ export function getRequiredPermissionsForRequest(method: string, url: string): s
     if (m === 'PUT' || m === 'PATCH') return ['outward:update'];
   }
 
-  // 18. HR & Payroll
-  if (cleanUrl.match(/\/hr(\/[^\/]+)?$/i)) {
-    if (m === 'GET') return ['hr:read'];
-    if (m === 'POST' || m === 'PUT' || m === 'PATCH' || m === 'DELETE') return ['hr:manage'];
-  }
-  if (cleanUrl.match(/\/payroll(\/[^\/]+)?$/i)) {
-    if (m === 'GET') return ['payroll:read', 'hr:read'];
-    if (m === 'POST' || m === 'PUT' || m === 'PATCH' || m === 'DELETE') return ['payroll:manage', 'hr:manage'];
-  }
-
-  // 19. Users
+  // 17. Users
   if (cleanUrl.match(/\/users(\/[^\/]+)?$/i)) {
     if (m === 'GET') return ['users:read'];
     if (m === 'POST' || m === 'PUT' || m === 'PATCH' || m === 'DELETE') return ['users:manage'];
   }
-
-  // 20. Reports
-  if (cleanUrl.match(/\/reports(\/[^\/]+)?$/i)) return ['reports:read'];
 
   return [];
 }

@@ -29,6 +29,24 @@ export interface ProcessDetailsModalProps {
   paramCatalog?: Record<string, { name: string; unit: string }>;
 }
 
+function formatStepQuantity(step?: any): string {
+  if (!step) return 'N/A';
+  const val =
+    step.program?.assigned_shade_meters ||
+    step.assigned_shade_meters ||
+    step.program?.meters_used ||
+    step.meters_used;
+  if (val && val !== 'N/A') {
+    const num = parseFloat(val);
+    return !isNaN(num) ? `${num.toLocaleString(undefined, { minimumFractionDigits: 1 })} m` : `${val} m`;
+  }
+  const rolls = step.program?.number_of_rolls || step.number_of_rolls;
+  if (rolls) {
+    return `${rolls} Takas`;
+  }
+  return 'N/A';
+}
+
 export function ProcessDetailsModal({
   step: selectedDetailStep,
   onClose,
@@ -501,11 +519,7 @@ export function ProcessDetailsModal({
                 <div>
                   <span className="text-[10px] text-slate-400 block font-semibold uppercase">Assigned Quantity</span>
                   <span className="font-bold text-blue-700 font-mono text-sm">
-                    {selectedDetailStep.program?.assigned_shade_meters ||
-                      selectedDetailStep.assigned_shade_meters ||
-                      selectedDetailStep.meters_used ||
-                      'N/A'}{' '}
-                    m
+                    {formatStepQuantity(selectedDetailStep)}
                   </span>
                 </div>
                 <div>
@@ -908,10 +922,7 @@ export function ProcessDetailsModal({
             <div>
               <span className="text-[10px] text-slate-500 uppercase block">Quantity</span>
               <span className="font-bold font-mono">
-                {selectedDetailStep.program?.assigned_shade_meters ||
-                  selectedDetailStep.assigned_shade_meters ||
-                  'N/A'}{' '}
-                m
+                {formatStepQuantity(selectedDetailStep)}
               </span>
             </div>
             <div>

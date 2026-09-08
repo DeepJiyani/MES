@@ -21,7 +21,7 @@ export class OutwardController {
   }
 
   @Get('lot-transactions/:lotId')
-  @Roles('MILL_MASTER', 'GATE_CLERK', 'PRODUCTION_PLANNER', 'LAB_ASSISTANT', 'MACHINE_OPERATOR', 'HR_ADMIN')
+  @Roles('MILL_MASTER', 'GATE_CLERK', 'PRODUCTION_PLANNER', 'LAB_ASSISTANT', 'MACHINE_OPERATOR')
   async getOutwardTransactionsForLot(@Param('lotId') lotId: string) {
     return this.outwardService.getOutwardTransactionsForLot(lotId);
   }

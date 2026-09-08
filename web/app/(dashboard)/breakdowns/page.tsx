@@ -26,6 +26,19 @@ interface KanbanData {
   }>;
 }
 
+function formatProgramQuantity(program?: any): string {
+  if (!program) return 'N/A';
+  const val = program.assigned_shade_meters || program.meters_used;
+  if (val && val !== 'N/A') {
+    const num = parseFloat(val);
+    return !isNaN(num) ? `${num.toLocaleString(undefined, { minimumFractionDigits: 1 })} m` : `${val} m`;
+  }
+  if (program.number_of_rolls) {
+    return `${program.number_of_rolls} Takas`;
+  }
+  return 'N/A';
+}
+
 function BreakdownsContent() {
   const { user } = useAuth();
   const [board, setBoard] = useState<KanbanData>({ pendingQueue: [], machines: [] });
@@ -403,7 +416,7 @@ function BreakdownsContent() {
                           <div className="bg-amber-50 border border-amber-200 rounded p-3 text-xs text-amber-900 space-y-1">
                             <div className="font-bold text-gray-900">Paused Program: {m.activeExecution.program.program_id}</div>
                             <div>Process: {m.activeExecution.process.process_name}</div>
-                            <div>Assigned Meters: {m.activeExecution.program.assigned_shade_meters} m</div>
+                            <div>Assigned Quantity: {formatProgramQuantity(m.activeExecution.program)}</div>
                             <div className="font-semibold text-red-700 mt-1">Execution Status: {m.activeExecution.execution.status}</div>
                           </div>
                         ) : (

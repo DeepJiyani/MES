@@ -22,13 +22,13 @@ export class ProcesssController {
   }
 
   @Get()
-  @Roles('MILL_MASTER', 'GATE_CLERK', 'LAB_ASSISTANT', 'PRODUCTION_PLANNER', 'HR_ADMIN')
+  @Roles('MILL_MASTER', 'GATE_CLERK', 'LAB_ASSISTANT', 'PRODUCTION_PLANNER')
   findAll(@Query() query: PaginationQueryDto) {
     return this.service.findAll(query);
   }
 
   @Get(['sub-processes', 'subprocesses'])
-  @Roles('MILL_MASTER', 'GATE_CLERK', 'LAB_ASSISTANT', 'PRODUCTION_PLANNER', 'HR_ADMIN')
+  @Roles('MILL_MASTER', 'GATE_CLERK', 'LAB_ASSISTANT', 'PRODUCTION_PLANNER')
   findAllSubProcesses(@Query() query: PaginationQueryDto) {
     return this.service.findAllSubProcesses(query);
   }
@@ -40,7 +40,7 @@ export class ProcesssController {
   }
 
   @Get(['parameter-catalog', 'technical-parameters'])
-  @Roles('MILL_MASTER', 'GATE_CLERK', 'LAB_ASSISTANT', 'PRODUCTION_PLANNER', 'HR_ADMIN')
+  @Roles('MILL_MASTER', 'GATE_CLERK', 'LAB_ASSISTANT', 'PRODUCTION_PLANNER')
   getParameterCatalog() {
     return this.service.getParameterCatalog();
   }
@@ -53,7 +53,7 @@ export class ProcesssController {
 
 
   @Get(':id')
-  @Roles('MILL_MASTER', 'GATE_CLERK', 'LAB_ASSISTANT', 'PRODUCTION_PLANNER', 'HR_ADMIN')
+  @Roles('MILL_MASTER', 'GATE_CLERK', 'LAB_ASSISTANT', 'PRODUCTION_PLANNER')
   findOne(@Param('id') id: string) {
     return this.service.findOne(id);
   }

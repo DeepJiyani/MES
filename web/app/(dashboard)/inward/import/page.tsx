@@ -406,7 +406,7 @@ export default function InwardExcelImportPage() {
       // 5. Validate Received Takas (Required, int >= 1)
       let validTakas: number | undefined;
       if (!rawTakas) {
-        errors.push('Received Takas (rolls) is required');
+        errors.push('Received Takas is required');
       } else {
         const t = parseInt(rawTakas, 10);
         if (isNaN(t) || t < 1 || !Number.isInteger(parseFloat(rawTakas))) {
@@ -987,7 +987,7 @@ export default function InwardExcelImportPage() {
             <h1 className="text-2xl font-bold text-slate-900">Bulk Import Inward Lots</h1>
           </div>
           <p className="text-sm text-slate-500 mt-1">
-            Upload Excel (.xlsx / .xls) with multiple fabric lots. Physical rolls and inventory receipts are generated automatically.
+            Upload Excel (.xlsx / .xls) with multiple fabric lots. Physical takas and inventory receipts are generated automatically.
           </p>
         </div>
 
@@ -1028,7 +1028,7 @@ export default function InwardExcelImportPage() {
               <p className="text-xl font-bold text-blue-700 font-mono mt-0.5">{importResult.receiptsCount}</p>
             </div>
             <div className="bg-white p-3 rounded-lg border border-emerald-100 shadow-xs">
-              <span className="text-xs uppercase font-bold text-slate-500">Physical Rolls Auto-Generated</span>
+              <span className="text-xs uppercase font-bold text-slate-500">Physical Takas Auto-Generated</span>
               <p className="text-xl font-bold text-emerald-700 font-mono mt-0.5">{importResult.rollsCount}</p>
             </div>
           </div>

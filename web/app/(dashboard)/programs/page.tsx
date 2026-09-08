@@ -89,7 +89,7 @@ export default function ProgramsPage() {
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold text-slate-900">Production Programs</h1>
-          <p className="text-sm text-slate-500 mt-1">Track fabric production programs, allocated whole rolls/meters, and step routes</p>
+          <p className="text-sm text-slate-500 mt-1">Track fabric production programs, allocated takas/meters, and step routes</p>
         </div>
         <div className="flex flex-wrap items-center gap-3 w-full sm:w-auto">
           {canManage && (
@@ -143,7 +143,7 @@ export default function ProgramsPage() {
           <thead>
             <tr className="bg-slate-100 border-b">
               <th className="p-4 font-medium text-slate-700">Program ID</th>
-              <th className="p-4 font-medium text-slate-700">Rolls / Quantity</th>
+              <th className="p-4 font-medium text-slate-700">Takas / Quantity</th>
               <th className="p-4 font-medium text-slate-700">Expected Completion</th>
               <th className="p-4 font-medium text-slate-700">Status</th>
               <th className="p-4 font-medium text-slate-700 text-right">Actions</th>
@@ -175,7 +175,7 @@ export default function ProgramsPage() {
                     <td className="p-4 font-semibold text-slate-900">
                       <div className="flex flex-col">
                         {program.number_of_rolls && (
-                          <span className="text-blue-700 font-bold">{program.number_of_rolls} Rolls</span>
+                          <span className="text-blue-700 font-bold">{program.number_of_rolls} Takas</span>
                         )}
                         <span className="text-xs text-slate-600 font-mono">
                           {program.meters_used

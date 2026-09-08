@@ -130,7 +130,7 @@ export function ProgramPrintDocument({ program }: ProgramPrintDocumentProps) {
                   : 'N/A'}
                 {program.number_of_rolls && (
                   <span className="text-slate-500 font-normal ml-1">
-                    ({program.number_of_rolls} Rolls/Takas)
+                    ({program.number_of_rolls} Takas)
                   </span>
                 )}
               </span>
@@ -200,12 +200,12 @@ export function ProgramPrintDocument({ program }: ProgramPrintDocumentProps) {
           <div className="mb-5 print-avoid-break">
             <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700 mb-2 flex items-center gap-1.5">
               <Layers className="w-3.5 h-3.5 text-blue-600" />
-              Assigned Rolls ({program.rolls.length})
+              Assigned Takas ({program.rolls.length})
             </h4>
             <table className="min-w-full text-xs border border-slate-300 divide-y divide-slate-200">
               <thead className="bg-slate-100 text-slate-700 text-[10px] uppercase font-semibold">
                 <tr>
-                  <th className="px-2 py-1 text-left">Roll #</th>
+                  <th className="px-2 py-1 text-left">Taka #</th>
                   <th className="px-2 py-1 text-left">Barcode / Identification</th>
                   <th className="px-2 py-1 text-right">Net Weight</th>
                 </tr>
@@ -213,7 +213,7 @@ export function ProgramPrintDocument({ program }: ProgramPrintDocumentProps) {
               <tbody className="divide-y divide-slate-200 bg-white font-mono">
                 {program.rolls.map((roll: any) => (
                   <tr key={roll.id}>
-                    <td className="px-2 py-1 font-bold text-slate-900">Roll #{roll.piece_number}</td>
+                    <td className="px-2 py-1 font-bold text-slate-900">Taka #{roll.piece_number}</td>
                     <td className="px-2 py-1 text-slate-600">{roll.barcode}</td>
                     <td className="px-2 py-1 text-right font-bold text-slate-800">
                       {roll.net_weight_kg ? `${parseFloat(roll.net_weight_kg).toFixed(2)} kg` : '—'}

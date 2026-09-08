@@ -33,6 +33,19 @@ import {
   Settings,
 } from 'lucide-react';
 
+function formatProgramQuantity(program?: any): string {
+  if (!program) return 'N/A';
+  const val = program.assigned_shade_meters || program.meters_used;
+  if (val && val !== 'N/A') {
+    const num = parseFloat(val);
+    return !isNaN(num) ? `${num.toLocaleString(undefined, { minimumFractionDigits: 1 })} m` : `${val} m`;
+  }
+  if (program.number_of_rolls) {
+    return `${program.number_of_rolls} Takas`;
+  }
+  return 'N/A';
+}
+
 export default function PlanningKanbanPage() {
   const { user } = useAuth();
   const [board, setBoard] = useState<{ pendingQueue: any[]; machines: any[]; processes: any[] }>({
@@ -907,7 +920,7 @@ export default function PlanningKanbanPage() {
 
                                 <div className="pt-2 flex items-center justify-between border-t border-slate-100">
                                   <span className="text-xs font-bold text-blue-700 font-mono">
-                                    {item.program.assigned_shade_meters} m
+                                    {formatProgramQuantity(item.program)}
                                   </span>
                                   <button
                                     type="button"
@@ -1069,7 +1082,7 @@ export default function PlanningKanbanPage() {
                                         <div>
                                           <span className="font-semibold text-slate-700">Quantity:</span>{' '}
                                           <strong className="font-mono text-blue-700">
-                                            {m.activeExecution.program?.assigned_shade_meters} m
+                                            {formatProgramQuantity(m.activeExecution.program)}
                                           </strong>
                                         </div>
                                         {m.activeExecution.execution.started_at && (

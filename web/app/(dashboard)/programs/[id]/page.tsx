@@ -249,10 +249,10 @@ export default function ProgramDetailPage() {
           {program.number_of_rolls && (
             <div>
               <span className="text-slate-400 block font-semibold uppercase text-[10px]">
-                Whole Rolls Used
+                Takas Used
               </span>
               <span className="font-bold text-blue-700 font-mono text-sm">
-                {program.number_of_rolls} Rolls
+                {program.number_of_rolls} Takas
               </span>
             </div>
           )}
@@ -315,12 +315,12 @@ export default function ProgramDetailPage() {
         <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-xs space-y-3">
           <h2 className="text-xs font-bold uppercase tracking-wider text-slate-700 flex items-center gap-1.5">
             <Layers className="w-4 h-4 text-blue-600" />
-            Assigned Whole Physical Rolls ({program.rolls.length})
+            Assigned Takas ({program.rolls.length})
           </h2>
           <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-2">
             {program.rolls.map((roll: any) => (
               <div key={roll.id} className="p-2.5 bg-slate-50 rounded border border-slate-200 text-xs space-y-0.5">
-                <div className="font-bold text-slate-900">Roll #{roll.piece_number}</div>
+                <div className="font-bold text-slate-900">Taka #{roll.piece_number}</div>
                 <div className="text-[10px] font-mono text-slate-500 truncate" title={roll.barcode}>{roll.barcode}</div>
                 {roll.net_weight_kg && (
                   <div className="text-[10px] text-slate-600 font-medium">{roll.net_weight_kg} kg</div>

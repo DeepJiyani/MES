@@ -228,7 +228,7 @@ function NewProgramContent() {
       setAvailableRollsData(res.data || null);
     } catch (err) {
       console.error(err);
-      setError('Failed to load available rolls for the selected lot.');
+      setError('Failed to load available takas for the selected lot.');
     } finally {
       setLoadingRolls(false);
     }
@@ -342,17 +342,17 @@ function NewProgramContent() {
 
     const rollsCount = parseInt(formData.number_of_rolls, 10);
     if (isNaN(rollsCount) || rollsCount <= 0) {
-      setError('Please enter a valid positive number of rolls/Takas to use.');
+      setError('Please enter a valid positive number of Takas to use.');
       return;
     }
 
     if (availableRollsData && availableRollsData.available_rolls === 0) {
-      setError('No rolls available for allocation.');
+      setError('No takas available for allocation.');
       return;
     }
 
     if (availableRollsData && rollsCount > availableRollsData.available_rolls) {
-      setError(`Cannot allocate ${rollsCount} rolls. Only ${availableRollsData.available_rolls} rolls are currently available for this lot.`);
+      setError(`Cannot allocate ${rollsCount} takas. Only ${availableRollsData.available_rolls} takas are currently available for this lot.`);
       return;
     }
 
@@ -407,7 +407,7 @@ function NewProgramContent() {
       <div className="flex justify-between items-center">
         <div>
           <h1 className="text-3xl font-bold text-slate-900">New Program</h1>
-          <p className="text-sm text-slate-500 mt-1">Assign whole physical rolls to an approved master recipe or lab trial</p>
+          <p className="text-sm text-slate-500 mt-1">Assign takas to an approved master recipe or lab trial</p>
         </div>
         <Link href="/programs" className="text-blue-600 hover:underline font-medium text-sm">
           Back to Programs
@@ -565,14 +565,14 @@ function NewProgramContent() {
         {selectedLotId && (
           <div className="p-3 bg-slate-50 border border-slate-200 rounded text-sm space-y-2">
             {loadingRolls ? (
-              <div className="text-slate-500 text-xs">Loading available rolls and meters for this lot...</div>
+              <div className="text-slate-500 text-xs">Loading available takas and meters for this lot...</div>
             ) : availableRollsData ? (
               <>
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2">
                     <Layers className="w-4 h-4 text-blue-600" />
                     <span className="font-semibold text-slate-800">
-                      Available Whole Rolls:{' '}
+                      Available Takas:{' '}
                       <span className={`font-bold ${availableRollsData.available_rolls > 0 ? 'text-blue-700' : 'text-red-600'}`}>
                         {availableRollsData.available_rolls}
                       </span>
@@ -595,12 +595,12 @@ function NewProgramContent() {
                 </div>
                 {availableRollsData.available_rolls === 0 && (
                   <div className="text-xs font-semibold text-red-600 pt-1">
-                    No rolls available for allocation in this lot.
+                    No takas available for allocation in this lot.
                   </div>
                 )}
               </>
             ) : (
-              <div className="text-amber-700 text-xs">No roll information available</div>
+              <div className="text-amber-700 text-xs">No taka information available</div>
             )}
           </div>
         )}
@@ -664,14 +664,14 @@ function NewProgramContent() {
         {/* Number of Rolls/Takas to Use + MAX Button */}
         <div>
           <div className="flex justify-between items-center mb-1">
-            <label className="block text-sm font-medium text-slate-700">Number of Rolls/Takas to Use *</label>
+            <label className="block text-sm font-medium text-slate-700">Number of Takas to Use *</label>
             {availableRollsData && (
               <button
                 type="button"
                 onClick={handleMaxRolls}
                 disabled={availableRollsData.available_rolls <= 0}
                 className="px-2 py-0.5 text-xs font-bold bg-blue-100 text-blue-800 rounded hover:bg-blue-200 transition disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
-                title="Set to maximum available rolls"
+                title="Set to maximum available takas"
               >
                 MAX ({availableRollsData.available_rolls})
               </button>
@@ -689,7 +689,7 @@ function NewProgramContent() {
             onChange={e => handleRollsChange(e.target.value)}
           />
           <span className="text-xs text-slate-500 mt-1 block">
-            System will automatically assign this many available whole rolls using deterministic FIFO (oldest rolls first).
+            System will automatically assign this many available takas using deterministic FIFO (oldest takas first).
           </span>
         </div>
 
@@ -746,7 +746,7 @@ function NewProgramContent() {
           disabled={submitting || !customerId || !qualityId || !selectedLotId || !formData.recipe_id || !formData.number_of_rolls || (availableRollsData !== null && availableRollsData.available_rolls < 1)}
           className="w-full bg-blue-600 text-white font-bold p-3 rounded hover:bg-blue-700 transition disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
         >
-          {submitting ? 'Creating Program & Assigning Rolls...' : 'Create Program'}
+          {submitting ? 'Creating Program & Assigning Takas...' : 'Create Program'}
         </button>
       </form>
     </div>

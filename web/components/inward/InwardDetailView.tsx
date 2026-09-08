@@ -203,7 +203,7 @@ export function InwardDetailView({ id, expectedType }: InwardDetailViewProps) {
             </p>
           </div>
           <div>
-            <span className="text-xs uppercase font-semibold text-slate-400 block">Total Takas (Rolls)</span>
+            <span className="text-xs uppercase font-semibold text-slate-400 block">Total Takas</span>
             <p className="text-lg font-bold text-blue-900 font-mono mt-1">
               {lot.received_takas ? `${lot.received_takas} Takas` : (lot.total_rolls_received ? `${lot.total_rolls_received} Takas` : 'N/A')}
             </p>
@@ -298,7 +298,7 @@ export function InwardDetailView({ id, expectedType }: InwardDetailViewProps) {
             </h2>
           </div>
           <span className="text-xs text-slate-500">
-            Physical whole rolls and meter balance tracking per Quality Lot.
+            Physical takas and meter balance tracking per Quality Lot.
           </span>
         </div>
 
@@ -390,19 +390,19 @@ export function InwardDetailView({ id, expectedType }: InwardDetailViewProps) {
                       {availableRolls > 0 ? (
                         <>
                           <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-                          <span>{totalRolls} Total Rolls ({availableRolls} Available)</span>
+                          <span>{totalRolls} Total Takas ({availableRolls} Available)</span>
                         </>
                       ) : (
                         <>
                           <AlertCircle className="w-3.5 h-3.5 text-slate-500" />
-                          <span>{totalRolls} Total Rolls (Fully Allocated)</span>
+                          <span>{totalRolls} Total Takas (Fully Allocated)</span>
                         </>
                       )}
                     </span>
                   </div>
                 </div>
 
-                {/* Expanded Details: Whole Physical Rolls & Meters Balance Summary */}
+                {/* Expanded Details: Physical Takas & Meters Balance Summary */}
                 {isExpanded && (
                   <div className="p-6 bg-white">
                     <div className="border border-slate-200 rounded-xl p-5 bg-slate-50/50 space-y-4">
@@ -410,7 +410,7 @@ export function InwardDetailView({ id, expectedType }: InwardDetailViewProps) {
                         <div className="flex items-center gap-2">
                           <Package className="w-5 h-5 text-blue-600" />
                           <h3 className="text-sm font-bold uppercase tracking-wider text-slate-800">
-                            Physical Rolls &amp; Meter Balance
+                            Physical Takas &amp; Meter Balance
                           </h3>
                         </div>
                         <span className="text-xs text-slate-500">
@@ -419,16 +419,16 @@ export function InwardDetailView({ id, expectedType }: InwardDetailViewProps) {
                       </div>
 
                       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-                        {/* Total Rolls Received */}
+                        {/* Total Takas Received */}
                         <div className="bg-white rounded-lg p-4 border border-slate-200 shadow-2xs">
                           <span className="text-xs font-semibold uppercase tracking-wider text-slate-500 block">
-                            Total Rolls Received
+                            Total Takas Received
                           </span>
                           <div className="flex items-baseline gap-2 mt-1">
                             <span className="text-3xl font-bold font-mono text-slate-900">
                               {totalRolls}
                             </span>
-                            <span className="text-xs text-slate-500 font-medium">Rolls (Takas)</span>
+                            <span className="text-xs text-slate-500 font-medium">Takas</span>
                           </div>
                         </div>
 
