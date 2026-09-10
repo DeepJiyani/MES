@@ -5,6 +5,7 @@ import * as schema from '../drizzle/schema/masters.schema';
 import { eq, sql, inArray, and, desc } from 'drizzle-orm';
 import { CreateQualityDto } from './dto/create-quality.dto';
 import { UpdateQualityDto } from './dto/update-quality.dto';
+import { BulkImportQualitiesDto } from './dto/bulk-import-quality.dto';
 import { QualitiesQueryDto } from './dto/qualities-query.dto';
 import { AuditService } from '../audit/audit.service';
 import { getPaginationParams, buildPaginatedResult } from '../common/utils/pagination.util';
@@ -142,6 +143,236 @@ export class QualitysService implements OnModuleInit {
         throw error;
       }
     });
+  }
+
+  async bulkImport(dto: BulkImportQualitiesDto, userId: string) {
+    if (!dto.records || dto.records.length === 0) {
+      throw new BadRequestException('No quality records provided for import');
+    }
+
+    const [existingQualities, allCustomers] = await Promise.all([
+      this.db
+        .select({
+          id: schema.qualities.id,
+          quality_code: schema.qualities.quality_code,
+          quality_name: schema.qualities.quality_name,
+        })
+        .from(schema.qualities),
+      this.db
+        .select({
+          id: schema.customers.id,
+          customer_code: schema.customers.customer_code,
+          company_name: schema.customers.company_name,
+        })
+        .from(schema.customers),
+    ]);
+
+    const existingCodeSet = new Set<string>();
+    const existingNameSet = new Set<string>();
+
+    for (const q of existingQualities) {
+      if (q.quality_code) existingCodeSet.add(q.quality_code.trim().toUpperCase());
+      if (q.quality_name) existingNameSet.add(q.quality_name.trim().toUpperCase());
+    }
+
+    const customerMap = new Map<string, string>();
+    for (const c of allCustomers) {
+      customerMap.set(c.id.toLowerCase(), c.id);
+      if (c.customer_code) customerMap.set(c.customer_code.trim().toUpperCase(), c.id);
+      if (c.company_name) customerMap.set(c.company_name.trim().toUpperCase(), c.id);
+    }
+
+    const seenInBatchCode = new Set<string>();
+    const seenInBatchName = new Set<string>();
+
+    const imported: { rowNumber: number; code: string; name: string }[] = [];
+    const skipped: { rowNumber: number; name: string; reason: string }[] = [];
+    const failed: { rowNumber: number; name: string; error: string }[] = [];
+
+    for (let i = 0; i < dto.records.length; i++) {
+      const row = dto.records[i];
+      const rowNumber = row.row_number || (i + 2);
+      const rawName = row.quality_name?.trim();
+
+      if (!rawName) {
+        failed.push({
+          rowNumber,
+          name: '',
+          error: 'Required field "Quality Name" is missing or empty',
+        });
+        continue;
+      }
+
+      const upperName = rawName.toUpperCase();
+      const rawCode = row.quality_code?.trim();
+      const upperCode = rawCode ? rawCode.toUpperCase() : null;
+
+      // Check duplicate within this import file first
+      if (seenInBatchName.has(upperName)) {
+        skipped.push({
+          rowNumber,
+          name: rawName,
+          reason: `Duplicate quality name "${rawName}" within the import file`,
+        });
+        continue;
+      }
+
+      if (upperCode && seenInBatchCode.has(upperCode)) {
+        skipped.push({
+          rowNumber,
+          name: rawName,
+          reason: `Duplicate quality code "${rawCode}" within the import file`,
+        });
+        continue;
+      }
+
+      // Check duplicate in database
+      if (existingNameSet.has(upperName)) {
+        skipped.push({
+          rowNumber,
+          name: rawName,
+          reason: `Quality with name "${rawName}" already exists in database`,
+        });
+        continue;
+      }
+
+      if (upperCode && existingCodeSet.has(upperCode)) {
+        skipped.push({
+          rowNumber,
+          name: rawName,
+          reason: `Quality code "${rawCode}" already exists in database`,
+        });
+        continue;
+      }
+
+      const scope = (row.customer_scope || 'GLOBAL').trim().toUpperCase() === 'CUSTOMER_SPECIFIC'
+        ? 'CUSTOMER_SPECIFIC'
+        : 'GLOBAL';
+
+      let resolvedCustomerIds: string[] = [];
+
+      if (scope === 'CUSTOMER_SPECIFIC') {
+        const rawIds = row.customer_ids || [];
+        const rawTokens: string[] = [...rawIds];
+        if (row.assigned_customers && row.assigned_customers.trim()) {
+          const split = row.assigned_customers.split(/[,;\n]/).map((s) => s.trim()).filter(Boolean);
+          rawTokens.push(...split);
+        }
+
+        const missingRefs: string[] = [];
+        for (const token of rawTokens) {
+          const matchedId = customerMap.get(token.toUpperCase()) || customerMap.get(token.toLowerCase());
+          if (matchedId) {
+            resolvedCustomerIds.push(matchedId);
+          } else {
+            missingRefs.push(token);
+          }
+        }
+
+        resolvedCustomerIds = Array.from(new Set(resolvedCustomerIds));
+
+        if (missingRefs.length > 0) {
+          failed.push({
+            rowNumber,
+            name: rawName,
+            error: `Unresolved customer reference(s): "${missingRefs.join(', ')}". Customer(s) must exist in Customer Master.`,
+          });
+          continue;
+        }
+
+        if (resolvedCustomerIds.length === 0) {
+          failed.push({
+            rowNumber,
+            name: rawName,
+            error: 'Customer Scope is "CUSTOMER_SPECIFIC" but no valid customer was assigned',
+          });
+          continue;
+        }
+      }
+
+      seenInBatchName.add(upperName);
+      if (upperCode) seenInBatchCode.add(upperCode);
+
+      try {
+        await this.db.transaction(async (tx) => {
+          let code = rawCode;
+          if (!code) {
+            const seqResult = await tx.execute(sql`SELECT 'QLT-' || lpad(nextval('quality_code_seq')::text, 6, '0') as code`);
+            code = (seqResult[0] as any).code as string;
+          }
+
+          const payload = {
+            quality_code: code,
+            quality_name: rawName,
+            fiber_type: row.fiber_type?.trim() || null,
+            construction: row.construction?.trim() || null,
+            width: row.width ? String(row.width).trim() : null,
+            weight_gsm: row.weight_gsm ? String(row.weight_gsm).trim() : null,
+            description: row.description?.trim() || null,
+            customer_scope: scope,
+            is_active: row.is_active !== undefined ? Boolean(row.is_active) : true,
+          };
+
+          const result = await tx.insert(schema.qualities).values(payload as any).returning();
+          const created = result[0];
+
+          if (scope === 'CUSTOMER_SPECIFIC' && resolvedCustomerIds.length > 0) {
+            for (const cId of resolvedCustomerIds) {
+              await tx.insert(schema.quality_customers).values({
+                quality_id: created.id,
+                customer_id: cId,
+              });
+            }
+          }
+
+          await this.auditService.logTx(tx, {
+            userId,
+            action: 'CREATE_QUALITY',
+            entityType: 'qualities',
+            entityId: created.id,
+            newData: {
+              ...created,
+              customer_ids: scope === 'CUSTOMER_SPECIFIC' ? resolvedCustomerIds : [],
+            },
+          });
+
+          existingNameSet.add(upperName);
+          existingCodeSet.add(created.quality_code.trim().toUpperCase());
+
+          imported.push({
+            rowNumber,
+            code: created.quality_code,
+            name: created.quality_name,
+          });
+        });
+      } catch (err: any) {
+        if (err.code === '23505') {
+          skipped.push({
+            rowNumber,
+            name: rawName,
+            reason: `Database constraint violation (duplicate quality code): ${err.detail || err.message}`,
+          });
+        } else {
+          failed.push({
+            rowNumber,
+            name: rawName,
+            error: err.message || 'Failed to create quality record',
+          });
+        }
+      }
+    }
+
+    return {
+      total: dto.records.length,
+      imported: imported.length,
+      skipped: skipped.length,
+      failed: failed.length,
+      details: {
+        imported,
+        skipped,
+        failed,
+      },
+    };
   }
 
   async findAll(queryOrCustomerId?: QualitiesQueryDto | string) {

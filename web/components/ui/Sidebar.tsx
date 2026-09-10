@@ -119,7 +119,6 @@ const ROUTE_PERMISSIONS: Record<string, string[]> = {
   '/inward/sample': ['inward:read', 'inwarding:read', 'sample:read'],
   '/lab': ['lab:read'],
   '/recipes': ['recipes:read', 'lab:read'],
-  '/qc': ['qc:read'],
   '/programs': ['programs:read'],
   '/planning': ['planning:read', 'kanban:read'],
   '/breakdowns': ['breakdowns:read'],

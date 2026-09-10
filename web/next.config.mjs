@@ -6,8 +6,13 @@ const nextConfig = {
         source: '/api/v1/:path*',
         destination: 'http://127.0.0.1:3001/api/v1/:path*',
       },
+      {
+        source: '/auth/:path*',
+        destination: 'http://127.0.0.1:3001/api/v1/auth/:path*',
+      },
     ];
   },
+
   async redirects() {
     return [
       {

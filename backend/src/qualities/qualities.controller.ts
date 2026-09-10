@@ -3,6 +3,7 @@ import { QualitysService } from './qualities.service';
 import { CreateQualityDto } from './dto/create-quality.dto';
 import { UpdateQualityDto } from './dto/update-quality.dto';
 import { CreateFabricTypeDto } from './dto/create-fabric-type.dto';
+import { BulkImportQualitiesDto } from './dto/bulk-import-quality.dto';
 import { QualitiesQueryDto } from './dto/qualities-query.dto';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
@@ -30,6 +31,12 @@ export class QualitysController {
   @Roles('MILL_MASTER')
   create(@Body() createDto: CreateQualityDto, @CurrentUser() user: any) {
     return this.service.create(createDto, user.userId);
+  }
+
+  @Post('qualities/bulk-import')
+  @Roles('MILL_MASTER')
+  bulkImport(@Body() importDto: BulkImportQualitiesDto, @CurrentUser() user: any) {
+    return this.service.bulkImport(importDto, user.userId);
   }
 
   @Get('qualities')

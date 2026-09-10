@@ -91,11 +91,11 @@ export default function ProgramsPage() {
           <h1 className="text-2xl font-bold text-slate-900">Production Programs</h1>
           <p className="text-sm text-slate-500 mt-1">Track fabric production programs, allocated takas/meters, and step routes</p>
         </div>
-        <div className="flex flex-wrap items-center gap-3 w-full sm:w-auto">
+        <div className="flex items-center gap-3 shrink-0 flex-wrap sm:flex-nowrap">
           {canManage && (
             <Link
               href="/programs/new"
-              className="bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold px-4 py-2 rounded shadow-sm transition"
+              className="bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold px-4 py-2 rounded shadow-sm transition whitespace-nowrap"
             >
               + Add New Program
             </Link>
@@ -119,7 +119,7 @@ export default function ProgramsPage() {
             placeholder="Search program ID..."
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            className="border border-slate-300 text-slate-900 bg-white rounded px-3 py-1.5 text-sm w-full sm:w-64 focus:ring-blue-500 focus:border-blue-500 shadow-sm"
+            className="border border-slate-300 text-slate-900 bg-white rounded px-3 py-1.5 text-sm w-48 sm:w-52 lg:w-60 focus:ring-blue-500 focus:border-blue-500 shadow-sm"
           />
         </div>
       </div>

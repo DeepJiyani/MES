@@ -4,6 +4,7 @@ import { CreateWeaverDto } from './dto/create-weaver.dto';
 import { UpdateWeaverDto } from './dto/update-weaver.dto';
 import { CreateLoomTypeDto } from './dto/create-loom-type.dto';
 import { CreateQualityRatingDto } from './dto/create-quality-rating.dto';
+import { BulkImportWeaversDto } from './dto/bulk-import-weaver.dto';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
 import { Roles } from '../common/decorators/roles.decorator';
@@ -43,6 +44,12 @@ export class WeaversController {
   @Roles('MILL_MASTER', 'GATE_CLERK')
   create(@Body() createDto: CreateWeaverDto, @CurrentUser() user: any) {
     return this.service.create(createDto, user.userId);
+  }
+
+  @Post('weavers/bulk-import')
+  @Roles('MILL_MASTER', 'GATE_CLERK')
+  bulkImport(@Body() importDto: BulkImportWeaversDto, @CurrentUser() user: any) {
+    return this.service.bulkImport(importDto, user.userId);
   }
 
   @Get('weavers')

@@ -78,39 +78,34 @@ export const SYSTEM_PERMISSIONS = [
   { code: 'recipes:update', module: 'Master Recipes', action: 'Edit', description: 'Update recipe parameters and status' },
   { code: 'recipes:delete', module: 'Master Recipes', action: 'Delete', description: 'Deactivate master recipes' },
 
-  // 11. Quality Control (QC)
-  { code: 'qc:read', module: 'Quality Control', action: 'View', description: 'View QC inspection records' },
-  { code: 'qc:create', module: 'Quality Control', action: 'Perform QC', description: 'Record inspection and defect points' },
-  { code: 'qc:release', module: 'Quality Control', action: 'Release Hold', description: 'Release quality hold / quarantine' },
-
-  // 12. Programs
+  // 11. Programs
   { code: 'programs:read', module: 'Programs', action: 'View', description: 'View production programs' },
   { code: 'programs:create', module: 'Programs', action: 'Create', description: 'Generate production programs from shade splits' },
   { code: 'programs:update', module: 'Programs', action: 'Edit', description: 'Update program settings and roll allocations' },
   { code: 'programs:delete', module: 'Programs', action: 'Delete', description: 'Delete draft or unstarted programs' },
   { code: 'programs:history', module: 'Programs', action: 'View History', description: 'Inspect full execution audit timeline' },
 
-  // 13. Planning / Kanban
+  // 12. Planning / Kanban
   { code: 'planning:read', module: 'Planning / Kanban', action: 'View', description: 'View visual Kanban schedule board' },
   { code: 'planning:allocate', module: 'Planning / Kanban', action: 'Allocate Machine', description: 'Allocate/deallocate programs to machines' },
   { code: 'planning:reroute', module: 'Planning / Kanban', action: 'Reroute', description: 'Reroute steps during breakdown or conflict' },
 
-  // 14. Production Execution
+  // 13. Production Execution
   { code: 'execution:read', module: 'Production Execution', action: 'View', description: 'View production execution' },
   { code: 'execution:start', module: 'Production Execution', action: 'Start Process', description: 'Start process step execution on machine' },
   { code: 'execution:complete', module: 'Production Execution', action: 'Complete Process', description: 'Complete step and record parameters' },
 
-  // 15. Breakdowns & Maintenance
+  // 14. Breakdowns & Maintenance
   { code: 'breakdowns:read', module: 'Breakdowns', action: 'View', description: 'View breakdown logs and maintenance alerts' },
   { code: 'breakdowns:create', module: 'Breakdowns', action: 'Report Breakdown', description: 'Flag a machine as broken down' },
   { code: 'breakdowns:manage', module: 'Breakdowns', action: 'Resolve & Reroute', description: 'Resolve breakdown and reroute workload' },
 
-  // 16. Outward
+  // 15. Outward
   { code: 'outward:read', module: 'Outward', action: 'View', description: 'View outward lots and transactions' },
   { code: 'outward:create', module: 'Outward', action: 'Create Outward', description: 'Record outward lot transactions' },
   { code: 'outward:update', module: 'Outward', action: 'Edit', description: 'Update outward records' },
 
-  // 17. Administration
+  // 16. Administration
   { code: 'users:read', module: 'Administration', action: 'View Users', description: 'View user accounts and role assignments' },
   { code: 'users:manage', module: 'Administration', action: 'Manage Users', description: 'Create/edit users and customize permissions' },
 ];
@@ -127,17 +122,12 @@ export const BASELINE_ROLE_PERMISSIONS: Record<string, string[]> = {
     'inward:read', 'inward:create', 'inward:update', 'inward:delete', 'inward:shade_split',
     'lab:read', 'lab:create', 'lab:update', 'lab:submit', 'lab:approve', 'lab:delete',
     'recipes:read', 'recipes:create', 'recipes:update', 'recipes:delete',
-    'qc:read', 'qc:create', 'qc:release',
     'programs:read', 'programs:create', 'programs:update', 'programs:delete', 'programs:history',
     'planning:read', 'planning:allocate', 'planning:reroute',
     'execution:read', 'execution:start', 'execution:complete',
     'breakdowns:read', 'breakdowns:create', 'breakdowns:manage',
     'outward:read', 'outward:create', 'outward:update',
     'users:read', 'users:manage',
-    // legacy codes
-    'masters:read', 'masters:create', 'masters:update', 'masters:delete',
-    'inwarding:read', 'inwarding:create', 'kanban:read', 'kanban:manage',
-    'execution:execute', 'billing:read', 'billing:create', 'rework:create', 'rework:approve',
   ],
   GATE_CLERK: [
     'customers:read', 'customers:create', 'customers:update',
@@ -146,38 +136,28 @@ export const BASELINE_ROLE_PERMISSIONS: Record<string, string[]> = {
     'inward:read', 'inward:create', 'inward:update', 'inward:shade_split',
     'outward:read', 'outward:create',
     'programs:read',
-    // legacy codes
-    'masters:read', 'masters:create', 'inwarding:read', 'inwarding:create', 'billing:read',
   ],
   LAB_ASSISTANT: [
     'lab:read', 'lab:create', 'lab:update', 'lab:submit',
     'recipes:read', 'recipes:create',
     'qualities:read', 'colors:read', 'chemicals:read', 'processes:read', 'machines:read',
-    'inward:read', 'programs:read', 'planning:read', 'execution:read', 'qc:read',
-    // legacy codes
-    'masters:read', 'lab:read', 'lab:create', 'kanban:read', 'execution:read', 'rework:create',
+    'inward:read', 'programs:read', 'planning:read', 'execution:read',
   ],
   PRODUCTION_PLANNER: [
     'programs:read', 'programs:create', 'programs:update', 'programs:history',
     'planning:read', 'planning:allocate', 'planning:reroute',
     'machines:read', 'machines:create', 'machines:update',
     'inward:read', 'inward:shade_split',
-    'lab:read', 'recipes:read', 'qc:read', 'qc:create',
+    'lab:read', 'recipes:read',
     'breakdowns:read', 'breakdowns:manage',
     'customers:read', 'weavers:read', 'qualities:read', 'colors:read', 'chemicals:read', 'processes:read',
     'execution:read', 'outward:read',
-    // legacy codes
-    'masters:read', 'lab:read', 'kanban:read', 'kanban:manage', 'execution:read', 'billing:read', 'qc:create', 'rework:create', 'breakdowns:manage',
   ],
   MACHINE_OPERATOR: [
     'execution:read', 'execution:start', 'execution:complete',
     'recipes:read', 'programs:read', 'planning:read',
     'breakdowns:read', 'breakdowns:create',
-    'qc:read',
-    // legacy codes
-    'lab:read', 'execution:read', 'execution:execute', 'breakdowns:create',
   ],
-  HR_ADMIN: [],
 };
 
 @Injectable()
@@ -197,7 +177,29 @@ export class UsersService implements OnModuleInit {
         );
       `);
 
-      // Seed/Sync baseline permissions
+      // 1. Deactivate removed roles
+      await this.db.execute(sql`
+        UPDATE roles
+        SET is_active = false
+        WHERE code IN ('HR_ADMIN', 'DISPATCH_BILLING');
+      `);
+
+      // 2. Remove obsolete role permissions for removed roles
+      await this.db.execute(sql`
+        DELETE FROM role_permissions
+        WHERE role_id IN (
+          SELECT id FROM roles WHERE code IN ('HR_ADMIN', 'DISPATCH_BILLING')
+        );
+      `);
+
+      // 3. Remove obsolete permissions for removed modules (Chemical Store, HR & Payroll, QC, billing, etc.)
+      await this.db.execute(sql`
+        DELETE FROM permissions
+        WHERE module IN ('Chemical Store', 'HR & Payroll', 'Quality Control', 'billing', 'Reports', 'rework', 'masters', 'inwarding', 'kanban', 'chemicals', 'execution')
+           OR code IN ('chemicals:fulfill', 'chemicals:request', 'execution:execute', 'rework:create', 'rework:approve');
+      `);
+
+      // 4. Seed/Sync baseline permissions
       for (const p of SYSTEM_PERMISSIONS) {
         await this.db.execute(sql`
           INSERT INTO permissions (code, module, action, description)
@@ -209,8 +211,8 @@ export class UsersService implements OnModuleInit {
         `);
       }
 
-      // Sync role_permissions
-      const allRoles = await this.db.select().from(securitySchema.roles);
+      // 5. Sync role_permissions
+      const allRoles = await this.db.select().from(securitySchema.roles).where(eq(securitySchema.roles.is_active, true));
       const allPerms = await this.db.select().from(securitySchema.permissions);
 
       const permCodeToId = new Map(allPerms.map((p) => [p.code, p.id]));
@@ -234,14 +236,31 @@ export class UsersService implements OnModuleInit {
   }
 
   async getAllPermissions() {
-    return this.db
+    const EXCLUDED_MODULES = [
+      'Chemical Store',
+      'HR & Payroll',
+      'Quality Control',
+      'billing',
+      'Reports',
+      'rework',
+      'masters',
+      'inwarding',
+      'kanban',
+      'chemicals',
+      'execution',
+    ];
+
+    const perms = await this.db
       .select()
       .from(securitySchema.permissions)
       .orderBy(securitySchema.permissions.module, securitySchema.permissions.action);
+
+    return perms.filter((p) => !EXCLUDED_MODULES.map((m) => m.toLowerCase()).includes((p.module || '').toLowerCase()));
   }
 
   async getRoles() {
-    const rolesList = await this.db.select().from(securitySchema.roles).where(eq(securitySchema.roles.is_active, true));
+    const rolesList = (await this.db.select().from(securitySchema.roles).where(eq(securitySchema.roles.is_active, true)))
+      .filter((r) => !['HR_ADMIN', 'DISPATCH_BILLING'].includes(r.code));
 
     // Attach default permissions for each role
     const rolesWithPerms = await Promise.all(
@@ -463,8 +482,25 @@ export class UsersService implements OnModuleInit {
       let targetEmployeeId = dto.employee_id;
 
       if (!targetEmployeeId) {
-        const empSeq = await tx.execute(sql`CREATE SEQUENCE IF NOT EXISTS employee_code_seq START WITH 1 INCREMENT BY 1; SELECT 'EMP-' || lpad(nextval('employee_code_seq')::text, 6, '0') as code`);
-        const empCode = (empSeq[0] as any).code;
+        await tx.execute(sql`CREATE SEQUENCE IF NOT EXISTS employee_code_seq START WITH 1 INCREMENT BY 1`);
+        let empCode: string | undefined;
+
+        for (let attempt = 0; attempt < 5; attempt++) {
+          const empSeq = await tx.execute(sql`SELECT 'EMP-' || lpad(nextval('employee_code_seq')::text, 6, '0') as code`);
+          const candidate = (empSeq[0] as any)?.code || `EMP-${Date.now().toString().slice(-6)}`;
+          const existing = await tx
+            .select({ id: hrSchema.employees.id })
+            .from(hrSchema.employees)
+            .where(eq(hrSchema.employees.employee_code, candidate));
+          if (existing.length === 0) {
+            empCode = candidate;
+            break;
+          }
+        }
+
+        if (!empCode) {
+          empCode = `EMP-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+        }
 
         const newEmp = await tx.insert(hrSchema.employees).values({
           employee_code: empCode,

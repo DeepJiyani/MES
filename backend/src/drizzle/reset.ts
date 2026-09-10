@@ -25,7 +25,6 @@ const BASELINE_ROLES = [
   { code: 'LAB_ASSISTANT', name: 'Lab Assistant', description: 'Create/edit lab trials; define process, color density, chemical and temperature requirements.' },
   { code: 'PRODUCTION_PLANNER', name: 'Production Planner', description: 'View operational data; full access to visual Kanban scheduling; allocate programs to machines.' },
   { code: 'MACHINE_OPERATOR', name: 'Machine Operator', description: 'View assigned execution; start/complete steps; record parameters; request chemicals.' },
-  { code: 'HR_ADMIN', name: 'HR / Payroll Admin', description: 'Employee records, attendance, payroll and HR reporting.' },
 ];
 
 const BASELINE_PERMISSIONS = [
@@ -42,13 +41,7 @@ const BASELINE_PERMISSIONS = [
   { code: 'kanban:manage', module: 'kanban', action: 'manage', description: 'Manage Kanban machine allocations' },
   { code: 'execution:read', module: 'execution', action: 'read', description: 'View execution steps' },
   { code: 'execution:execute', module: 'execution', action: 'execute', description: 'Start/complete step execution' },
-  { code: 'billing:read', module: 'billing', action: 'read', description: 'View outward bills' },
-  { code: 'billing:create', module: 'billing', action: 'create', description: 'Create outward bills' },
   { code: 'users:manage', module: 'users', action: 'manage', description: 'Manage user accounts and roles' },
-  { code: 'qc:create', module: 'qc', action: 'create', description: 'Record QC inspection result' },
-  { code: 'qc:release', module: 'qc', action: 'release', description: 'Release a QC hold (MILL_MASTER only)' },
-  { code: 'rework:create', module: 'rework', action: 'create', description: 'Create a rework request' },
-  { code: 'rework:approve', module: 'rework', action: 'approve', description: 'Approve/reject rework (MILL_MASTER only)' },
   { code: 'breakdowns:create', module: 'breakdowns', action: 'create', description: 'Report a machine breakdown' },
   { code: 'breakdowns:manage', module: 'breakdowns', action: 'manage', description: 'Reroute and resolve breakdowns' },
 ];
@@ -60,16 +53,13 @@ const ROLE_PERMISSIONS_MAP: Record<string, string[]> = {
     'lab:read', 'lab:create', 'lab:approve',
     'kanban:read', 'kanban:manage',
     'execution:read', 'execution:execute',
-    'billing:read', 'billing:create',
     'users:manage',
-    'qc:create', 'qc:release', 'rework:create', 'rework:approve',
     'breakdowns:create', 'breakdowns:manage',
   ],
-  GATE_CLERK: ['masters:read', 'masters:create', 'inwarding:read', 'inwarding:create', 'lab:read', 'billing:read'],
-  LAB_ASSISTANT: ['masters:read', 'lab:read', 'lab:create', 'kanban:read', 'execution:read', 'rework:create'],
-  PRODUCTION_PLANNER: ['masters:read', 'lab:read', 'kanban:read', 'kanban:manage', 'execution:read', 'billing:read', 'qc:create', 'rework:create', 'breakdowns:manage'],
+  GATE_CLERK: ['masters:read', 'masters:create', 'inwarding:read', 'inwarding:create', 'lab:read'],
+  LAB_ASSISTANT: ['masters:read', 'lab:read', 'lab:create', 'kanban:read', 'execution:read'],
+  PRODUCTION_PLANNER: ['masters:read', 'lab:read', 'kanban:read', 'kanban:manage', 'execution:read', 'breakdowns:manage'],
   MACHINE_OPERATOR: ['lab:read', 'execution:read', 'execution:execute', 'breakdowns:create'],
-  HR_ADMIN: [],
 };
 
 async function resetAndSeed() {

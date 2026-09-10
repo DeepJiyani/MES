@@ -68,9 +68,23 @@ export function PermissionsSelector({
 
   // Group permissions by module
   const groupedPermissions = useMemo(() => {
+    const EXCLUDED_MODULES = new Set([
+      'chemical store',
+      'hr & payroll',
+      'quality control',
+      'billing',
+      'reports',
+      'rework',
+      'masters',
+      'inwarding',
+      'kanban',
+    ]);
+
     const map: Record<string, Permission[]> = {};
     for (const p of permissions) {
       const mod = p.module || 'General';
+      if (EXCLUDED_MODULES.has(mod.toLowerCase())) continue;
+      if (['chemicals:fulfill', 'chemicals:request', 'execution:execute'].includes(p.code)) continue;
       if (!map[mod]) map[mod] = [];
       map[mod].push(p);
     }

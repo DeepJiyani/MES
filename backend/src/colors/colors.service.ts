@@ -1,10 +1,11 @@
-import { Injectable, Inject, NotFoundException, ConflictException, OnModuleInit } from '@nestjs/common';
+import { Injectable, Inject, NotFoundException, ConflictException, BadRequestException, OnModuleInit } from '@nestjs/common';
 import { DRIZZLE } from '../drizzle/drizzle.module';
 import { PostgresJsDatabase } from 'drizzle-orm/postgres-js';
 import * as schema from '../drizzle/schema/masters.schema';
 import { eq, sql, and, desc } from 'drizzle-orm';
 import { CreateColorDto } from './dto/create-color.dto';
 import { UpdateColorDto } from './dto/update-color.dto';
+import { BulkImportColorsDto } from './dto/bulk-import-color.dto';
 import { AuditService } from '../audit/audit.service';
 import { PaginationQueryDto } from '../common/dto/pagination.dto';
 import { getPaginationParams, buildPaginatedResult } from '../common/utils/pagination.util';
@@ -62,6 +63,160 @@ export class ColorsService implements OnModuleInit {
         throw error;
       }
     });
+  }
+
+  async bulkImport(dto: BulkImportColorsDto, userId: string) {
+    if (!dto.records || dto.records.length === 0) {
+      throw new BadRequestException('No color records provided for import');
+    }
+
+    const existing = await this.db
+      .select({
+        id: schema.colors.id,
+        color_code: schema.colors.color_code,
+        color_name: schema.colors.color_name,
+      })
+      .from(schema.colors);
+
+    const existingCodeSet = new Set<string>();
+    const existingNameSet = new Set<string>();
+
+    for (const c of existing) {
+      if (c.color_code) existingCodeSet.add(c.color_code.trim().toUpperCase());
+      if (c.color_name) existingNameSet.add(c.color_name.trim().toUpperCase());
+    }
+
+    const seenInBatchCode = new Set<string>();
+    const seenInBatchName = new Set<string>();
+
+    const imported: { rowNumber: number; code: string; name: string }[] = [];
+    const skipped: { rowNumber: number; name: string; reason: string }[] = [];
+    const failed: { rowNumber: number; name: string; error: string }[] = [];
+
+    for (let i = 0; i < dto.records.length; i++) {
+      const row = dto.records[i];
+      const rowNumber = row.row_number || (i + 2);
+      const rawName = row.color_name?.trim();
+
+      if (!rawName) {
+        failed.push({
+          rowNumber,
+          name: '',
+          error: 'Required field "Color Name" is missing or empty',
+        });
+        continue;
+      }
+
+      const upperName = rawName.toUpperCase();
+      const rawCode = row.color_code?.trim();
+      const upperCode = rawCode ? rawCode.toUpperCase() : null;
+
+      // Check duplicate within this import file first
+      if (seenInBatchName.has(upperName)) {
+        skipped.push({
+          rowNumber,
+          name: rawName,
+          reason: `Duplicate color name "${rawName}" within the import file`,
+        });
+        continue;
+      }
+
+      if (upperCode && seenInBatchCode.has(upperCode)) {
+        skipped.push({
+          rowNumber,
+          name: rawName,
+          reason: `Duplicate color code "${rawCode}" within the import file`,
+        });
+        continue;
+      }
+
+      // Check duplicate in database
+      if (existingNameSet.has(upperName)) {
+        skipped.push({
+          rowNumber,
+          name: rawName,
+          reason: `Color with name "${rawName}" already exists in database`,
+        });
+        continue;
+      }
+
+      if (upperCode && existingCodeSet.has(upperCode)) {
+        skipped.push({
+          rowNumber,
+          name: rawName,
+          reason: `Color code "${rawCode}" already exists in database`,
+        });
+        continue;
+      }
+
+      seenInBatchName.add(upperName);
+      if (upperCode) seenInBatchCode.add(upperCode);
+
+      try {
+        await this.db.transaction(async (tx) => {
+          let code = rawCode;
+          if (!code) {
+            const seqResult = await tx.execute(sql`SELECT 'CLR-' || lpad(nextval('color_code_seq')::text, 6, '0') as code`);
+            code = (seqResult[0] as any).code as string;
+          }
+
+          const payload = {
+            color_code: code,
+            color_name: rawName,
+            color_group: row.color_group?.trim() || null,
+            unit: row.unit?.trim() || 'KG',
+            description: row.description?.trim() || null,
+            is_active: row.is_active !== undefined ? Boolean(row.is_active) : true,
+          };
+
+          const result = await tx.insert(schema.colors).values(payload as any).returning();
+          const created = result[0];
+
+          await this.auditService.logTx(tx, {
+            userId,
+            action: 'CREATE_COLOR',
+            entityType: 'colors',
+            entityId: created.id,
+            newData: created,
+          });
+
+          existingNameSet.add(upperName);
+          existingCodeSet.add(created.color_code.trim().toUpperCase());
+
+          imported.push({
+            rowNumber,
+            code: created.color_code,
+            name: created.color_name,
+          });
+        });
+      } catch (err: any) {
+        if (err.code === '23505') {
+          skipped.push({
+            rowNumber,
+            name: rawName,
+            reason: `Database constraint violation (duplicate color code): ${err.detail || err.message}`,
+          });
+        } else {
+          failed.push({
+            rowNumber,
+            name: rawName,
+            error: err.message || 'Failed to create color record',
+          });
+        }
+      }
+    }
+
+    return {
+      total: dto.records.length,
+      imported: imported.length,
+      skipped: skipped.length,
+      failed: failed.length,
+      details: {
+        imported,
+        skipped,
+        failed,
+      },
+    };
   }
 
   async findAll(query?: PaginationQueryDto) {

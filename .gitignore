@@ -24,6 +24,9 @@ yarn-error.log*
 # misc
 .DS_Store
 *.pem
+Flutter-app/
+flutter-app/
+[Ff]lutter-app/
 
 # Editor directories and files
 .idea

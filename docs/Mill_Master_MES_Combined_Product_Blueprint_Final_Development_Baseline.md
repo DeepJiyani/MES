@@ -115,7 +115,7 @@ The agreed product strategy is NOT to build two separate products. The web appli
 |Authentication/ profile|Yes|Yes|
 |---|---|---|
 |Masterdata|Full|Limited/read-onlywhere useful|
-|Inwarding|Full|Optionalquick inward/piece capture if required|
+|Inwarding|Full|Primary for GATE_CLERK (first-class mobile workflow); oversight & deep links for MILL_MASTER (See MES_Product_Architecture_Inward_Workflow_Specification.md)|
 |Lab trial/recipe|Full|Usuallyno /limitedreview|
 |Recipe approval|Full|Optionalapprovalonlyifbusinessrequiresit|
 |Program management|Full|Read/operational view|
@@ -394,7 +394,7 @@ _This is an implementation recommendation from the discussion, not a change to t
 
 22. Maintain remaining unassigned inventory. 
 
-Source requirement: the inward module explicitly supports Material Transfer/Sample, Customer + Weaver + Quality binding, multi-shade disaggregation and piece-level quantity verification. 
+Source requirement: the inward module explicitly supports Material Transfer/Sample, Customer + Weaver + Quality binding, multi-shade disaggregation and piece-level quantity verification. Detailed mobile screen specifications, role-aware navigation shells for GATE_CLERK, and gap analyses are documented in [MES_Product_Architecture_Inward_Workflow_Specification.md](./MES_Product_Architecture_Inward_Workflow_Specification.md). 
 
 ### **12.2 Recipe lookup / lab trial workflow** 
 

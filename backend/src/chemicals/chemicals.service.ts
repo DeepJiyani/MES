@@ -5,6 +5,7 @@ import * as schema from '../drizzle/schema/chemicals.schema';
 import { eq, sql, and, desc } from 'drizzle-orm';
 import { CreateChemicalDto } from './dto/create-chemical.dto';
 import { UpdateChemicalDto } from './dto/update-chemical.dto';
+import { BulkImportChemicalsDto } from './dto/bulk-import-chemical.dto';
 import { AuditService } from '../audit/audit.service';
 import { PaginationQueryDto } from '../common/dto/pagination.dto';
 import { getPaginationParams, buildPaginatedResult } from '../common/utils/pagination.util';
@@ -168,6 +169,184 @@ export class ChemicalsService implements OnModuleInit {
         throw error;
       }
     });
+  }
+
+  async bulkImport(dto: BulkImportChemicalsDto, userId: string) {
+    if (!dto.records || dto.records.length === 0) {
+      throw new BadRequestException('No chemical records provided for import');
+    }
+
+    const existing = await this.db
+      .select({
+        id: schema.chemicals.id,
+        chemical_code: schema.chemicals.chemical_code,
+        chemical_name: schema.chemicals.chemical_name,
+      })
+      .from(schema.chemicals);
+
+    const existingCodeSet = new Set<string>();
+    const existingNameSet = new Set<string>();
+
+    for (const c of existing) {
+      if (c.chemical_code) existingCodeSet.add(c.chemical_code.trim().toUpperCase());
+      if (c.chemical_name) existingNameSet.add(c.chemical_name.trim().toUpperCase());
+    }
+
+    const seenInBatchCode = new Set<string>();
+    const seenInBatchName = new Set<string>();
+
+    const imported: { rowNumber: number; code: string; name: string }[] = [];
+    const skipped: { rowNumber: number; name: string; reason: string }[] = [];
+    const failed: { rowNumber: number; name: string; error: string }[] = [];
+
+    for (let i = 0; i < dto.records.length; i++) {
+      const row = dto.records[i];
+      const rowNumber = row.row_number || (i + 2);
+      const rawName = row.chemical_name?.trim();
+
+      if (!rawName) {
+        failed.push({
+          rowNumber,
+          name: '',
+          error: 'Required field "Chemical Name" is missing or empty',
+        });
+        continue;
+      }
+
+      const upperName = rawName.toUpperCase();
+      const rawCode = row.chemical_code?.trim();
+      const upperCode = rawCode ? rawCode.toUpperCase() : null;
+
+      // Check duplicate within this import file first
+      if (seenInBatchName.has(upperName)) {
+        skipped.push({
+          rowNumber,
+          name: rawName,
+          reason: `Duplicate chemical name "${rawName}" within the import file`,
+        });
+        continue;
+      }
+
+      if (upperCode && seenInBatchCode.has(upperCode)) {
+        skipped.push({
+          rowNumber,
+          name: rawName,
+          reason: `Duplicate chemical code "${rawCode}" within the import file`,
+        });
+        continue;
+      }
+
+      // Check duplicate in database
+      if (existingNameSet.has(upperName)) {
+        skipped.push({
+          rowNumber,
+          name: rawName,
+          reason: `Chemical with name "${rawName}" already exists in database`,
+        });
+        continue;
+      }
+
+      if (upperCode && existingCodeSet.has(upperCode)) {
+        skipped.push({
+          rowNumber,
+          name: rawName,
+          reason: `Chemical code "${rawCode}" already exists in database`,
+        });
+        continue;
+      }
+
+      // Validate color_code hex format if provided
+      let validColorCode: string | null = null;
+      if (row.color_code && row.color_code.trim()) {
+        const trimmedColor = row.color_code.trim();
+        if (!/^#[0-9A-Fa-f]{6}$/.test(trimmedColor)) {
+          failed.push({
+            rowNumber,
+            name: rawName,
+            error: `Invalid color_code "${trimmedColor}". Must be a 6-character hex code (e.g. #FF0000)`,
+          });
+          continue;
+        }
+        validColorCode = trimmedColor;
+      }
+
+      seenInBatchName.add(upperName);
+      if (upperCode) seenInBatchCode.add(upperCode);
+
+      try {
+        await this.db.transaction(async (tx) => {
+          let code = rawCode;
+          if (!code) {
+            const seqResult = await tx.execute(sql`SELECT 'CHM-' || lpad(nextval('chemical_code_seq')::text, 6, '0') as code`);
+            code = (seqResult[0] as any).code as string;
+          }
+
+          let chemGroup: string | null = null;
+          if (Array.isArray(row.chemical_group)) {
+            chemGroup = row.chemical_group.map((g) => String(g).trim()).filter(Boolean).join(', ') || null;
+          } else if (typeof row.chemical_group === 'string') {
+            chemGroup = row.chemical_group.trim() || null;
+          }
+
+          const payload = {
+            chemical_code: code,
+            chemical_name: rawName,
+            chemical_group: chemGroup,
+            unit: row.unit?.trim() || 'KG',
+            visual_icon: row.visual_icon?.trim() || null,
+            color_tag: row.color_tag?.trim() || null,
+            color_code: validColorCode,
+            is_active: row.is_active !== undefined ? Boolean(row.is_active) : true,
+          };
+
+          const result = await tx.insert(schema.chemicals).values(payload as any).returning();
+          const created = result[0];
+
+          await this.auditService.logTx(tx, {
+            userId,
+            action: 'CREATE_CHEMICAL',
+            entityType: 'chemicals',
+            entityId: created.id,
+            newData: created,
+          });
+
+          existingNameSet.add(upperName);
+          existingCodeSet.add(created.chemical_code.trim().toUpperCase());
+
+          imported.push({
+            rowNumber,
+            code: created.chemical_code,
+            name: created.chemical_name,
+          });
+        });
+      } catch (err: any) {
+        if (err.code === '23505') {
+          skipped.push({
+            rowNumber,
+            name: rawName,
+            reason: `Database constraint violation (duplicate chemical code): ${err.detail || err.message}`,
+          });
+        } else {
+          failed.push({
+            rowNumber,
+            name: rawName,
+            error: err.message || 'Failed to create chemical record',
+          });
+        }
+      }
+    }
+
+    return {
+      total: dto.records.length,
+      imported: imported.length,
+      skipped: skipped.length,
+      failed: failed.length,
+      details: {
+        imported,
+        skipped,
+        failed,
+      },
+    };
   }
 
   async findAll(query?: PaginationQueryDto) {

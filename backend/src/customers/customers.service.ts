@@ -1,10 +1,11 @@
-import { Injectable, Inject, NotFoundException, ConflictException, OnModuleInit } from '@nestjs/common';
+import { Injectable, Inject, NotFoundException, ConflictException, BadRequestException, OnModuleInit } from '@nestjs/common';
 import { DRIZZLE } from '../drizzle/drizzle.module';
 import { PostgresJsDatabase } from 'drizzle-orm/postgres-js';
 import * as schema from '../drizzle/schema/masters.schema';
 import { eq, sql, and, desc } from 'drizzle-orm';
 import { CreateCustomerDto } from './dto/create-customer.dto';
 import { UpdateCustomerDto } from './dto/update-customer.dto';
+import { BulkImportCustomersDto } from './dto/bulk-import-customer.dto';
 import { AuditService } from '../audit/audit.service';
 import { PaginationQueryDto } from '../common/dto/pagination.dto';
 import { getPaginationParams, buildPaginatedResult } from '../common/utils/pagination.util';
@@ -56,6 +57,189 @@ export class CustomersService implements OnModuleInit {
         throw error;
       }
     });
+  }
+
+  async bulkImport(dto: BulkImportCustomersDto, userId: string) {
+    if (!dto.records || dto.records.length === 0) {
+      throw new BadRequestException('No customer records provided for import');
+    }
+
+    const existing = await this.db
+      .select({
+        id: schema.customers.id,
+        customer_code: schema.customers.customer_code,
+        company_name: schema.customers.company_name,
+        tax_identifier: schema.customers.tax_identifier,
+      })
+      .from(schema.customers);
+
+    const existingCodeSet = new Set<string>();
+    const existingNameSet = new Set<string>();
+    const existingTaxIdSet = new Set<string>();
+
+    for (const c of existing) {
+      if (c.customer_code) existingCodeSet.add(c.customer_code.trim().toUpperCase());
+      if (c.company_name) existingNameSet.add(c.company_name.trim().toUpperCase());
+      if (c.tax_identifier) existingTaxIdSet.add(c.tax_identifier.trim().toUpperCase());
+    }
+
+    const seenInBatchCode = new Set<string>();
+    const seenInBatchName = new Set<string>();
+    const seenInBatchTaxId = new Set<string>();
+
+    const imported: { rowNumber: number; code: string; name: string }[] = [];
+    const skipped: { rowNumber: number; name: string; reason: string }[] = [];
+    const failed: { rowNumber: number; name: string; error: string }[] = [];
+
+    for (let i = 0; i < dto.records.length; i++) {
+      const row = dto.records[i];
+      const rowNumber = row.row_number || (i + 2);
+      const rawName = row.company_name?.trim();
+
+      if (!rawName) {
+        failed.push({
+          rowNumber,
+          name: '',
+          error: 'Required field "Company Name" is missing or empty',
+        });
+        continue;
+      }
+
+      const upperName = rawName.toUpperCase();
+      const rawCode = row.customer_code?.trim();
+      const upperCode = rawCode ? rawCode.toUpperCase() : null;
+      const rawTaxId = row.tax_identifier?.trim();
+      const upperTaxId = rawTaxId ? rawTaxId.toUpperCase() : null;
+
+      // Check duplicate within this import file first
+      if (seenInBatchName.has(upperName)) {
+        skipped.push({
+          rowNumber,
+          name: rawName,
+          reason: `Duplicate company name "${rawName}" within the import file`,
+        });
+        continue;
+      }
+
+      if (upperCode && seenInBatchCode.has(upperCode)) {
+        skipped.push({
+          rowNumber,
+          name: rawName,
+          reason: `Duplicate customer code "${rawCode}" within the import file`,
+        });
+        continue;
+      }
+
+      if (upperTaxId && seenInBatchTaxId.has(upperTaxId)) {
+        skipped.push({
+          rowNumber,
+          name: rawName,
+          reason: `Duplicate tax identifier "${rawTaxId}" within the import file`,
+        });
+        continue;
+      }
+
+      // Check duplicate in database
+      if (existingNameSet.has(upperName)) {
+        skipped.push({
+          rowNumber,
+          name: rawName,
+          reason: `Customer with company name "${rawName}" already exists in database`,
+        });
+        continue;
+      }
+
+      if (upperCode && existingCodeSet.has(upperCode)) {
+        skipped.push({
+          rowNumber,
+          name: rawName,
+          reason: `Customer code "${rawCode}" already exists in database`,
+        });
+        continue;
+      }
+
+      if (upperTaxId && existingTaxIdSet.has(upperTaxId)) {
+        skipped.push({
+          rowNumber,
+          name: rawName,
+          reason: `Tax identifier "${rawTaxId}" already exists in database`,
+        });
+        continue;
+      }
+
+      seenInBatchName.add(upperName);
+      if (upperCode) seenInBatchCode.add(upperCode);
+      if (upperTaxId) seenInBatchTaxId.add(upperTaxId);
+
+      try {
+        await this.db.transaction(async (tx) => {
+          let code = rawCode;
+          if (!code) {
+            const seqResult = await tx.execute(sql`SELECT 'CUST-' || lpad(nextval('customer_code_seq')::text, 6, '0') as code`);
+            code = (seqResult[0] as any).code as string;
+          }
+
+          const payload = {
+            customer_code: code,
+            company_name: rawName,
+            billing_address: row.billing_address?.trim() || null,
+            tax_identifier: rawTaxId || null,
+            phone: row.phone?.trim() || null,
+            email: row.email?.trim() || null,
+            is_active: row.is_active !== undefined ? Boolean(row.is_active) : true,
+          };
+
+          const result = await tx.insert(schema.customers).values(payload as any).returning();
+          const created = result[0];
+
+          await this.auditService.logTx(tx, {
+            userId,
+            action: 'CREATE_CUSTOMER',
+            entityType: 'customers',
+            entityId: created.id,
+            newData: created,
+          });
+
+          existingNameSet.add(upperName);
+          existingCodeSet.add(created.customer_code.trim().toUpperCase());
+          if (created.tax_identifier) {
+            existingTaxIdSet.add(created.tax_identifier.trim().toUpperCase());
+          }
+
+          imported.push({
+            rowNumber,
+            code: created.customer_code,
+            name: created.company_name,
+          });
+        });
+      } catch (err: any) {
+        if (err.code === '23505') {
+          skipped.push({
+            rowNumber,
+            name: rawName,
+            reason: `Database constraint violation (duplicate code or tax identifier): ${err.detail || err.message}`,
+          });
+        } else {
+          failed.push({
+            rowNumber,
+            name: rawName,
+            error: err.message || 'Failed to create customer record',
+          });
+        }
+      }
+    }
+
+    return {
+      total: dto.records.length,
+      imported: imported.length,
+      skipped: skipped.length,
+      failed: failed.length,
+      details: {
+        imported,
+        skipped,
+        failed,
+      },
+    };
   }
 
   async findAll(query?: PaginationQueryDto) {

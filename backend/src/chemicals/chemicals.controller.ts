@@ -3,6 +3,7 @@ import { ChemicalsService } from './chemicals.service';
 import { CreateChemicalDto } from './dto/create-chemical.dto';
 import { UpdateChemicalDto } from './dto/update-chemical.dto';
 import { CreateChemicalUnitDto } from './dto/create-chemical-unit.dto';
+import { BulkImportChemicalsDto } from './dto/bulk-import-chemical.dto';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
 import { Roles } from '../common/decorators/roles.decorator';
@@ -30,6 +31,12 @@ export class ChemicalsController {
   @Roles('MILL_MASTER')
   create(@Body() createDto: CreateChemicalDto, @CurrentUser() user: any) {
     return this.service.create(createDto, user.userId);
+  }
+
+  @Post('chemicals/bulk-import')
+  @Roles('MILL_MASTER')
+  bulkImport(@Body() importDto: BulkImportChemicalsDto, @CurrentUser() user: any) {
+    return this.service.bulkImport(importDto, user.userId);
   }
 
   @Get('chemicals')

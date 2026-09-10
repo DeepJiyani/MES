@@ -6,8 +6,15 @@ import { api } from '@/lib/api';
 import Link from 'next/link';
 import { StatusFilter } from '@/components/ui/StatusFilter';
 import { Pagination } from '@/components/ui/Pagination';
+import { MasterExcelImportModal } from '@/components/masters/MasterExcelImportModal';
+import { MASTER_IMPORT_CONFIGS } from '@/lib/master-import-configs';
+import { useAuth } from '@/lib/auth/AuthContext';
+import { FileSpreadsheet } from 'lucide-react';
 
 export default function ChemicalsPage() {
+  const { user } = useAuth();
+  const canImport = !user || user.role === 'MILL_MASTER';
+  const [isImportOpen, setIsImportOpen] = useState(false);
   const [data, setData] = useState<any[]>([]);
   const [total, setTotal] = useState(0);
   const [totalPages, setTotalPages] = useState(1);
@@ -131,6 +138,16 @@ export default function ChemicalsPage() {
             onChange={(e) => setSearchQuery(e.target.value)}
             className="border border-slate-300 text-slate-900 bg-white rounded px-3 py-1.5 text-sm w-full sm:w-64 focus:ring-blue-500 focus:border-blue-500 shadow-sm"
           />
+          {canImport && (
+            <button
+              type="button"
+              onClick={() => setIsImportOpen(true)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-emerald-600 text-white rounded hover:bg-emerald-700 transition font-medium text-sm whitespace-nowrap shadow-sm"
+            >
+              <FileSpreadsheet className="w-4 h-4" />
+              Import from Excel
+            </button>
+          )}
           <Link href="/chemicals/new" className="px-4 py-2 bg-blue-600 text-white rounded hover:bg-blue-700 transition font-medium whitespace-nowrap shadow-sm">
             Add Chemical
           </Link>
@@ -255,6 +272,16 @@ export default function ChemicalsPage() {
           />
         </div>
       )}
+
+      <MasterExcelImportModal
+        isOpen={isImportOpen}
+        onClose={() => setIsImportOpen(false)}
+        config={MASTER_IMPORT_CONFIGS.chemical}
+        onImportSuccess={() => {
+          fetchItems();
+          setActionSuccess('Chemical records imported successfully.');
+        }}
+      />
     </div>
   );
 }

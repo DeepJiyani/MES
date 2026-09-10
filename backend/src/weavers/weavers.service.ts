@@ -5,6 +5,7 @@ import * as schema from '../drizzle/schema/masters.schema';
 import { eq, sql, and, desc } from 'drizzle-orm';
 import { CreateWeaverDto } from './dto/create-weaver.dto';
 import { UpdateWeaverDto } from './dto/update-weaver.dto';
+import { BulkImportWeaversDto } from './dto/bulk-import-weaver.dto';
 import { AuditService } from '../audit/audit.service';
 import { PaginationQueryDto } from '../common/dto/pagination.dto';
 import { getPaginationParams, buildPaginatedResult } from '../common/utils/pagination.util';
@@ -94,6 +95,162 @@ export class WeaversService implements OnModuleInit {
         throw error;
       }
     });
+  }
+
+  async bulkImport(dto: BulkImportWeaversDto, userId: string) {
+    if (!dto.records || dto.records.length === 0) {
+      throw new BadRequestException('No weaver records provided for import');
+    }
+
+    const existing = await this.db
+      .select({
+        id: schema.weavers.id,
+        weaver_code: schema.weavers.weaver_code,
+        weaver_name: schema.weavers.weaver_name,
+      })
+      .from(schema.weavers);
+
+    const existingCodeSet = new Set<string>();
+    const existingNameSet = new Set<string>();
+
+    for (const w of existing) {
+      if (w.weaver_code) existingCodeSet.add(w.weaver_code.trim().toUpperCase());
+      if (w.weaver_name) existingNameSet.add(w.weaver_name.trim().toUpperCase());
+    }
+
+    const seenInBatchCode = new Set<string>();
+    const seenInBatchName = new Set<string>();
+
+    const imported: { rowNumber: number; code: string; name: string }[] = [];
+    const skipped: { rowNumber: number; name: string; reason: string }[] = [];
+    const failed: { rowNumber: number; name: string; error: string }[] = [];
+
+    for (let i = 0; i < dto.records.length; i++) {
+      const row = dto.records[i];
+      const rowNumber = row.row_number || (i + 2);
+      const rawName = row.weaver_name?.trim();
+
+      if (!rawName) {
+        failed.push({
+          rowNumber,
+          name: '',
+          error: 'Required field "Weaver Name" is missing or empty',
+        });
+        continue;
+      }
+
+      const upperName = rawName.toUpperCase();
+      const rawCode = row.weaver_code?.trim();
+      const upperCode = rawCode ? rawCode.toUpperCase() : null;
+
+      // Check duplicate within this import file first
+      if (seenInBatchName.has(upperName)) {
+        skipped.push({
+          rowNumber,
+          name: rawName,
+          reason: `Duplicate weaver name "${rawName}" within the import file`,
+        });
+        continue;
+      }
+
+      if (upperCode && seenInBatchCode.has(upperCode)) {
+        skipped.push({
+          rowNumber,
+          name: rawName,
+          reason: `Duplicate weaver code "${rawCode}" within the import file`,
+        });
+        continue;
+      }
+
+      // Check duplicate in database
+      if (existingNameSet.has(upperName)) {
+        skipped.push({
+          rowNumber,
+          name: rawName,
+          reason: `Weaver with name "${rawName}" already exists in database`,
+        });
+        continue;
+      }
+
+      if (upperCode && existingCodeSet.has(upperCode)) {
+        skipped.push({
+          rowNumber,
+          name: rawName,
+          reason: `Weaver code "${rawCode}" already exists in database`,
+        });
+        continue;
+      }
+
+      seenInBatchName.add(upperName);
+      if (upperCode) seenInBatchCode.add(upperCode);
+
+      try {
+        await this.db.transaction(async (tx) => {
+          let code = rawCode;
+          if (!code) {
+            const seqResult = await tx.execute(sql`SELECT 'WVR-' || lpad(nextval('weaver_code_seq')::text, 6, '0') as code`);
+            code = (seqResult[0] as any).code as string;
+          }
+
+          const payload = {
+            weaver_code: code,
+            weaver_name: rawName,
+            loom_type: row.loom_type?.trim() || null,
+            city_cluster: row.city_cluster?.trim() || null,
+            specialties: row.specialties?.trim() || null,
+            quality_rating: row.quality_rating?.trim() || null,
+            notes: row.notes?.trim() || null,
+            is_active: row.is_active !== undefined ? Boolean(row.is_active) : true,
+          };
+
+          const result = await tx.insert(schema.weavers).values(payload as any).returning();
+          const created = result[0];
+
+          await this.auditService.logTx(tx, {
+            userId,
+            action: 'CREATE_WEAVER',
+            entityType: 'weavers',
+            entityId: created.id,
+            newData: created,
+          });
+
+          existingNameSet.add(upperName);
+          existingCodeSet.add(created.weaver_code.trim().toUpperCase());
+
+          imported.push({
+            rowNumber,
+            code: created.weaver_code,
+            name: created.weaver_name,
+          });
+        });
+      } catch (err: any) {
+        if (err.code === '23505') {
+          skipped.push({
+            rowNumber,
+            name: rawName,
+            reason: `Database constraint violation (duplicate weaver code): ${err.detail || err.message}`,
+          });
+        } else {
+          failed.push({
+            rowNumber,
+            name: rawName,
+            error: err.message || 'Failed to create weaver record',
+          });
+        }
+      }
+    }
+
+    return {
+      total: dto.records.length,
+      imported: imported.length,
+      skipped: skipped.length,
+      failed: failed.length,
+      details: {
+        imported,
+        skipped,
+        failed,
+      },
+    };
   }
 
   async findAll(query?: PaginationQueryDto) {

@@ -2,6 +2,7 @@ import { Controller, Get, Post, Body, Put, Patch, Delete, Param, Query, UseGuard
 import { ColorsService } from './colors.service';
 import { CreateColorDto } from './dto/create-color.dto';
 import { UpdateColorDto } from './dto/update-color.dto';
+import { BulkImportColorsDto } from './dto/bulk-import-color.dto';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
 import { Roles } from '../common/decorators/roles.decorator';
@@ -17,6 +18,12 @@ export class ColorsController {
   @Roles('MILL_MASTER')
   create(@Body() createDto: CreateColorDto, @CurrentUser() user: any) {
     return this.service.create(createDto, user.userId);
+  }
+
+  @Post('bulk-import')
+  @Roles('MILL_MASTER')
+  bulkImport(@Body() importDto: BulkImportColorsDto, @CurrentUser() user: any) {
+    return this.service.bulkImport(importDto, user.userId);
   }
 
   @Get()
