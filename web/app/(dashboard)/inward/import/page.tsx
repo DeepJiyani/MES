@@ -23,7 +23,14 @@ import {
   Plus,
   Sparkles,
   X,
+  Columns,
 } from 'lucide-react';
+import {
+  INWARD_IMPORT_FIELDS,
+  readExcelSheetHeadersAndSamples,
+  applyColumnMapping,
+} from '@/lib/excel-column-mapper';
+import { ExcelColumnMappingStep } from '@/components/excel/ExcelColumnMappingStep';
 
 interface ParsedLotRow {
   rowIndex: number;
@@ -100,7 +107,15 @@ export default function InwardExcelImportPage() {
   const [loadingMasters, setLoadingMasters] = useState(true);
 
   // File & parsed data
+  const [step, setStep] = useState<'UPLOAD' | 'MAPPING' | 'PREVIEW'>('UPLOAD');
   const [fileName, setFileName] = useState('');
+  const [loadedWorkbook, setLoadedWorkbook] = useState<XLSX.WorkBook | null>(null);
+  const [availableSheets, setAvailableSheets] = useState<string[]>([]);
+  const [selectedSheet, setSelectedSheet] = useState<string>('');
+  const [rawJsonRows, setRawJsonRows] = useState<any[]>([]);
+  const [detectedHeaders, setDetectedHeaders] = useState<string[]>([]);
+  const [sampleValues, setSampleValues] = useState<Record<string, any[]>>({});
+  const [activeMapping, setActiveMapping] = useState<Record<string, string | null>>({});
   const [rawRows, setRawRows] = useState<any[]>([]);
   const [parsedRows, setParsedRows] = useState<ParsedLotRow[]>([]);
   const [isDragging, setIsDragging] = useState(false);
@@ -500,7 +515,7 @@ export default function InwardExcelImportPage() {
     }
   }, [rawRows, loadingMasters, validateAndMapRows]);
 
-  // File parsing
+  // File parsing & Header inspection
   const handleFile = (file: File) => {
     setServerError('');
     setImportResult(null);
@@ -511,11 +526,16 @@ export default function InwardExcelImportPage() {
       try {
         const data = new Uint8Array(e.target?.result as ArrayBuffer);
         const workbook = XLSX.read(data, { type: 'array', cellDates: true });
+        setLoadedWorkbook(workbook);
+
+        const sheetNames = workbook.SheetNames;
+        setAvailableSheets(sheetNames);
 
         // Prefer first sheet or sheet named 'Inward_Lots'
-        const sheetName = workbook.SheetNames.includes('Inward_Lots')
+        const sheetName = sheetNames.includes('Inward_Lots')
           ? 'Inward_Lots'
-          : workbook.SheetNames[0];
+          : sheetNames[0];
+        setSelectedSheet(sheetName);
 
         const worksheet = workbook.Sheets[sheetName];
         const jsonRows: any[] = XLSX.utils.sheet_to_json(worksheet, { defval: '' });
@@ -523,16 +543,69 @@ export default function InwardExcelImportPage() {
         if (!jsonRows || jsonRows.length === 0) {
           setServerError('The uploaded Excel file contains no data rows.');
           setRawRows([]);
+          setRawJsonRows([]);
+          setParsedRows([]);
           return;
         }
 
-        setRawRows(jsonRows);
+        const { headers, sampleValues: samples } = readExcelSheetHeadersAndSamples(worksheet);
+        if (!headers || headers.length === 0) {
+          setServerError('The uploaded Excel file contains no header row.');
+          setRawRows([]);
+          setRawJsonRows([]);
+          setParsedRows([]);
+          return;
+        }
+
+        setRawJsonRows(jsonRows);
+        setDetectedHeaders(headers);
+        setSampleValues(samples);
+        setStep('MAPPING');
       } catch (err: any) {
         setServerError(`Failed to parse Excel file: ${err.message || 'Unknown error'}`);
         setRawRows([]);
+        setRawJsonRows([]);
+        setParsedRows([]);
       }
     };
     reader.readAsArrayBuffer(file);
+  };
+
+  const handleSheetChange = (newSheet: string) => {
+    setSelectedSheet(newSheet);
+    if (!loadedWorkbook) return;
+    const worksheet = loadedWorkbook.Sheets[newSheet];
+    if (!worksheet) return;
+    const jsonRows: any[] = XLSX.utils.sheet_to_json(worksheet, { defval: '' });
+    const { headers, sampleValues: samples } = readExcelSheetHeadersAndSamples(worksheet);
+    setRawJsonRows(jsonRows);
+    setDetectedHeaders(headers);
+    setSampleValues(samples);
+  };
+
+  const handleConfirmMapping = (confirmedMapping: Record<string, string | null>) => {
+    setActiveMapping(confirmedMapping);
+    const normalizedRows = applyColumnMapping(rawJsonRows, confirmedMapping, INWARD_IMPORT_FIELDS);
+    setRawRows(normalizedRows);
+    setParsedRows(validateAndMapRows(normalizedRows));
+    setStep('PREVIEW');
+  };
+
+  const handleReset = () => {
+    setFileName('');
+    setLoadedWorkbook(null);
+    setAvailableSheets([]);
+    setSelectedSheet('');
+    setRawJsonRows([]);
+    setDetectedHeaders([]);
+    setSampleValues({});
+    setActiveMapping({});
+    setRawRows([]);
+    setParsedRows([]);
+    setServerError('');
+    setImportResult(null);
+    setStep('UPLOAD');
+    if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
   const handleDrop = (e: React.DragEvent) => {
@@ -1067,7 +1140,7 @@ export default function InwardExcelImportPage() {
       )}
 
       {/* Step 1: Upload Zone */}
-      {!importResult && (
+      {!importResult && step === 'UPLOAD' && (
         <div className="bg-white rounded-xl shadow-xs border border-slate-200 p-6 space-y-4">
           <div className="flex items-center justify-between pb-3 border-b border-slate-200">
             <div className="flex items-center gap-2">
@@ -1114,8 +1187,26 @@ export default function InwardExcelImportPage() {
         </div>
       )}
 
+      {/* Column Mapping Step */}
+      {!importResult && step === 'MAPPING' && (
+        <ExcelColumnMappingStep
+          fileName={fileName}
+          sheetName={selectedSheet}
+          availableSheets={availableSheets}
+          onSheetChange={handleSheetChange}
+          headers={detectedHeaders}
+          sampleValues={sampleValues}
+          systemFields={INWARD_IMPORT_FIELDS}
+          initialMapping={activeMapping}
+          onConfirmMapping={handleConfirmMapping}
+          onCancel={handleReset}
+          title="Inward Lots — Column Mapping"
+          subtitle="Confirm how your Excel columns map to inward lot fields (Customer, Quality, Received Meters, Takas, etc.)."
+        />
+      )}
+
       {/* Step 2: Preview & Validation Table */}
-      {!importResult && parsedRows.length > 0 && (
+      {!importResult && step === 'PREVIEW' && parsedRows.length > 0 && (
         <div className="bg-white rounded-xl shadow-xs border border-slate-200 p-6 space-y-5">
           {/* Preview Header & Summary Cards */}
           <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 pb-4 border-b border-slate-200">
@@ -1125,6 +1216,24 @@ export default function InwardExcelImportPage() {
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setStep('MAPPING')}
+                className="text-xs font-semibold text-slate-700 bg-white hover:bg-slate-100 border border-slate-300 px-3 py-1.5 rounded-lg transition inline-flex items-center gap-1.5 shadow-2xs cursor-pointer"
+                title="Review or edit column mappings"
+              >
+                <Columns className="w-3.5 h-3.5 text-blue-600" />
+                <span>Edit Mapping</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleReset}
+                className="text-xs font-semibold text-slate-600 hover:text-red-600 bg-white hover:bg-slate-50 border border-slate-200 px-3 py-1.5 rounded-lg transition inline-flex items-center gap-1.5 shadow-2xs cursor-pointer"
+                title="Discard file and upload another"
+              >
+                <span>Change File</span>
+              </button>
               {allRowsWithMissingCount > 0 && (
                 <>
                   <button

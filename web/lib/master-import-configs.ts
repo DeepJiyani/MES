@@ -90,11 +90,11 @@ const customerConfig: MasterImportConfig = {
   fetchExistingEndpoint: '/customers?all=true',
   downloadTemplate: generateCustomerExcelTemplate,
   expectedColumns: [
-    { name: 'Company Name', required: true, aliases: ['Customer Name', 'Company', 'Customer', 'Party Name'] },
+    { name: 'Company Name', required: true, aliases: ['Customer Name', 'Company', 'Customer', 'Party Name', 'Party', 'Client', 'Buyer'] },
     { name: 'Customer Code', required: false, aliases: ['Code', 'Cust Code'] },
-    { name: 'Billing Address', required: false, aliases: ['Address', 'Billing'] },
+    { name: 'Billing Address', required: false, aliases: ['Address', 'Billing', 'Registered Address'] },
     { name: 'Tax Identifier', required: false, aliases: ['GSTIN', 'GST', 'Tax ID', 'Tax Number'] },
-    { name: 'Phone', required: false, aliases: ['Contact Number', 'Mobile', 'Telephone'] },
+    { name: 'Phone', required: false, aliases: ['Contact Number', 'Mobile', 'Telephone', 'Contact'] },
     { name: 'Email', required: false, aliases: ['Email Address', 'Mail'] },
     { name: 'Status', required: false, aliases: ['Active Status', 'State'] },
   ],
@@ -200,13 +200,13 @@ const weaverConfig: MasterImportConfig = {
   fetchExistingEndpoint: '/weavers?all=true',
   downloadTemplate: generateWeaverExcelTemplate,
   expectedColumns: [
-    { name: 'Weaver Name', required: true, aliases: ['Name', 'Weaver', 'Mill Name'] },
+    { name: 'Weaver Name', required: true, aliases: ['Name', 'Weaver', 'Mill Name', 'Weaving Mill', 'Supplier', 'Vendor'] },
     { name: 'Weaver Code', required: false, aliases: ['Code', 'Wvr Code'] },
     { name: 'Loom Type', required: false, aliases: ['Loom', 'Machinery'] },
     { name: 'City Cluster', required: false, aliases: ['City', 'Cluster', 'Location'] },
     { name: 'Quality Rating', required: false, aliases: ['Rating', 'Grade'] },
     { name: 'Specialties', required: false, aliases: ['Specialty', 'Fabric Types'] },
-    { name: 'Notes', required: false, aliases: ['Remarks', 'Note'] },
+    { name: 'Notes', required: false, aliases: ['Remarks', 'Note', 'Comments'] },
     { name: 'Status', required: false, aliases: ['Active Status', 'State'] },
   ],
   previewColumns: [
@@ -315,7 +315,7 @@ const qualityConfig: MasterImportConfig = {
   fetchExistingEndpoint: '/qualities?all=true',
   downloadTemplate: generateQualityExcelTemplate,
   expectedColumns: [
-    { name: 'Quality Name', required: true, aliases: ['Name', 'Quality', 'Fabric Quality'] },
+    { name: 'Quality Name', required: true, aliases: ['Name', 'Quality', 'Fabric Quality', 'Sort Name', 'Sort No', 'Quality / Sort', 'Item'] },
     { name: 'Quality Code', required: false, aliases: ['Code', 'Qlt Code'] },
     { name: 'Fabric Type', required: false, aliases: ['Fabric', 'Type', 'Fiber'] },
     { name: 'Construction', required: false, aliases: ['Weave Construction', 'Construction Spec'] },
@@ -466,7 +466,7 @@ const colorConfig: MasterImportConfig = {
   fetchExistingEndpoint: '/colors?all=true',
   downloadTemplate: generateColorExcelTemplate,
   expectedColumns: [
-    { name: 'Color Name', required: true, aliases: ['Name', 'Color', 'Shade Name', 'Shade'] },
+    { name: 'Color Name', required: true, aliases: ['Name', 'Color', 'Colour', 'Colour Name', 'Shade Name', 'Shade'] },
     { name: 'Color Code', required: false, aliases: ['Code', 'Clr Code', 'Shade Code'] },
     { name: 'Color Group', required: false, aliases: ['Group', 'Dye Class', 'Category'] },
     { name: 'Unit', required: false, aliases: ['UOM', 'Unit of Measure'] },

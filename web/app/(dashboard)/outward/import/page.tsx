@@ -19,7 +19,14 @@ import {
   RefreshCw,
   Eye,
   Check,
+  Columns,
 } from 'lucide-react';
+import {
+  OUTWARD_IMPORT_FIELDS,
+  readExcelSheetHeadersAndSamples,
+  applyColumnMapping,
+} from '@/lib/excel-column-mapper';
+import { ExcelColumnMappingStep } from '@/components/excel/ExcelColumnMappingStep';
 
 interface ParsedOutwardRow {
   rowIndex: number;
@@ -42,7 +49,16 @@ function OutwardExcelImportContent() {
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
+  const [step, setStep] = useState<'UPLOAD' | 'MAPPING' | 'PREVIEW'>('UPLOAD');
   const [fileName, setFileName] = useState('');
+  const [loadedWorkbook, setLoadedWorkbook] = useState<XLSX.WorkBook | null>(null);
+  const [availableSheets, setAvailableSheets] = useState<string[]>([]);
+  const [selectedSheet, setSelectedSheet] = useState<string>('');
+  const [rawJsonRows, setRawJsonRows] = useState<any[]>([]);
+  const [detectedHeaders, setDetectedHeaders] = useState<string[]>([]);
+  const [sampleValues, setSampleValues] = useState<Record<string, any[]>>({});
+  const [activeMapping, setActiveMapping] = useState<Record<string, string | null>>({});
+
   const [rawRows, setRawRows] = useState<any[]>([]);
   const [parsedRows, setParsedRows] = useState<ParsedOutwardRow[]>([]);
   const [isDragging, setIsDragging] = useState(false);
@@ -231,25 +247,68 @@ function OutwardExcelImportContent() {
       try {
         const data = new Uint8Array(e.target?.result as ArrayBuffer);
         const workbook = XLSX.read(data, { type: 'array', cellDates: true });
+        setLoadedWorkbook(workbook);
 
-        const sheetName = workbook.SheetNames.find((s) => !s.toLowerCase().includes('instruction')) || workbook.SheetNames[0];
+        const sheetNames = workbook.SheetNames;
+        setAvailableSheets(sheetNames);
+
+        const sheetName =
+          sheetNames.find((s) => !s.toLowerCase().includes('instruction')) ||
+          sheetNames[0];
+        setSelectedSheet(sheetName);
+
         const worksheet = workbook.Sheets[sheetName];
-        const jsonRows = XLSX.utils.sheet_to_json(worksheet, { defval: '' });
+        const jsonRows: any[] = XLSX.utils.sheet_to_json(worksheet, { defval: '' });
 
         if (!jsonRows || jsonRows.length === 0) {
           setServerError('The uploaded Excel file contains no data rows.');
           setRawRows([]);
+          setRawJsonRows([]);
           setParsedRows([]);
           return;
         }
 
-        setRawRows(jsonRows);
-        setParsedRows(validateAndMapRows(jsonRows));
+        const { headers, sampleValues: samples } = readExcelSheetHeadersAndSamples(worksheet);
+        if (!headers || headers.length === 0) {
+          setServerError('The uploaded Excel file contains no header row.');
+          setRawRows([]);
+          setRawJsonRows([]);
+          setParsedRows([]);
+          return;
+        }
+
+        setRawJsonRows(jsonRows);
+        setDetectedHeaders(headers);
+        setSampleValues(samples);
+        setStep('MAPPING');
       } catch (err: any) {
         setServerError(`Failed to parse Excel file: ${err.message}`);
+        setRawRows([]);
+        setRawJsonRows([]);
+        setParsedRows([]);
       }
     };
     reader.readAsArrayBuffer(file);
+  };
+
+  const handleSheetChange = (newSheet: string) => {
+    setSelectedSheet(newSheet);
+    if (!loadedWorkbook) return;
+    const worksheet = loadedWorkbook.Sheets[newSheet];
+    if (!worksheet) return;
+    const jsonRows: any[] = XLSX.utils.sheet_to_json(worksheet, { defval: '' });
+    const { headers, sampleValues: samples } = readExcelSheetHeadersAndSamples(worksheet);
+    setRawJsonRows(jsonRows);
+    setDetectedHeaders(headers);
+    setSampleValues(samples);
+  };
+
+  const handleConfirmMapping = (confirmedMapping: Record<string, string | null>) => {
+    setActiveMapping(confirmedMapping);
+    const normalizedRows = applyColumnMapping(rawJsonRows, confirmedMapping, OUTWARD_IMPORT_FIELDS);
+    setRawRows(normalizedRows);
+    setParsedRows(validateAndMapRows(normalizedRows));
+    setStep('PREVIEW');
   };
 
   const handleDrop = (e: React.DragEvent<HTMLDivElement>) => {
@@ -262,10 +321,18 @@ function OutwardExcelImportContent() {
 
   const handleReset = () => {
     setFileName('');
+    setLoadedWorkbook(null);
+    setAvailableSheets([]);
+    setSelectedSheet('');
+    setRawJsonRows([]);
+    setDetectedHeaders([]);
+    setSampleValues({});
+    setActiveMapping({});
     setRawRows([]);
     setParsedRows([]);
     setServerError('');
     setImportResult(null);
+    setStep('UPLOAD');
     if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
@@ -430,7 +497,7 @@ function OutwardExcelImportContent() {
       )}
 
       {/* Step 1: Upload Zone */}
-      {!importResult && (
+      {!importResult && step === 'UPLOAD' && (
         <div className="bg-white p-6 rounded-xl border border-slate-200 shadow-xs space-y-4">
           <div className="flex items-center justify-between">
             <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
@@ -494,8 +561,26 @@ function OutwardExcelImportContent() {
         </div>
       )}
 
+      {/* Column Mapping Step */}
+      {!importResult && step === 'MAPPING' && (
+        <ExcelColumnMappingStep
+          fileName={fileName}
+          sheetName={selectedSheet}
+          availableSheets={availableSheets}
+          onSheetChange={handleSheetChange}
+          headers={detectedHeaders}
+          sampleValues={sampleValues}
+          systemFields={OUTWARD_IMPORT_FIELDS}
+          initialMapping={activeMapping}
+          onConfirmMapping={handleConfirmMapping}
+          onCancel={handleReset}
+          title="Outward Lots — Column Mapping"
+          subtitle="Confirm how columns in your file map to outward transaction fields (Lot Number, Takas, Meters, etc.)."
+        />
+      )}
+
       {/* Step 2: Preview & Validation Table */}
-      {!importResult && parsedRows.length > 0 && (
+      {!importResult && step === 'PREVIEW' && parsedRows.length > 0 && (
         <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden space-y-4 p-6">
           <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
             <div>
@@ -506,6 +591,26 @@ function OutwardExcelImportContent() {
               <p className="text-xs text-slate-500 mt-0.5">
                 Verify parsed lot numbers, takas, and meters before confirming transaction.
               </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setStep('MAPPING')}
+                className="text-xs font-semibold text-slate-700 bg-white hover:bg-slate-100 border border-slate-300 px-3 py-1.5 rounded-lg transition inline-flex items-center gap-1.5 shadow-2xs cursor-pointer"
+                title="Edit column mappings"
+              >
+                <Columns className="w-3.5 h-3.5 text-blue-600" />
+                <span>Edit Mapping</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleReset}
+                className="text-xs font-semibold text-slate-600 hover:text-red-600 bg-white hover:bg-slate-50 border border-slate-200 px-3 py-1.5 rounded-lg transition inline-flex items-center gap-1.5 shadow-2xs cursor-pointer"
+              >
+                <span>Change File</span>
+              </button>
             </div>
 
             {/* Filter Tabs */}

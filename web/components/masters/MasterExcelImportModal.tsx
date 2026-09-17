@@ -19,7 +19,14 @@ import {
   ChevronLeft,
   ChevronRight,
   RefreshCw,
+  Columns,
 } from 'lucide-react';
+import {
+  masterColumnsToImportFields,
+  readExcelSheetHeadersAndSamples,
+  applyColumnMapping,
+} from '@/lib/excel-column-mapper';
+import { ExcelColumnMappingStep } from '@/components/excel/ExcelColumnMappingStep';
 
 interface MasterExcelImportModalProps {
   isOpen: boolean;
@@ -50,8 +57,16 @@ export function MasterExcelImportModal({
 }: MasterExcelImportModalProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
 
+  // Flow Step: UPLOAD -> MAPPING -> PREVIEW
+  const [step, setStep] = useState<'UPLOAD' | 'MAPPING' | 'PREVIEW'>('UPLOAD');
+
   // Parsing & File State
   const [file, setFile] = useState<File | null>(null);
+  const [loadedWorkbook, setLoadedWorkbook] = useState<XLSX.WorkBook | null>(null);
+  const [detectedHeaders, setDetectedHeaders] = useState<string[]>([]);
+  const [sampleValues, setSampleValues] = useState<Record<string, any[]>>({});
+  const [activeMapping, setActiveMapping] = useState<Record<string, string | null>>({});
+
   const [parsing, setParsing] = useState(false);
   const [parseError, setParseError] = useState<string | null>(null);
   const [parsedRows, setParsedRows] = useState<ParsedRowResult[]>([]);
@@ -70,10 +85,20 @@ export function MasterExcelImportModal({
   const [importError, setImportError] = useState<string | null>(null);
   const [serverResult, setServerResult] = useState<ImportServerResult | null>(null);
 
+  // Convert expectedColumns to ImportFieldDefinition[] for mapper
+  const systemFields = useMemo(() => {
+    return masterColumnsToImportFields(config.expectedColumns);
+  }, [config.expectedColumns]);
+
   // Reset all state when modal opens or config changes
   useEffect(() => {
     if (isOpen) {
       setFile(null);
+      setLoadedWorkbook(null);
+      setDetectedHeaders([]);
+      setSampleValues({});
+      setActiveMapping({});
+      setStep('UPLOAD');
       setParsing(false);
       setParseError(null);
       setParsedRows([]);
@@ -107,9 +132,46 @@ export function MasterExcelImportModal({
     }
   }, [isOpen, config]);
 
-  // Handle parsing a chosen workbook sheet
+  // Read headers and sample rows for the mapping screen
+  const loadSheetHeaders = useCallback(
+    (workbook: XLSX.WorkBook, sheetName: string) => {
+      setParsing(true);
+      setParseError(null);
+      try {
+        const sheet = workbook.Sheets[sheetName];
+        if (!sheet) {
+          setParseError(`Sheet "${sheetName}" was not found in the workbook.`);
+          setParsing(false);
+          return;
+        }
+
+        const { headers, sampleValues: samples } = readExcelSheetHeadersAndSamples(sheet);
+        if (!headers || headers.length === 0) {
+          setParseError(`Sheet "${sheetName}" is empty or has no header row.`);
+          setParsing(false);
+          return;
+        }
+
+        setDetectedHeaders(headers);
+        setSampleValues(samples);
+        setStep('MAPPING');
+      } catch (err: any) {
+        setParseError(`Failed to inspect Excel headers: ${err?.message || 'Unknown error'}`);
+      } finally {
+        setParsing(false);
+      }
+    },
+    []
+  );
+
+  // Handle parsing a chosen workbook sheet with confirmed column mapping
   const parseWorkbookSheet = useCallback(
-    (workbook: XLSX.WorkBook, sheetName: string, dbItems: any[]) => {
+    (
+      workbook: XLSX.WorkBook,
+      sheetName: string,
+      dbItems: any[],
+      mappingOverride?: Record<string, string | null>
+    ) => {
       setParsing(true);
       setParseError(null);
       setParsedRows([]);
@@ -133,35 +195,18 @@ export function MasterExcelImportModal({
           return;
         }
 
-        // Schema / Column header verification: verify required columns
-        const firstRowKeys = Object.keys(rawJson[0]);
-        const missingRequiredCols = config.expectedColumns.filter((col) => {
-          if (!col.required) return false;
-          const targetKeys = [col.name, ...(col.aliases || [])].map((k) =>
-            k.toLowerCase().replace(/[^a-z0-9]/g, '')
-          );
-          return !firstRowKeys.some((k) =>
-            targetKeys.includes(k.toLowerCase().replace(/[^a-z0-9]/g, ''))
-          );
-        });
+        // Apply confirmed column mapping to normalize raw rows
+        const currentMapping = mappingOverride || activeMapping;
+        const normalizedRows = applyColumnMapping(rawJson, currentMapping, systemFields);
 
-        if (missingRequiredCols.length > 0) {
-          const colNames = missingRequiredCols.map((c) => `"${c.name}"`).join(', ');
-          setParseError(
-            `Selected sheet is missing required column(s): ${colNames}. Please download and use the official ${config.title} template.`
-          );
-          setParsing(false);
-          return;
-        }
-
-        // Parse & validate row by row
+        // Parse & validate row by row using existing logic
         const seenInFile = {
           names: new Set<string>(),
           codes: new Set<string>(),
         };
 
         const validatedResults: ParsedRowResult[] = [];
-        rawJson.forEach((row, index) => {
+        normalizedRows.forEach((row, index) => {
           // Row 1 is header, so row 2 is the first data row
           const excelRowNumber = index + 2;
           const result = config.parseAndValidateRow(row, excelRowNumber, dbItems, seenInFile);
@@ -169,6 +214,7 @@ export function MasterExcelImportModal({
         });
 
         setParsedRows(validatedResults);
+        setStep('PREVIEW');
         setPage(1);
       } catch (err: any) {
         setParseError(`Failed to parse Excel sheet: ${err?.message || 'Unknown error'}`);
@@ -176,7 +222,7 @@ export function MasterExcelImportModal({
         setParsing(false);
       }
     },
-    [config]
+    [config, activeMapping, systemFields]
   );
 
   // File selection handler
@@ -199,6 +245,7 @@ export function MasterExcelImportModal({
       try {
         const buffer = e.target?.result as ArrayBuffer;
         const workbook = XLSX.read(buffer, { type: 'array', cellDates: false });
+        setLoadedWorkbook(workbook);
 
         const sheetNames = workbook.SheetNames;
         setAvailableSheets(sheetNames);
@@ -217,7 +264,7 @@ export function MasterExcelImportModal({
         }
 
         setSelectedSheet(chosenSheet);
-        parseWorkbookSheet(workbook, chosenSheet, existingItems);
+        loadSheetHeaders(workbook, chosenSheet);
       } catch (err: any) {
         setParseError(`Failed to read Excel file: ${err?.message || 'Invalid file format'}`);
         setParsing(false);
@@ -304,8 +351,19 @@ export function MasterExcelImportModal({
 
   const handleReset = () => {
     setFile(null);
-    setParsedRows([]);
+    setLoadedWorkbook(null);
+    setDetectedHeaders([]);
+    setSampleValues({});
+    setActiveMapping({});
+    setStep('UPLOAD');
+    setParsing(false);
     setParseError(null);
+    setParsedRows([]);
+    setAvailableSheets([]);
+    setSelectedSheet('');
+    setActiveTab('ALL');
+    setPage(1);
+    setImporting(false);
     setServerResult(null);
     setImportError(null);
     if (fileInputRef.current) {
@@ -442,8 +500,8 @@ export function MasterExcelImportModal({
           ) : (
             /* UPLOAD & PREVIEW VIEW */
             <>
-              {/* File Dropzone */}
-              {!file ? (
+              {/* File Dropzone / Column Mapping / Selected File Header */}
+              {!file || step === 'UPLOAD' ? (
                 <div
                   onDragOver={(e) => e.preventDefault()}
                   onDrop={handleDrop}
@@ -476,8 +534,33 @@ export function MasterExcelImportModal({
                     Need the template? Click <strong className="text-blue-600 font-medium">Download Template</strong> above to get pre-formatted columns.
                   </div>
                 </div>
+              ) : step === 'MAPPING' ? (
+                <ExcelColumnMappingStep
+                  fileName={file.name}
+                  sheetName={selectedSheet}
+                  availableSheets={availableSheets}
+                  onSheetChange={(newSheet) => {
+                    setSelectedSheet(newSheet);
+                    if (loadedWorkbook) {
+                      loadSheetHeaders(loadedWorkbook, newSheet);
+                    }
+                  }}
+                  headers={detectedHeaders}
+                  sampleValues={sampleValues}
+                  systemFields={systemFields}
+                  initialMapping={activeMapping}
+                  onConfirmMapping={(confirmedMapping) => {
+                    setActiveMapping(confirmedMapping);
+                    if (loadedWorkbook) {
+                      parseWorkbookSheet(loadedWorkbook, selectedSheet, existingItems, confirmedMapping);
+                    }
+                  }}
+                  onCancel={handleReset}
+                  title={`${config.title} — Column Mapping`}
+                  subtitle={`Review how columns in "${file.name}" match ${config.title} system fields.`}
+                />
               ) : (
-                /* Selected File Header */
+                /* Selected File Header in PREVIEW step */
                 <div className="p-4 bg-slate-50 border border-slate-200 rounded-lg flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
                   <div className="flex items-center gap-3">
                     <div className="p-2 bg-blue-100 text-blue-700 rounded-lg">
@@ -486,39 +569,20 @@ export function MasterExcelImportModal({
                     <div>
                       <p className="text-sm font-semibold text-slate-900">{file.name}</p>
                       <p className="text-xs text-slate-500">
-                        {(file.size / 1024).toFixed(1)} KB • {counts.total} record(s) found
+                        {(file.size / 1024).toFixed(1)} KB • {counts.total} record(s) parsed
                       </p>
                     </div>
                   </div>
 
                   <div className="flex items-center gap-3 w-full sm:w-auto">
-                    {availableSheets.length > 1 && (
-                      <div className="flex items-center gap-1.5 text-xs text-slate-600">
-                        <span>Sheet:</span>
-                        <select
-                          value={selectedSheet}
-                          onChange={(e) => {
-                            const newSheet = e.target.value;
-                            setSelectedSheet(newSheet);
-                            // Re-read file with new sheet
-                            const reader = new FileReader();
-                            reader.onload = (evt) => {
-                              const b = evt.target?.result as ArrayBuffer;
-                              const wb = XLSX.read(b, { type: 'array', cellDates: false });
-                              parseWorkbookSheet(wb, newSheet, existingItems);
-                            };
-                            reader.readAsArrayBuffer(file);
-                          }}
-                          className="border border-slate-300 rounded px-2 py-1 text-xs bg-white text-slate-800 focus:ring-blue-500"
-                        >
-                          {availableSheets.map((s) => (
-                            <option key={s} value={s}>
-                              {s}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                    )}
+                    <button
+                      type="button"
+                      onClick={() => setStep('MAPPING')}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 bg-white hover:bg-slate-100 border border-slate-300 rounded-lg transition"
+                    >
+                      <Columns className="w-3.5 h-3.5 text-blue-600" />
+                      Edit Mapping
+                    </button>
                     <button
                       onClick={handleReset}
                       disabled={importing}
@@ -561,7 +625,7 @@ export function MasterExcelImportModal({
               )}
 
               {/* PREVIEW SUMMARY & TABLE */}
-              {!parsing && parsedRows.length > 0 && (
+              {!parsing && step === 'PREVIEW' && parsedRows.length > 0 && (
                 <div className="space-y-4">
                   {/* Summary Stat Pills */}
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
@@ -791,56 +855,58 @@ export function MasterExcelImportModal({
         </div>
 
         {/* Modal Footer */}
-        <div className="px-6 py-4 border-t border-slate-200 bg-slate-50 flex items-center justify-between">
-          {serverResult ? (
-            <div className="flex items-center justify-end w-full gap-3">
-              <button
-                type="button"
-                onClick={handleReset}
-                className="px-4 py-2 text-sm font-medium text-slate-700 hover:text-slate-900 bg-white border border-slate-300 rounded-lg hover:bg-slate-100 transition"
-              >
-                Import Another File
-              </button>
-              <button
-                type="button"
-                onClick={onClose}
-                className="px-5 py-2 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-lg transition shadow-sm"
-              >
-                Done
-              </button>
-            </div>
-          ) : (
-            <>
-              <button
-                type="button"
-                onClick={onClose}
-                disabled={importing}
-                className="px-4 py-2 text-sm font-medium text-slate-700 hover:text-slate-900 bg-white border border-slate-300 rounded-lg hover:bg-slate-100 transition disabled:opacity-50"
-              >
-                Cancel
-              </button>
-
-              <div className="flex items-center gap-3">
-                {parsedRows.length > 0 && (
-                  <span className="text-xs text-slate-500 hidden sm:inline">
-                    {counts.valid} of {counts.total} rows ready
-                  </span>
-                )}
+        {step !== 'MAPPING' && (
+          <div className="px-6 py-4 border-t border-slate-200 bg-slate-50 flex items-center justify-between">
+            {serverResult ? (
+              <div className="flex items-center justify-end w-full gap-3">
                 <button
                   type="button"
-                  onClick={handleExecuteImport}
-                  disabled={counts.valid === 0 || importing || parsing}
-                  className="inline-flex items-center gap-2 px-5 py-2 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 disabled:bg-slate-300 disabled:cursor-not-allowed rounded-lg transition shadow-sm"
+                  onClick={handleReset}
+                  className="px-4 py-2 text-sm font-medium text-slate-700 hover:text-slate-900 bg-white border border-slate-300 rounded-lg hover:bg-slate-100 transition"
                 >
-                  {importing && <RefreshCw className="w-4 h-4 animate-spin" />}
-                  {importing
-                    ? 'Importing records...'
-                    : `Import ${counts.valid} Record${counts.valid === 1 ? '' : 's'}`}
+                  Import Another File
+                </button>
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="px-5 py-2 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-lg transition shadow-sm"
+                >
+                  Done
                 </button>
               </div>
-            </>
-          )}
-        </div>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  onClick={onClose}
+                  disabled={importing}
+                  className="px-4 py-2 text-sm font-medium text-slate-700 hover:text-slate-900 bg-white border border-slate-300 rounded-lg hover:bg-slate-100 transition disabled:opacity-50"
+                >
+                  Cancel
+                </button>
+
+                <div className="flex items-center gap-3">
+                  {parsedRows.length > 0 && (
+                    <span className="text-xs text-slate-500 hidden sm:inline">
+                      {counts.valid} of {counts.total} rows ready
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    onClick={handleExecuteImport}
+                    disabled={counts.valid === 0 || importing || parsing}
+                    className="inline-flex items-center gap-2 px-5 py-2 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 disabled:bg-slate-300 disabled:cursor-not-allowed rounded-lg transition shadow-sm"
+                  >
+                    {importing && <RefreshCw className="w-4 h-4 animate-spin" />}
+                    {importing
+                      ? 'Importing records...'
+                      : `Import ${counts.valid} Record${counts.valid === 1 ? '' : 's'}`}
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+        )}
       </div>
     </div>
   );
