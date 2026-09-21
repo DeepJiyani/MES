@@ -228,6 +228,11 @@ export function RecipeProcessHierarchyPrint({
     return (type || 'ACTION').replace(/_/g, ' ');
   };
 
+  const formatProcessName = (rawName?: string, fallbackCode?: string) => {
+    const raw = rawName || fallbackCode || 'Process';
+    return raw.replace(/^#?\d+\s*[-–—:]*\s*/, '').trim() || raw;
+  };
+
   return (
     <div className="space-y-3">
       {/* V2 PROCESS ROUTE HIERARCHY */}
@@ -243,11 +248,8 @@ export function RecipeProcessHierarchyPrint({
                 {/* 1. Main Process Header */}
                 <div className="bg-slate-100 border-b border-slate-300 px-3 py-1.5 flex items-center justify-between print-avoid-break">
                   <div className="flex items-center gap-2">
-                    <span className="w-4 h-4 rounded bg-slate-800 text-white font-bold text-[10px] flex items-center justify-center font-mono">
-                      {proc.sequence_no || pIdx + 1}
-                    </span>
                     <span className="font-bold text-slate-900 text-xs tracking-tight uppercase">
-                      {proc.process_name || proc.process_code || `Process #${pIdx + 1}`}
+                      {formatProcessName(proc.process_name, proc.process_code)}
                     </span>
                     {proc.process_code && (
                       <span className="font-mono text-[11px] text-slate-500">
@@ -371,11 +373,8 @@ export function RecipeProcessHierarchyPrint({
             >
               <div className="flex items-center justify-between border-b border-slate-200 pb-2">
                 <div className="flex items-center gap-2">
-                  <span className="w-5 h-5 rounded bg-slate-800 text-white font-bold text-xs flex items-center justify-center font-mono">
-                    {step.sequence_no || sIdx + 1}
-                  </span>
                   <span className="font-bold text-sm text-slate-900">
-                    {step.process_name || `Step #${sIdx + 1}`}
+                    {formatProcessName(step.process_name)}
                   </span>
                 </div>
                 {step.required_machine_class && (
