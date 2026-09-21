@@ -68,15 +68,35 @@ export class WeaversService implements OnModuleInit {
     }
   }
 
+  private resolveIsActive(status?: string, isActive?: boolean): boolean {
+    if (status !== undefined && status !== null && String(status).trim() !== '') {
+      const normalized = String(status).trim().toUpperCase();
+      if (normalized === 'DEACTIVATED' || normalized === 'INACTIVE') {
+        return false;
+      }
+      if (normalized === 'ACTIVE') {
+        return true;
+      }
+    }
+    if (isActive !== undefined && isActive !== null) {
+      return Boolean(isActive);
+    }
+    return true; // Default to ACTIVE
+  }
+
   async create(createDto: CreateWeaverDto, userId: string) {
     return await this.db.transaction(async (tx) => {
       try {
         const seqResult = await tx.execute(sql`SELECT 'WVR-' || lpad(nextval('weaver_code_seq')::text, 6, '0') as code`);
         const generatedCode = (seqResult[0] as any).code as string;
 
+        const { status, is_active, ...rest } = createDto;
+        const isActive = this.resolveIsActive(status, is_active);
+
         const payload = {
-          ...createDto,
+          ...rest,
           weaver_code: generatedCode,
+          is_active: isActive,
         };
 
         const result = await tx.insert(schema.weavers).values(payload as any).returning();
@@ -192,6 +212,8 @@ export class WeaversService implements OnModuleInit {
             code = (seqResult[0] as any).code as string;
           }
 
+          const isActive = this.resolveIsActive(row.status, row.is_active);
+
           const payload = {
             weaver_code: code,
             weaver_name: rawName,
@@ -200,7 +222,7 @@ export class WeaversService implements OnModuleInit {
             specialties: row.specialties?.trim() || null,
             quality_rating: row.quality_rating?.trim() || null,
             notes: row.notes?.trim() || null,
-            is_active: row.is_active !== undefined ? Boolean(row.is_active) : true,
+            is_active: isActive,
           };
 
           const result = await tx.insert(schema.weavers).values(payload as any).returning();
@@ -310,6 +332,10 @@ export class WeaversService implements OnModuleInit {
       if (existing.length === 0) throw new NotFoundException('Weaver not found');
 
       const updateData: any = { ...updateDto };
+      if (updateData.status !== undefined) {
+        updateData.is_active = this.resolveIsActive(updateData.status, updateData.is_active);
+        delete updateData.status;
+      }
       updateData.updated_at = new Date();
 
       try {

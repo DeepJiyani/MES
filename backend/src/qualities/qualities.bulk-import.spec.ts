@@ -2,7 +2,8 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { QualitysService } from './qualities.service';
 import { DRIZZLE } from '../drizzle/drizzle.module';
 import { AuditService } from '../audit/audit.service';
-import { BadRequestException } from '@nestjs/common';
+import { BadRequestException, ValidationPipe } from '@nestjs/common';
+import { BulkImportQualitiesDto } from './dto/bulk-import-quality.dto';
 
 import * as schema from '../drizzle/schema/masters.schema';
 
@@ -11,9 +12,11 @@ describe('QualitysService - Bulk Import from Excel', () => {
   let mockDb: any;
   let mockAuditService: any;
   let seqCounter = 0;
+  let insertedRecords: any[] = [];
 
   beforeEach(async () => {
     seqCounter = 0;
+    insertedRecords = [];
     mockAuditService = {
       logTx: jest.fn().mockResolvedValue(undefined),
     };
@@ -39,9 +42,12 @@ describe('QualitysService - Bulk Import from Excel', () => {
             return [{ code: `QLT-${String(seqCounter).padStart(6, '0')}` }];
           }),
           insert: jest.fn().mockReturnValue({
-            values: jest.fn().mockImplementation((val) => ({
-              returning: jest.fn().mockResolvedValue([{ id: `uuid-${seqCounter}`, ...val }]),
-            })),
+            values: jest.fn().mockImplementation((val) => {
+              insertedRecords.push(val);
+              return {
+                returning: jest.fn().mockResolvedValue([{ id: `uuid-${seqCounter}`, ...val }]),
+              };
+            }),
           }),
         };
         return await cb(fakeTx);
@@ -194,5 +200,228 @@ describe('QualitysService - Bulk Import from Excel', () => {
 
   it('should reject empty records payload with BadRequestException', async () => {
     await expect(service.bulkImport({ records: [] }, 'user-uuid-1')).rejects.toThrow(BadRequestException);
+  });
+
+  describe('Status and Field handling during import', () => {
+    it('should accept records without status and persist them as ACTIVE (is_active: true)', async () => {
+      const payload = {
+        records: [
+          {
+            row_number: 2,
+            quality_name: 'Status Omitted Quality',
+            fiber_type: 'Cotton',
+          },
+        ],
+      };
+
+      const result = await service.bulkImport(payload, 'user-uuid-1');
+
+      expect(result.total).toBe(1);
+      expect(result.imported).toBe(1);
+      expect(insertedRecords).toHaveLength(1);
+      expect(insertedRecords[0].is_active).toBe(true);
+      expect(insertedRecords[0].status).toBeUndefined();
+    });
+
+    it('should accept records with explicit status: "ACTIVE" and persist as is_active: true', async () => {
+      const payload = {
+        records: [
+          {
+            row_number: 2,
+            quality_name: 'Explicit Active Quality',
+            status: 'ACTIVE',
+          },
+        ],
+      };
+
+      const result = await service.bulkImport(payload, 'user-uuid-1');
+
+      expect(result.total).toBe(1);
+      expect(result.imported).toBe(1);
+      expect(insertedRecords).toHaveLength(1);
+      expect(insertedRecords[0].is_active).toBe(true);
+      expect(insertedRecords[0].status).toBeUndefined();
+    });
+
+    it('should accept records with explicit status: "DEACTIVATED" and persist as is_active: false', async () => {
+      const payload = {
+        records: [
+          {
+            row_number: 2,
+            quality_name: 'Explicit Deactivated Quality',
+            status: 'DEACTIVATED',
+          },
+        ],
+      };
+
+      const result = await service.bulkImport(payload, 'user-uuid-1');
+
+      expect(result.total).toBe(1);
+      expect(result.imported).toBe(1);
+      expect(insertedRecords).toHaveLength(1);
+      expect(insertedRecords[0].is_active).toBe(false);
+    });
+
+    it('should map fabric_type to fiber_type when fiber_type is omitted', async () => {
+      const payload = {
+        records: [
+          {
+            row_number: 2,
+            quality_name: 'Fabric Type Quality',
+            fabric_type: 'Polyester',
+          },
+        ],
+      };
+
+      const result = await service.bulkImport(payload, 'user-uuid-1');
+
+      expect(result.total).toBe(1);
+      expect(result.imported).toBe(1);
+      expect(insertedRecords).toHaveLength(1);
+      expect(insertedRecords[0].fiber_type).toBe('Polyester');
+      expect(insertedRecords[0].fabric_type).toBeUndefined();
+    });
+
+    it('should accept numeric width and weight_gsm and convert them to strings', async () => {
+      const payload = {
+        records: [
+          {
+            row_number: 2,
+            quality_name: 'Numeric Dimensions Quality',
+            width: 180 as any,
+            weight_gsm: 140 as any,
+          },
+        ],
+      };
+
+      const result = await service.bulkImport(payload, 'user-uuid-1');
+
+      expect(result.total).toBe(1);
+      expect(result.imported).toBe(1);
+      expect(insertedRecords).toHaveLength(1);
+      expect(insertedRecords[0].width).toBe('180');
+      expect(insertedRecords[0].weight_gsm).toBe('140');
+    });
+  });
+
+  describe('BulkImportQualitiesDto validation with ValidationPipe', () => {
+    const pipe = new ValidationPipe({
+      whitelist: true,
+      forbidNonWhitelisted: true,
+      transform: true,
+    });
+
+    it('should accept records with status property without throwing "property status should not exist"', async () => {
+      const payload = {
+        records: [
+          {
+            row_number: 2,
+            quality_name: 'Valid Quality With Status',
+            status: 'ACTIVE',
+          },
+        ],
+      };
+
+      const transformed = await pipe.transform(payload, {
+        type: 'body',
+        metatype: BulkImportQualitiesDto,
+      });
+      expect(transformed.records[0].status).toBe('ACTIVE');
+    });
+
+    it('should accept records with fabric_type without throwing "property fabric_type should not exist"', async () => {
+      const payload = {
+        records: [
+          {
+            row_number: 2,
+            quality_name: 'Valid Quality With Fabric Type',
+            fabric_type: 'Cotton',
+          },
+        ],
+      };
+
+      const transformed = await pipe.transform(payload, {
+        type: 'body',
+        metatype: BulkImportQualitiesDto,
+      });
+      expect(transformed.records[0].fabric_type).toBe('Cotton');
+    });
+
+    it('should accept records with numeric width and weight_gsm without throwing validation error', async () => {
+      const payload = {
+        records: [
+          {
+            row_number: 2,
+            quality_name: 'Valid Quality With Numbers',
+            width: 180,
+            weight_gsm: 140,
+          },
+        ],
+      };
+
+      const transformed = await pipe.transform(payload, {
+        type: 'body',
+        metatype: BulkImportQualitiesDto,
+      });
+      expect(transformed.records[0].width).toBe('180');
+      expect(transformed.records[0].weight_gsm).toBe('140');
+    });
+
+    it('should accept records with string width and weight_gsm', async () => {
+      const payload = {
+        records: [
+          {
+            row_number: 2,
+            quality_name: 'Valid Quality With Strings',
+            width: '58 inches',
+            weight_gsm: '180 GSM',
+          },
+        ],
+      };
+
+      const transformed = await pipe.transform(payload, {
+        type: 'body',
+        metatype: BulkImportQualitiesDto,
+      });
+      expect(transformed.records[0].width).toBe('58 inches');
+      expect(transformed.records[0].weight_gsm).toBe('180 GSM');
+    });
+
+    it('should accept records without optional fields', async () => {
+      const payload = {
+        records: [
+          {
+            row_number: 2,
+            quality_name: 'Minimal Quality',
+          },
+        ],
+      };
+
+      const transformed = await pipe.transform(payload, {
+        type: 'body',
+        metatype: BulkImportQualitiesDto,
+      });
+      expect(transformed.records[0].status).toBeUndefined();
+      expect(transformed.records[0].fabric_type).toBeUndefined();
+    });
+
+    it('should reject invalid status with validation error', async () => {
+      const payload = {
+        records: [
+          {
+            row_number: 2,
+            quality_name: 'Invalid Status Quality',
+            status: 'INVALID_STATUS',
+          },
+        ],
+      };
+
+      await expect(
+        pipe.transform(payload, {
+          type: 'body',
+          metatype: BulkImportQualitiesDto,
+        }),
+      ).rejects.toThrow();
+    });
   });
 });

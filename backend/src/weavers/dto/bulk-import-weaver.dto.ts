@@ -1,4 +1,4 @@
-import { IsString, IsBoolean, IsOptional, IsNotEmpty, IsArray, ValidateNested, ArrayMinSize, IsInt, Min } from 'class-validator';
+import { IsString, IsBoolean, IsOptional, IsNotEmpty, IsArray, ValidateNested, ArrayMinSize, IsInt, Min, IsIn } from 'class-validator';
 import { Type } from 'class-transformer';
 
 export class ImportWeaverRowDto {
@@ -34,6 +34,13 @@ export class ImportWeaverRowDto {
   @IsOptional()
   @IsString()
   notes?: string;
+
+  @IsOptional()
+  @IsString()
+  @IsIn(['ACTIVE', 'DEACTIVATED', 'INACTIVE', 'active', 'deactivated', 'inactive'], {
+    message: 'status must be either ACTIVE, DEACTIVATED, or INACTIVE',
+  })
+  status?: string;
 
   @IsOptional()
   @IsBoolean()

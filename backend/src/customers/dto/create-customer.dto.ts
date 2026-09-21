@@ -1,5 +1,4 @@
-import { IsString, IsBoolean, IsOptional, IsNumber, IsNotEmpty } from 'class-validator';
-import { PartialType } from '@nestjs/mapped-types';
+import { IsString, IsBoolean, IsOptional, IsNotEmpty, IsIn } from 'class-validator';
 
 export class CreateCustomerDto {
   @IsNotEmpty()
@@ -23,7 +22,13 @@ export class CreateCustomerDto {
   email?: string;
 
   @IsOptional()
+  @IsString()
+  @IsIn(['ACTIVE', 'DEACTIVATED', 'INACTIVE', 'active', 'deactivated', 'inactive'], {
+    message: 'status must be either ACTIVE, DEACTIVATED, or INACTIVE',
+  })
+  status?: string;
+
+  @IsOptional()
   @IsBoolean()
   is_active?: boolean;
-
 }

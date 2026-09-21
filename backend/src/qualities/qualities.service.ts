@@ -48,6 +48,22 @@ export class QualitysService implements OnModuleInit {
     }
   }
 
+  private resolveIsActive(status?: string, isActive?: boolean): boolean {
+    if (status !== undefined && status !== null && String(status).trim() !== '') {
+      const normalized = String(status).trim().toUpperCase();
+      if (normalized === 'DEACTIVATED' || normalized === 'INACTIVE') {
+        return false;
+      }
+      if (normalized === 'ACTIVE') {
+        return true;
+      }
+    }
+    if (isActive !== undefined && isActive !== null) {
+      return Boolean(isActive);
+    }
+    return true; // Default to ACTIVE
+  }
+
   private async enrichQualitiesWithCustomers(qualityList: any[]) {
     if (qualityList.length === 0) return [];
     const qualityIds = qualityList.map((q) => q.id);
@@ -101,10 +117,18 @@ export class QualitysService implements OnModuleInit {
         const seqResult = await tx.execute(sql`SELECT 'QLT-' || lpad(nextval('quality_code_seq')::text, 6, '0') as code`);
         const generatedCode = (seqResult[0] as any).code as string;
 
-        const { customer_ids, ...dataFields } = createDto;
+        const { customer_ids, status, is_active, fabric_type, fiber_type, width, weight_gsm, ...dataFields } = createDto;
+        const isActive = this.resolveIsActive(status, is_active);
+        const resolvedFiberType = fiber_type?.trim() || fabric_type?.trim() || null;
+        const resolvedWidth = width !== undefined && width !== null && String(width).trim() !== '' ? String(width).trim() : null;
+        const resolvedWeightGsm = weight_gsm !== undefined && weight_gsm !== null && String(weight_gsm).trim() !== '' ? String(weight_gsm).trim() : null;
 
         const payload = {
           ...dataFields,
+          fiber_type: resolvedFiberType,
+          width: resolvedWidth,
+          weight_gsm: resolvedWeightGsm,
+          is_active: isActive,
           customer_scope: customerScope,
           quality_code: generatedCode,
         };
@@ -301,16 +325,21 @@ export class QualitysService implements OnModuleInit {
             code = (seqResult[0] as any).code as string;
           }
 
+          const isActive = this.resolveIsActive(row.status, row.is_active);
+          const resolvedFiberType = row.fiber_type?.trim() || row.fabric_type?.trim() || null;
+          const resolvedWidth = row.width !== undefined && row.width !== null && String(row.width).trim() !== '' ? String(row.width).trim() : null;
+          const resolvedWeightGsm = row.weight_gsm !== undefined && row.weight_gsm !== null && String(row.weight_gsm).trim() !== '' ? String(row.weight_gsm).trim() : null;
+
           const payload = {
             quality_code: code,
             quality_name: rawName,
-            fiber_type: row.fiber_type?.trim() || null,
+            fiber_type: resolvedFiberType,
             construction: row.construction?.trim() || null,
-            width: row.width ? String(row.width).trim() : null,
-            weight_gsm: row.weight_gsm ? String(row.weight_gsm).trim() : null,
+            width: resolvedWidth,
+            weight_gsm: resolvedWeightGsm,
             description: row.description?.trim() || null,
             customer_scope: scope,
-            is_active: row.is_active !== undefined ? Boolean(row.is_active) : true,
+            is_active: isActive,
           };
 
           const result = await tx.insert(schema.qualities).values(payload as any).returning();
@@ -483,6 +512,23 @@ export class QualitysService implements OnModuleInit {
         ...dataFields,
         customer_scope: targetScope,
       };
+
+      if (updateData.status !== undefined) {
+        updateData.is_active = this.resolveIsActive(updateData.status, updateData.is_active);
+        delete updateData.status;
+      }
+      if (updateData.fabric_type !== undefined) {
+        if (updateData.fiber_type === undefined) {
+          updateData.fiber_type = updateData.fabric_type ? updateData.fabric_type.trim() : null;
+        }
+        delete updateData.fabric_type;
+      }
+      if (updateData.width !== undefined) {
+        updateData.width = updateData.width !== null && String(updateData.width).trim() !== '' ? String(updateData.width).trim() : null;
+      }
+      if (updateData.weight_gsm !== undefined) {
+        updateData.weight_gsm = updateData.weight_gsm !== null && String(updateData.weight_gsm).trim() !== '' ? String(updateData.weight_gsm).trim() : null;
+      }
 
       try {
         const result = await tx.update(schema.qualities)

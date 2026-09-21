@@ -2,16 +2,19 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { CustomersService } from './customers.service';
 import { DRIZZLE } from '../drizzle/drizzle.module';
 import { AuditService } from '../audit/audit.service';
-import { BadRequestException } from '@nestjs/common';
+import { BadRequestException, ValidationPipe } from '@nestjs/common';
+import { BulkImportCustomersDto } from './dto/bulk-import-customer.dto';
 
 describe('CustomersService - Bulk Import from Excel', () => {
   let service: CustomersService;
   let mockDb: any;
   let mockAuditService: any;
   let seqCounter = 0;
+  let insertedRecords: any[] = [];
 
   beforeEach(async () => {
     seqCounter = 0;
+    insertedRecords = [];
     mockAuditService = {
       logTx: jest.fn().mockResolvedValue(undefined),
     };
@@ -32,9 +35,12 @@ describe('CustomersService - Bulk Import from Excel', () => {
             return [{ code: `CUST-${String(seqCounter).padStart(6, '0')}` }];
           }),
           insert: jest.fn().mockReturnValue({
-            values: jest.fn().mockImplementation((val) => ({
-              returning: jest.fn().mockResolvedValue([{ id: `uuid-${seqCounter}`, ...val }]),
-            })),
+            values: jest.fn().mockImplementation((val) => {
+              insertedRecords.push(val);
+              return {
+                returning: jest.fn().mockResolvedValue([{ id: `uuid-${seqCounter}`, ...val }]),
+              };
+            }),
           }),
         };
         return await cb(fakeTx);
@@ -164,5 +170,128 @@ describe('CustomersService - Bulk Import from Excel', () => {
 
   it('should reject empty records payload with BadRequestException', async () => {
     await expect(service.bulkImport({ records: [] }, 'user-uuid-1')).rejects.toThrow(BadRequestException);
+  });
+
+  describe('Status handling during import', () => {
+    it('should accept records without status and persist them as ACTIVE (is_active: true)', async () => {
+      const payload = {
+        records: [
+          {
+            row_number: 2,
+            company_name: 'Status Omitted Customer',
+            billing_address: 'Surat',
+          },
+        ],
+      };
+
+      const result = await service.bulkImport(payload, 'user-uuid-1');
+
+      expect(result.total).toBe(1);
+      expect(result.imported).toBe(1);
+      expect(insertedRecords).toHaveLength(1);
+      expect(insertedRecords[0].is_active).toBe(true);
+      expect(insertedRecords[0].status).toBeUndefined();
+    });
+
+    it('should accept records with explicit status: "ACTIVE" and persist as is_active: true', async () => {
+      const payload = {
+        records: [
+          {
+            row_number: 2,
+            company_name: 'Explicit Active Customer',
+            status: 'ACTIVE',
+          },
+        ],
+      };
+
+      const result = await service.bulkImport(payload, 'user-uuid-1');
+
+      expect(result.total).toBe(1);
+      expect(result.imported).toBe(1);
+      expect(insertedRecords).toHaveLength(1);
+      expect(insertedRecords[0].is_active).toBe(true);
+      expect(insertedRecords[0].status).toBeUndefined();
+    });
+
+    it('should accept records with explicit status: "DEACTIVATED" and persist as is_active: false', async () => {
+      const payload = {
+        records: [
+          {
+            row_number: 2,
+            company_name: 'Explicit Deactivated Customer',
+            status: 'DEACTIVATED',
+          },
+        ],
+      };
+
+      const result = await service.bulkImport(payload, 'user-uuid-1');
+
+      expect(result.total).toBe(1);
+      expect(result.imported).toBe(1);
+      expect(insertedRecords).toHaveLength(1);
+      expect(insertedRecords[0].is_active).toBe(false);
+    });
+  });
+
+  describe('BulkImportCustomersDto validation with ValidationPipe', () => {
+    const pipe = new ValidationPipe({
+      whitelist: true,
+      forbidNonWhitelisted: true,
+      transform: true,
+    });
+
+    it('should accept records with status property without throwing "property status should not exist"', async () => {
+      const payload = {
+        records: [
+          {
+            row_number: 2,
+            company_name: 'Valid Customer With Status',
+            status: 'ACTIVE',
+          },
+        ],
+      };
+
+      const transformed = await pipe.transform(payload, {
+        type: 'body',
+        metatype: BulkImportCustomersDto,
+      });
+      expect(transformed.records[0].status).toBe('ACTIVE');
+    });
+
+    it('should accept records without status property', async () => {
+      const payload = {
+        records: [
+          {
+            row_number: 2,
+            company_name: 'Valid Customer Without Status',
+          },
+        ],
+      };
+
+      const transformed = await pipe.transform(payload, {
+        type: 'body',
+        metatype: BulkImportCustomersDto,
+      });
+      expect(transformed.records[0].status).toBeUndefined();
+    });
+
+    it('should reject invalid status with validation error', async () => {
+      const payload = {
+        records: [
+          {
+            row_number: 2,
+            company_name: 'Invalid Status Customer',
+            status: 'INVALID_STATUS',
+          },
+        ],
+      };
+
+      await expect(
+        pipe.transform(payload, {
+          type: 'body',
+          metatype: BulkImportCustomersDto,
+        }),
+      ).rejects.toThrow();
+    });
   });
 });

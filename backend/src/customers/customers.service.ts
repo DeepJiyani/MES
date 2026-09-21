@@ -30,15 +30,38 @@ export class CustomersService implements OnModuleInit {
     }
   }
 
+  private resolveIsActive(status?: string, isActive?: boolean): boolean {
+    if (status !== undefined && status !== null && String(status).trim() !== '') {
+      const normalized = String(status).trim().toUpperCase();
+      if (normalized === 'DEACTIVATED' || normalized === 'INACTIVE') {
+        return false;
+      }
+      if (normalized === 'ACTIVE') {
+        return true;
+      }
+    }
+    if (isActive !== undefined && isActive !== null) {
+      return Boolean(isActive);
+    }
+    return true; // Default to ACTIVE
+  }
+
   async create(createDto: CreateCustomerDto, userId: string) {
     return await this.db.transaction(async (tx) => {
       try {
         const seqResult = await tx.execute(sql`SELECT 'CUST-' || lpad(nextval('customer_code_seq')::text, 6, '0') as code`);
         const generatedCode = (seqResult[0] as any).code as string;
 
+        const isActive = this.resolveIsActive(createDto.status, createDto.is_active);
+
         const payload = {
-          ...createDto,
           customer_code: generatedCode,
+          company_name: createDto.company_name.trim(),
+          billing_address: createDto.billing_address?.trim() || null,
+          tax_identifier: createDto.tax_identifier?.trim() || null,
+          phone: createDto.phone?.trim() || null,
+          email: createDto.email?.trim() || null,
+          is_active: isActive,
         };
 
         const result = await tx.insert(schema.customers).values(payload as any).returning();
@@ -179,6 +202,8 @@ export class CustomersService implements OnModuleInit {
             code = (seqResult[0] as any).code as string;
           }
 
+          const isActive = this.resolveIsActive(row.status, row.is_active);
+
           const payload = {
             customer_code: code,
             company_name: rawName,
@@ -186,7 +211,7 @@ export class CustomersService implements OnModuleInit {
             tax_identifier: rawTaxId || null,
             phone: row.phone?.trim() || null,
             email: row.email?.trim() || null,
-            is_active: row.is_active !== undefined ? Boolean(row.is_active) : true,
+            is_active: isActive,
           };
 
           const result = await tx.insert(schema.customers).values(payload as any).returning();
@@ -299,6 +324,10 @@ export class CustomersService implements OnModuleInit {
       if (existing.length === 0) throw new NotFoundException('Customer not found');
 
       const updateData: any = { ...updateDto };
+      if (updateDto.status !== undefined) {
+        updateData.is_active = this.resolveIsActive(updateDto.status, updateDto.is_active);
+        delete updateData.status;
+      }
       updateData.updated_at = new Date();
 
       try {

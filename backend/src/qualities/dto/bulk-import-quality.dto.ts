@@ -1,5 +1,5 @@
-import { IsString, IsBoolean, IsOptional, IsNotEmpty, IsArray, ValidateNested, ArrayMinSize, IsInt, Min, IsIn } from 'class-validator';
-import { Type } from 'class-transformer';
+import { IsString, IsBoolean, IsOptional, IsNotEmpty, IsArray, ValidateNested, ArrayMinSize, IsInt, Min, IsIn, ValidateIf } from 'class-validator';
+import { Type, Transform } from 'class-transformer';
 
 export class ImportQualityRowDto {
   @IsOptional()
@@ -21,15 +21,23 @@ export class ImportQualityRowDto {
 
   @IsOptional()
   @IsString()
+  fabric_type?: string;
+
+  @IsOptional()
+  @IsString()
   construction?: string;
 
   @IsOptional()
+  @Transform(({ value }) => (value !== undefined && value !== null && value !== '' ? String(value) : undefined))
+  @ValidateIf((o) => typeof o.width !== 'number')
   @IsString()
-  width?: string;
+  width?: string | number;
 
   @IsOptional()
+  @Transform(({ value }) => (value !== undefined && value !== null && value !== '' ? String(value) : undefined))
+  @ValidateIf((o) => typeof o.weight_gsm !== 'number')
   @IsString()
-  weight_gsm?: string;
+  weight_gsm?: string | number;
 
   @IsOptional()
   @IsString()
@@ -46,6 +54,13 @@ export class ImportQualityRowDto {
   @IsOptional()
   @IsString()
   assigned_customers?: string;
+
+  @IsOptional()
+  @IsString()
+  @IsIn(['ACTIVE', 'DEACTIVATED', 'INACTIVE', 'active', 'deactivated', 'inactive'], {
+    message: 'status must be either ACTIVE, DEACTIVATED, or INACTIVE',
+  })
+  status?: string;
 
   @IsOptional()
   @IsBoolean()
