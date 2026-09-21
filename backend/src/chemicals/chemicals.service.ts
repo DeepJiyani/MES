@@ -128,6 +128,22 @@ export class ChemicalsService implements OnModuleInit {
   }
 
 
+  private resolveIsActive(status?: string, isActive?: boolean): boolean {
+    if (status !== undefined && status !== null && String(status).trim() !== '') {
+      const normalized = String(status).trim().toUpperCase();
+      if (normalized === 'DEACTIVATED' || normalized === 'INACTIVE') {
+        return false;
+      }
+      if (normalized === 'ACTIVE') {
+        return true;
+      }
+    }
+    if (isActive !== undefined && isActive !== null) {
+      return Boolean(isActive);
+    }
+    return true; // Default to ACTIVE
+  }
+
   async create(createDto: CreateChemicalDto, userId: string) {
     return await this.db.transaction(async (tx) => {
       try {
@@ -144,13 +160,17 @@ export class ChemicalsService implements OnModuleInit {
           chemGroup = createDto.chemical_group.trim() || null;
         }
 
+        const isActive = this.resolveIsActive(createDto.status, createDto.is_active);
+
         const payload = {
-          ...createDto,
           chemical_code: code,
+          chemical_name: createDto.chemical_name.trim(),
           chemical_group: chemGroup,
           unit: createDto.unit?.trim() || 'KG',
-          color_code: createDto.color_code?.trim() || null,
+          visual_icon: createDto.visual_icon?.trim() || null,
           color_tag: createDto.color_tag?.trim() || null,
+          color_code: createDto.color_code?.trim() || null,
+          is_active: isActive,
         };
 
         const result = await tx.insert(schema.chemicals).values(payload as any).returning();
@@ -288,6 +308,8 @@ export class ChemicalsService implements OnModuleInit {
             chemGroup = row.chemical_group.trim() || null;
           }
 
+          const isActive = this.resolveIsActive(row.status, row.is_active);
+
           const payload = {
             chemical_code: code,
             chemical_name: rawName,
@@ -296,7 +318,7 @@ export class ChemicalsService implements OnModuleInit {
             visual_icon: row.visual_icon?.trim() || null,
             color_tag: row.color_tag?.trim() || null,
             color_code: validColorCode,
-            is_active: row.is_active !== undefined ? Boolean(row.is_active) : true,
+            is_active: isActive,
           };
 
           const result = await tx.insert(schema.chemicals).values(payload as any).returning();
@@ -406,6 +428,10 @@ export class ChemicalsService implements OnModuleInit {
       if (existing.length === 0) throw new NotFoundException('Chemical not found');
 
       const updateData: any = { ...updateDto };
+      if (updateDto.status !== undefined) {
+        updateData.is_active = this.resolveIsActive(updateDto.status, updateDto.is_active);
+        delete updateData.status;
+      }
       if (updateDto.chemical_code !== undefined) {
         updateData.chemical_code = updateDto.chemical_code ? updateDto.chemical_code.trim() : existing[0].chemical_code;
       }

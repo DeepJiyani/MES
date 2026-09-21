@@ -1,4 +1,4 @@
-import { IsString, IsBoolean, IsOptional, IsNotEmpty } from 'class-validator';
+import { IsString, IsBoolean, IsOptional, IsNotEmpty, IsIn } from 'class-validator';
 
 export class CreateColorDto {
   @IsNotEmpty()
@@ -20,6 +20,13 @@ export class CreateColorDto {
   @IsOptional()
   @IsString()
   description?: string;
+
+  @IsOptional()
+  @IsString()
+  @IsIn(['ACTIVE', 'DEACTIVATED', 'INACTIVE', 'active', 'deactivated', 'inactive'], {
+    message: 'status must be either ACTIVE, DEACTIVATED, or INACTIVE',
+  })
+  status?: string;
 
   @IsOptional()
   @IsBoolean()

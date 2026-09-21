@@ -31,6 +31,22 @@ export class ColorsService implements OnModuleInit {
     }
   }
 
+  private resolveIsActive(status?: string, isActive?: boolean): boolean {
+    if (status !== undefined && status !== null && String(status).trim() !== '') {
+      const normalized = String(status).trim().toUpperCase();
+      if (normalized === 'DEACTIVATED' || normalized === 'INACTIVE') {
+        return false;
+      }
+      if (normalized === 'ACTIVE') {
+        return true;
+      }
+    }
+    if (isActive !== undefined && isActive !== null) {
+      return Boolean(isActive);
+    }
+    return true; // Default to ACTIVE
+  }
+
   async create(createDto: CreateColorDto, userId: string) {
     return await this.db.transaction(async (tx) => {
       try {
@@ -40,11 +56,15 @@ export class ColorsService implements OnModuleInit {
           code = (seqResult[0] as any).code as string;
         }
 
+        const isActive = this.resolveIsActive(createDto.status, createDto.is_active);
+
         const payload = {
-          ...createDto,
           color_code: code,
+          color_name: createDto.color_name.trim(),
           color_group: createDto.color_group?.trim() || null,
           unit: createDto.unit?.trim() || 'KG',
+          description: createDto.description?.trim() || null,
+          is_active: isActive,
         };
 
         const result = await tx.insert(schema.colors).values(payload as any).returning();
@@ -160,13 +180,15 @@ export class ColorsService implements OnModuleInit {
             code = (seqResult[0] as any).code as string;
           }
 
+          const isActive = this.resolveIsActive(row.status, row.is_active);
+
           const payload = {
             color_code: code,
             color_name: rawName,
             color_group: row.color_group?.trim() || null,
             unit: row.unit?.trim() || 'KG',
             description: row.description?.trim() || null,
-            is_active: row.is_active !== undefined ? Boolean(row.is_active) : true,
+            is_active: isActive,
           };
 
           const result = await tx.insert(schema.colors).values(payload as any).returning();
@@ -276,6 +298,10 @@ export class ColorsService implements OnModuleInit {
       if (existing.length === 0) throw new NotFoundException('Color not found');
 
       const updateData: any = { ...updateDto };
+      if (updateDto.status !== undefined) {
+        updateData.is_active = this.resolveIsActive(updateDto.status, updateDto.is_active);
+        delete updateData.status;
+      }
       if (updateDto.color_code !== undefined) {
         updateData.color_code = updateDto.color_code ? updateDto.color_code.trim() : existing[0].color_code;
       }

@@ -69,6 +69,25 @@ describe('ChemicalsService & DTO Validation', () => {
       expect(errors.length).toBe(0);
     });
 
+    it('should allow optional status (ACTIVE, DEACTIVATED, INACTIVE)', async () => {
+      const dto = new CreateChemicalDto();
+      dto.chemical_name = 'Soda Ash';
+      dto.status = 'ACTIVE';
+
+      const errors = await validate(dto);
+      expect(errors.length).toBe(0);
+    });
+
+    it('should reject invalid status in CreateChemicalDto', async () => {
+      const dto = new CreateChemicalDto();
+      dto.chemical_name = 'Soda Ash';
+      dto.status = 'UNKNOWN_STATUS';
+
+      const errors = await validate(dto);
+      expect(errors.length).toBeGreaterThan(0);
+      expect(errors[0].constraints).toHaveProperty('isIn');
+    });
+
     it('should reject invalid hex color codes', async () => {
       const invalidCodes = ['FF0000', '#FFF', '#GGGGGG', 'red', '1234567', '#12345'];
       for (const code of invalidCodes) {
