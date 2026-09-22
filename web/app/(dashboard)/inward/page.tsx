@@ -318,6 +318,7 @@ export default function InwardPage() {
               <th className="px-5 py-3 text-left text-xs font-semibold text-slate-700 uppercase tracking-wider">Weight (kg)</th>
               <th className="px-5 py-3 text-left text-xs font-semibold text-slate-700 uppercase tracking-wider">Received (m)</th>
               <th className="px-5 py-3 text-left text-xs font-semibold text-slate-700 uppercase tracking-wider">Status</th>
+              <th className="px-5 py-3 text-left text-xs font-semibold text-slate-700 uppercase tracking-wider">Outward Status</th>
               <th className="px-5 py-3 text-right text-xs font-semibold text-slate-700 uppercase tracking-wider">Actions</th>
             </tr>
           </thead>
@@ -334,12 +335,13 @@ export default function InwardPage() {
                   <td className="px-5 py-4"><div className="h-5 bg-slate-200 rounded w-20"></div></td>
                   <td className="px-5 py-4"><div className="h-5 bg-slate-200 rounded w-20"></div></td>
                   <td className="px-5 py-4"><div className="h-5 bg-slate-100 rounded w-20"></div></td>
+                  <td className="px-5 py-4"><div className="h-5 bg-slate-100 rounded w-20"></div></td>
                   <td className="px-5 py-4 text-right"><div className="h-5 bg-slate-200 rounded w-16 ml-auto"></div></td>
                 </tr>
               ))
             ) : data.length === 0 ? (
               <tr>
-                <td colSpan={10} className="px-6 py-12 text-center text-slate-500">
+                <td colSpan={11} className="px-6 py-12 text-center text-slate-500">
                   <div className="text-base font-semibold text-slate-700 mb-1">No inward lots match the selected filters.</div>
                   <p className="text-xs text-slate-400 mb-3">Try adjusting or clearing your active search and filters.</p>
                   {hasActiveFilters && (
@@ -353,104 +355,136 @@ export default function InwardPage() {
                 </td>
               </tr>
             ) : (
-              data.map((item: any) => (
-                <tr key={item.id} className="hover:bg-slate-50/80 text-slate-800 transition">
-                  {/* Lot ID */}
-                  <td className="px-5 py-4 whitespace-nowrap text-sm font-medium">
-                    <span className="font-mono text-blue-700 font-bold bg-blue-50 px-2.5 py-1 rounded border border-blue-200">
-                      {item.display_lot_id || item.lot_id}
-                    </span>
-                    {item.quality_lots_count > 1 && (
-                      <div className="text-[11px] text-slate-500 font-mono mt-1">
-                        {item.quality_lots_count} Quality Lots
+              data.map((item: any) => {
+                const isFullyOutwarded = item.outward_status === 'FULLY_OUTWARDED';
+                return (
+                  <tr
+                    key={item.id}
+                    className={`text-slate-800 transition ${
+                      isFullyOutwarded
+                        ? 'bg-slate-100/75 hover:bg-slate-100'
+                        : 'hover:bg-slate-50/80'
+                    }`}
+                  >
+                    {/* Lot ID */}
+                    <td className="px-5 py-4 whitespace-nowrap text-sm font-medium">
+                      <span className="font-mono text-blue-700 font-bold bg-blue-50 px-2.5 py-1 rounded border border-blue-200">
+                        {item.display_lot_id || item.lot_id}
+                      </span>
+                      {item.quality_lots_count > 1 && (
+                        <div className="text-[11px] text-slate-500 font-mono mt-1">
+                          {item.quality_lots_count} Quality Lots
+                        </div>
+                      )}
+                    </td>
+
+                    {/* Challan Number */}
+                    <td className="px-5 py-4 whitespace-nowrap text-sm font-mono font-semibold text-slate-900">
+                      {item.challan_number || item.voucher_number || '—'}
+                    </td>
+
+                    {/* Customer */}
+                    <td className="px-5 py-4 whitespace-nowrap text-sm text-slate-800">
+                      <div className="font-semibold text-slate-900">{item.customer_name || 'N/A'}</div>
+                      {item.customer_code && (
+                        <div className="text-xs text-slate-500 font-mono">{item.customer_code}</div>
+                      )}
+                    </td>
+
+                    {/* Weaver */}
+                    <td className="px-5 py-4 whitespace-nowrap text-sm text-slate-800">
+                      <div className="font-semibold text-slate-900">{item.weaver_name || 'Not Assigned'}</div>
+                      {item.weaver_code && (
+                        <div className="text-xs text-slate-500 font-mono">{item.weaver_code}</div>
+                      )}
+                    </td>
+
+                    {/* Fabric Quality */}
+                    <td className="px-5 py-4 text-sm text-slate-800">
+                      <div className="font-semibold text-slate-900 truncate max-w-xs" title={item.qualities_summary || item.quality_name}>
+                        {item.qualities_summary || item.quality_name || 'N/A'}
                       </div>
-                    )}
-                  </td>
+                    </td>
 
-                  {/* Challan Number */}
-                  <td className="px-5 py-4 whitespace-nowrap text-sm font-mono font-semibold text-slate-900">
-                    {item.challan_number || item.voucher_number || '—'}
-                  </td>
+                    {/* Takas */}
+                    <td className="px-5 py-4 whitespace-nowrap text-sm font-bold text-blue-900 font-mono">
+                      {item.received_takas ?? (item.children?.reduce((sum: number, c: any) => sum + (c.received_takas || 0), 0) || '—')}
+                    </td>
 
-                  {/* Customer */}
-                  <td className="px-5 py-4 whitespace-nowrap text-sm text-slate-800">
-                    <div className="font-semibold text-slate-900">{item.customer_name || 'N/A'}</div>
-                    {item.customer_code && (
-                      <div className="text-xs text-slate-500 font-mono">{item.customer_code}</div>
-                    )}
-                  </td>
+                    {/* Weight (kg) */}
+                    <td className="px-5 py-4 whitespace-nowrap text-sm font-bold text-slate-900 font-mono">
+                      {item.received_kg ? `${parseFloat(item.received_kg).toFixed(3)} kg` : '—'}
+                    </td>
 
-                  {/* Weaver */}
-                  <td className="px-5 py-4 whitespace-nowrap text-sm text-slate-800">
-                    <div className="font-semibold text-slate-900">{item.weaver_name || 'Not Assigned'}</div>
-                    {item.weaver_code && (
-                      <div className="text-xs text-slate-500 font-mono">{item.weaver_code}</div>
-                    )}
-                  </td>
+                    {/* Total Received (m) */}
+                    <td className="px-5 py-4 whitespace-nowrap text-sm font-bold text-slate-900 font-mono">
+                      {item.total_received_meters ? `${parseFloat(item.total_received_meters).toFixed(3)} m` : '—'}
+                    </td>
 
-                  {/* Fabric Quality */}
-                  <td className="px-5 py-4 text-sm text-slate-800">
-                    <div className="font-semibold text-slate-900 truncate max-w-xs" title={item.qualities_summary || item.quality_name}>
-                      {item.qualities_summary || item.quality_name || 'N/A'}
-                    </div>
-                  </td>
-
-                  {/* Takas */}
-                  <td className="px-5 py-4 whitespace-nowrap text-sm font-bold text-blue-900 font-mono">
-                    {item.received_takas ?? (item.children?.reduce((sum: number, c: any) => sum + (c.received_takas || 0), 0) || '—')}
-                  </td>
-
-                  {/* Weight (kg) */}
-                  <td className="px-5 py-4 whitespace-nowrap text-sm font-bold text-slate-900 font-mono">
-                    {item.received_kg ? `${parseFloat(item.received_kg).toFixed(3)} kg` : '—'}
-                  </td>
-
-                  {/* Total Received (m) */}
-                  <td className="px-5 py-4 whitespace-nowrap text-sm font-bold text-slate-900 font-mono">
-                    {item.total_received_meters ? `${parseFloat(item.total_received_meters).toFixed(3)} m` : '—'}
-                  </td>
-
-                  {/* Status */}
-                  <td className="px-5 py-4 whitespace-nowrap text-sm">
-                    <div className="flex flex-col gap-1 items-start">
-                      <span className="px-2.5 py-0.5 text-xs rounded-full font-semibold bg-emerald-100 text-emerald-800 border border-emerald-200">
+                    {/* Status */}
+                    <td className="px-5 py-4 whitespace-nowrap text-sm">
+                      <span className={`px-2.5 py-1 text-xs rounded-full font-semibold border ${
+                        item.status === 'COMPLETED'
+                          ? 'bg-blue-100 text-blue-800 border-blue-200'
+                          : item.status === 'RECEIVED'
+                          ? 'bg-emerald-100 text-emerald-800 border-emerald-200'
+                          : item.status === 'CLOSED'
+                          ? 'bg-slate-100 text-slate-700 border-slate-300'
+                          : 'bg-amber-100 text-amber-800 border-amber-200'
+                      }`}>
                         {item.status}
                       </span>
-                      {item.outward_status && item.outward_status !== 'AVAILABLE' && (
-                        <span className={`px-2 py-0.5 text-[11px] rounded-full font-semibold border ${
-                          item.outward_status === 'FULLY_OUTWARDED'
-                            ? 'bg-purple-100 text-purple-800 border-purple-200'
-                            : 'bg-amber-100 text-amber-800 border-amber-200'
-                        }`}>
-                          {item.outward_status}
-                        </span>
-                      )}
-                    </div>
-                  </td>
+                    </td>
 
-                  {/* Actions */}
-                  <td className="px-5 py-4 whitespace-nowrap text-right text-sm font-medium space-x-2">
-                    <Link
-                      href={item.quality_lots_count > 1 ? `/inward/${item.id}#quality-inventory-lots` : `/outward/import?lot=${encodeURIComponent(item.lot_number || item.display_lot_id || item.lot_id)}`}
-                      className="px-2.5 py-1.5 bg-indigo-50 text-indigo-700 hover:bg-indigo-100 rounded-lg border border-indigo-200 font-semibold text-xs transition inline-flex items-center gap-1 shadow-2xs"
-                      title={item.quality_lots_count > 1 ? 'View quality lots to outward' : `Record outward transaction for lot ${item.display_lot_id || item.lot_id}`}
-                    >
-                      Outward
-                    </Link>
-                    <Link href={`/inward/${item.id}`} className="px-3 py-1.5 bg-blue-50 text-blue-700 hover:bg-blue-100 rounded-lg border border-blue-200 font-semibold transition inline-block">
-                      View Details & Takas →
-                    </Link>
-                    {canCreate && item.status === 'UNASSIGNED' && (
-                      <button
-                        onClick={() => handleDelete(item.id, item.lot_id)}
-                        className="text-red-600 hover:text-red-900 font-semibold cursor-pointer text-xs ml-2"
-                      >
-                        Delete
-                      </button>
-                    )}
-                  </td>
-                </tr>
-              ))
+                    {/* Outward Status */}
+                    <td className="px-5 py-4 whitespace-nowrap text-sm">
+                      <span className={`px-2.5 py-1 text-xs rounded-full font-semibold border ${
+                        item.outward_status === 'FULLY_OUTWARDED'
+                          ? 'bg-purple-100 text-purple-800 border-purple-200'
+                          : item.outward_status === 'PARTIALLY_OUTWARDED'
+                          ? 'bg-amber-100 text-amber-800 border-amber-200'
+                          : 'bg-emerald-100 text-emerald-800 border-emerald-200'
+                      }`}>
+                        {item.outward_status || 'AVAILABLE'}
+                      </span>
+                    </td>
+
+                    {/* Actions */}
+                    <td className="px-5 py-4 whitespace-nowrap text-right text-sm font-medium space-x-2">
+                      {isFullyOutwarded ? (
+                        <button
+                          type="button"
+                          disabled
+                          aria-disabled="true"
+                          className="px-2.5 py-1.5 bg-slate-100 text-slate-400 border border-slate-200 rounded-lg font-semibold text-xs inline-flex items-center gap-1 cursor-not-allowed opacity-60 shadow-none"
+                          title="Lot is fully outwarded — no remaining outward meters"
+                        >
+                          Outward
+                        </button>
+                      ) : (
+                        <Link
+                          href={item.quality_lots_count > 1 ? `/inward/${item.id}#quality-inventory-lots` : `/outward/import?lot=${encodeURIComponent(item.lot_number || item.display_lot_id || item.lot_id)}`}
+                          className="px-2.5 py-1.5 bg-indigo-50 text-indigo-700 hover:bg-indigo-100 rounded-lg border border-indigo-200 font-semibold text-xs transition inline-flex items-center gap-1 shadow-2xs"
+                          title={item.quality_lots_count > 1 ? 'View quality lots to outward' : `Record outward transaction for lot ${item.display_lot_id || item.lot_id}`}
+                        >
+                          Outward
+                        </Link>
+                      )}
+                      <Link href={`/inward/${item.id}`} className="px-3 py-1.5 bg-blue-50 text-blue-700 hover:bg-blue-100 rounded-lg border border-blue-200 font-semibold transition inline-block">
+                        View Details & Takas →
+                      </Link>
+                      {canCreate && item.status === 'UNASSIGNED' && (
+                        <button
+                          onClick={() => handleDelete(item.id, item.lot_id)}
+                          className="text-red-600 hover:text-red-900 font-semibold cursor-pointer text-xs ml-2"
+                        >
+                          Delete
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })
             )}
           </tbody>
         </table>

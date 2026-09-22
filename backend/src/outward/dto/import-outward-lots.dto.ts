@@ -11,11 +11,11 @@ export class ImportedOutwardRowDto {
   @IsString()
   outward_date?: string;
 
-  @IsNotEmpty()
+  @IsOptional()
   @Type(() => Number)
   @IsInt()
-  @Min(1)
-  outward_takas: number;
+  @Min(0)
+  outward_takas?: number;
 
   @IsNotEmpty()
   @IsNumberString()

@@ -350,6 +350,375 @@ describe('OutwardService', () => {
       expect(res.summary.outward_meters).toBe('700.000');
       expect(res.summary.remaining_meters).toBe('300.000');
     });
+
+    it('should correctly persist 250m outward entry and reflect it in the remaining balance calculation (Received - Outwarded)', async () => {
+      mockDb.select
+        .mockReturnValueOnce({
+          from: jest.fn().mockReturnValue({
+            where: jest.fn().mockResolvedValue([{
+              id: 'lot-250',
+              lot_id: 'LOT-250',
+              received_takas: 10,
+              total_received_meters: '1000.000',
+              outward_status: 'PARTIALLY_OUTWARDED',
+            }]),
+          }),
+        })
+        .mockReturnValueOnce({
+          from: jest.fn().mockReturnValue({
+            where: jest.fn().mockReturnValue({
+              orderBy: jest.fn().mockResolvedValue([
+                { id: 'tx-250', outward_takas: 3, outward_meters: '250.000', outward_date: '2026-09-21' },
+              ]),
+            }),
+          }),
+        });
+
+      const res = await service.getOutwardTransactionsForLot('lot-250');
+      expect(res.lot.id).toBe('lot-250');
+      expect(res.transactions.length).toBe(1);
+      expect(res.summary.outward_takas).toBe(3);
+      expect(res.summary.remaining_takas).toBe(7);
+      expect(res.summary.outward_meters).toBe('250.000');
+      // Proves: Next balance correctly becomes Received meters (1000) - Outwarded meters (250) = 750
+      expect(res.summary.remaining_meters).toBe('750.000');
+    });
+
+    it('Case 1: 10 takas / 1000m -> enter 500m, Takas blank -> remaining 10 takas / 500m (PARTIALLY_OUTWARDED)', async () => {
+      mockDb.select
+        .mockReturnValueOnce({
+          from: jest.fn().mockReturnValue({
+            where: jest.fn().mockReturnValue({
+              for: jest.fn().mockResolvedValue([{
+                id: 'lot-case1',
+                lot_id: 'LOT-C1',
+                lot_number: 'LOT-C1',
+                parent_lot_id: 'parent-1',
+                received_takas: 10,
+                total_received_meters: '1000.000',
+              }]),
+            }),
+          }),
+        })
+        .mockReturnValueOnce({
+          from: jest.fn().mockReturnValue({
+            where: jest.fn().mockResolvedValue([{
+              total_takas: 0,
+              total_meters: '0',
+            }]),
+          }),
+        });
+
+      let insertedTxValues: any = null;
+      mockDb.insert
+        .mockReturnValueOnce({
+          values: jest.fn().mockImplementation((val) => {
+            insertedTxValues = val;
+            return {
+              returning: jest.fn().mockResolvedValue([{
+                id: 'tx-case1',
+                lot_id: 'lot-case1',
+                outward_takas: 0,
+                outward_meters: '500.000',
+              }]),
+            };
+          }),
+        })
+        .mockReturnValueOnce({
+          values: jest.fn().mockResolvedValue([{ id: 'movement-case1' }]),
+        });
+
+      let updatedSet: any = null;
+      mockDb.update.mockReturnValue({
+        set: jest.fn().mockImplementation((val) => {
+          updatedSet = val;
+          return {
+            where: jest.fn().mockResolvedValue([{ id: 'lot-case1' }]),
+          };
+        }),
+      });
+
+      // Submit with outward_takas omitted / 0
+      const res = await service.importOutwardLots({
+        rows: [{
+          lot_number: 'LOT-C1',
+          outward_meters: '500.000',
+        }],
+      }, 'user-1');
+
+      expect(res.success).toBe(true);
+      // Verify outward_takas stored is 0 (meters-only outward)
+      expect(insertedTxValues.outward_takas).toBe(0);
+      expect(insertedTxValues.outward_meters).toBe('500.000');
+      // Verify status is PARTIALLY_OUTWARDED
+      expect(updatedSet?.outward_status).toBe('PARTIALLY_OUTWARDED');
+
+      // Now query summary
+      mockDb.select
+        .mockReturnValueOnce({
+          from: jest.fn().mockReturnValue({
+            where: jest.fn().mockResolvedValue([{
+              id: 'lot-case1',
+              lot_id: 'LOT-C1',
+              received_takas: 10,
+              total_received_meters: '1000.000',
+              outward_status: 'PARTIALLY_OUTWARDED',
+            }]),
+          }),
+        })
+        .mockReturnValueOnce({
+          from: jest.fn().mockReturnValue({
+            where: jest.fn().mockReturnValue({
+              orderBy: jest.fn().mockResolvedValue([
+                { id: 'tx-case1', outward_takas: 0, outward_meters: '500.000' },
+              ]),
+            }),
+          }),
+        });
+
+      const summaryRes = await service.getOutwardTransactionsForLot('lot-case1');
+      // Remaining takas remains completely unchanged at 10 rolls
+      expect(summaryRes.summary.remaining_takas).toBe(10);
+      expect(summaryRes.summary.outward_takas).toBe(0);
+      // Remaining meters is 500.000
+      expect(summaryRes.summary.remaining_meters).toBe('500.000');
+      expect(summaryRes.summary.outward_meters).toBe('500.000');
+      expect(summaryRes.summary.outward_status).toBe('PARTIALLY_OUTWARDED');
+    });
+
+    it('Case 2: Same lot -> enter remaining 500m, Takas blank -> remaining 10 takas / 0m and FULLY_OUTWARDED', async () => {
+      // Prior outward state: 0 takas outwarded, 500m outwarded
+      mockDb.select
+        .mockReturnValueOnce({
+          from: jest.fn().mockReturnValue({
+            where: jest.fn().mockReturnValue({
+              for: jest.fn().mockResolvedValue([{
+                id: 'lot-case2',
+                lot_id: 'LOT-C2',
+                lot_number: 'LOT-C2',
+                parent_lot_id: 'parent-1',
+                received_takas: 10,
+                total_received_meters: '1000.000',
+                outward_status: 'PARTIALLY_OUTWARDED',
+              }]),
+            }),
+          }),
+        })
+        .mockReturnValueOnce({
+          from: jest.fn().mockReturnValue({
+            where: jest.fn().mockResolvedValue([{
+              total_takas: 0,
+              total_meters: '500.000',
+            }]),
+          }),
+        });
+
+      let insertedTxValues: any = null;
+      mockDb.insert
+        .mockReturnValueOnce({
+          values: jest.fn().mockImplementation((val) => {
+            insertedTxValues = val;
+            return {
+              returning: jest.fn().mockResolvedValue([{
+                id: 'tx-case2',
+                lot_id: 'lot-case2',
+                outward_takas: 0,
+                outward_meters: '500.000',
+              }]),
+            };
+          }),
+        })
+        .mockReturnValueOnce({
+          values: jest.fn().mockResolvedValue([{ id: 'movement-case2' }]),
+        });
+
+      let updatedSet: any = null;
+      mockDb.update.mockReturnValue({
+        set: jest.fn().mockImplementation((val) => {
+          updatedSet = val;
+          return {
+            where: jest.fn().mockResolvedValue([{ id: 'lot-case2' }]),
+          };
+        }),
+      });
+
+      // Submit second 500m outward with takas blank/omitted
+      const res = await service.importOutwardLots({
+        rows: [{
+          lot_number: 'LOT-C2',
+          outward_meters: '500.000',
+        }],
+      }, 'user-1');
+
+      expect(res.success).toBe(true);
+      expect(insertedTxValues.outward_takas).toBe(0);
+      expect(insertedTxValues.outward_meters).toBe('500.000');
+      // Must transition to FULLY_OUTWARDED because all 1000m have been outwarded
+      expect(updatedSet?.outward_status).toBe('FULLY_OUTWARDED');
+
+      // Check summary
+      mockDb.select
+        .mockReturnValueOnce({
+          from: jest.fn().mockReturnValue({
+            where: jest.fn().mockResolvedValue([{
+              id: 'lot-case2',
+              lot_id: 'LOT-C2',
+              received_takas: 10,
+              total_received_meters: '1000.000',
+              outward_status: 'FULLY_OUTWARDED',
+            }]),
+          }),
+        })
+        .mockReturnValueOnce({
+          from: jest.fn().mockReturnValue({
+            where: jest.fn().mockReturnValue({
+              orderBy: jest.fn().mockResolvedValue([
+                { id: 'tx-1', outward_takas: 0, outward_meters: '500.000' },
+                { id: 'tx-2', outward_takas: 0, outward_meters: '500.000' },
+              ]),
+            }),
+          }),
+        });
+
+      const summaryRes = await service.getOutwardTransactionsForLot('lot-case2');
+      expect(summaryRes.summary.remaining_takas).toBe(10);
+      expect(summaryRes.summary.outward_takas).toBe(0);
+      expect(summaryRes.summary.remaining_meters).toBe('0.000');
+      expect(summaryRes.summary.outward_meters).toBe('1000.000');
+      expect(summaryRes.summary.outward_status).toBe('FULLY_OUTWARDED');
+    });
+
+    it('Case 3: Explicit Takas still deducts correctly', async () => {
+      mockDb.select
+        .mockReturnValueOnce({
+          from: jest.fn().mockReturnValue({
+            where: jest.fn().mockReturnValue({
+              for: jest.fn().mockResolvedValue([{
+                id: 'lot-case3',
+                lot_id: 'LOT-C3',
+                lot_number: 'LOT-C3',
+                parent_lot_id: 'parent-1',
+                received_takas: 10,
+                total_received_meters: '1000.000',
+              }]),
+            }),
+          }),
+        })
+        .mockReturnValueOnce({
+          from: jest.fn().mockReturnValue({
+            where: jest.fn().mockResolvedValue([{
+              total_takas: 0,
+              total_meters: '0',
+            }]),
+          }),
+        });
+
+      let insertedTxValues: any = null;
+      mockDb.insert
+        .mockReturnValueOnce({
+          values: jest.fn().mockImplementation((val) => {
+            insertedTxValues = val;
+            return {
+              returning: jest.fn().mockResolvedValue([{
+                id: 'tx-case3',
+                lot_id: 'lot-case3',
+                outward_takas: 4,
+                outward_meters: '400.000',
+              }]),
+            };
+          }),
+        })
+        .mockReturnValueOnce({
+          values: jest.fn().mockResolvedValue([{ id: 'movement-case3' }]),
+        });
+
+      mockDb.update.mockReturnValue({
+        set: jest.fn().mockReturnValue({
+          where: jest.fn().mockResolvedValue([{ id: 'lot-case3' }]),
+        }),
+      });
+
+      const res = await service.importOutwardLots({
+        rows: [{
+          lot_number: 'LOT-C3',
+          outward_takas: 4,
+          outward_meters: '400.000',
+        }],
+      }, 'user-1');
+
+      expect(res.success).toBe(true);
+      expect(insertedTxValues.outward_takas).toBe(4);
+      expect(insertedTxValues.outward_meters).toBe('400.000');
+    });
+
+    it('Case 4: Excess meters rejected with UnprocessableEntityException', async () => {
+      mockDb.select
+        .mockReturnValueOnce({
+          from: jest.fn().mockReturnValue({
+            where: jest.fn().mockReturnValue({
+              for: jest.fn().mockResolvedValue([{
+                id: 'lot-case4',
+                lot_id: 'LOT-C4',
+                lot_number: 'LOT-C4',
+                parent_lot_id: 'parent-1',
+                received_takas: 10,
+                total_received_meters: '1000.000',
+              }]),
+            }),
+          }),
+        })
+        .mockReturnValueOnce({
+          from: jest.fn().mockReturnValue({
+            where: jest.fn().mockResolvedValue([{
+              total_takas: 0,
+              total_meters: '500.000', // 500m already outwarded -> remaining 500m
+            }]),
+          }),
+        });
+
+      // Attempt to outward 600m
+      await expect(service.importOutwardLots({
+        rows: [{
+          lot_number: 'LOT-C4',
+          outward_meters: '600.000',
+        }],
+      }, 'user-1')).rejects.toThrow(UnprocessableEntityException);
+    });
+
+    it('Case 5: Excess explicit takas rejected with UnprocessableEntityException', async () => {
+      mockDb.select
+        .mockReturnValueOnce({
+          from: jest.fn().mockReturnValue({
+            where: jest.fn().mockReturnValue({
+              for: jest.fn().mockResolvedValue([{
+                id: 'lot-case5',
+                lot_id: 'LOT-C5',
+                lot_number: 'LOT-C5',
+                parent_lot_id: 'parent-1',
+                received_takas: 5,
+                total_received_meters: '1000.000',
+              }]),
+            }),
+          }),
+        })
+        .mockReturnValueOnce({
+          from: jest.fn().mockReturnValue({
+            where: jest.fn().mockResolvedValue([{
+              total_takas: 3, // 3 takas already outwarded -> remaining 2 takas
+              total_meters: '300.000',
+            }]),
+          }),
+        });
+
+      // Attempt to outward 4 takas when only 2 remain
+      await expect(service.importOutwardLots({
+        rows: [{
+          lot_number: 'LOT-C5',
+          outward_takas: 4,
+          outward_meters: '200.000',
+        }],
+      }, 'user-1')).rejects.toThrow(UnprocessableEntityException);
+    });
   });
 });
 

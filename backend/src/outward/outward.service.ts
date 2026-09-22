@@ -73,9 +73,11 @@ export class OutwardService {
       }
       this.parseOutwardDate(row.outward_date, rowNum);
 
-      const takas = Number(row.outward_takas);
-      if (!takas || isNaN(takas) || takas <= 0 || !Number.isInteger(takas)) {
-        throw new BadRequestException(`Row #${rowNum}: Outward Takas is required and must be a positive integer`);
+      if (row.outward_takas !== undefined && row.outward_takas !== null && String(row.outward_takas).trim() !== '') {
+        const takas = Number(row.outward_takas);
+        if (isNaN(takas) || takas < 0 || !Number.isInteger(takas)) {
+          throw new BadRequestException(`Row #${rowNum}: Outward Takas must be a non-negative integer`);
+        }
       }
 
       const meters = parseFloat(row.outward_meters);
@@ -95,7 +97,9 @@ export class OutwardService {
         const rowNum = i + 1;
         const lotNumTrim = row.lot_number.trim();
         const parsedDate = this.parseOutwardDate(row.outward_date, rowNum);
-        const takas = Number(row.outward_takas);
+        const takas = row.outward_takas !== undefined && row.outward_takas !== null && String(row.outward_takas).trim() !== ''
+          ? Number(row.outward_takas)
+          : 0;
         const meters = parseFloat(row.outward_meters);
 
         // Lock child lot record
@@ -109,7 +113,13 @@ export class OutwardService {
                 sql`${inwardSchema.inward_lots.parent_lot_id} IS NOT NULL`,
                 or(
                   sql`LOWER(TRIM(${inwardSchema.inward_lots.lot_id})) = LOWER(${lotNumTrim})`,
-                  sql`LOWER(TRIM(${inwardSchema.inward_lots.lot_number})) = LOWER(${lotNumTrim})`
+                  sql`LOWER(TRIM(${inwardSchema.inward_lots.lot_number})) = LOWER(${lotNumTrim})`,
+                  sql`${inwardSchema.inward_lots.parent_lot_id} IN (
+                    SELECT id FROM inward_lots WHERE parent_lot_id IS NULL AND (
+                      LOWER(TRIM(lot_id)) = LOWER(${lotNumTrim}) OR
+                      LOWER(TRIM(COALESCE(lot_number, ''))) = LOWER(${lotNumTrim})
+                    )
+                  )`
                 )
               )
             )
@@ -145,8 +155,8 @@ export class OutwardService {
         const remainingTakas = Math.max(0, receivedTakas - currentOutwardTakas);
         const remainingMeters = Math.max(0, receivedMeters - currentOutwardMeters);
 
-        // Validations: Takas cannot exceed remaining
-        if (takas > remainingTakas) {
+        // Validations: Takas cannot exceed remaining (only if explicitly specified > 0)
+        if (takas > 0 && takas > remainingTakas) {
           throw new UnprocessableEntityException(
             `Row #${rowNum}: Outward Takas (${takas}) exceeds current remaining takas (${remainingTakas}) for lot "${lot.lot_number || lot.lot_id}". Received: ${receivedTakas}, Already Outwarded: ${currentOutwardTakas}.`
           );
@@ -174,12 +184,16 @@ export class OutwardService {
           })
           .returning();
 
-        // Calculate new outward status based on takas (as verified)
+        // Calculate new outward status based on takas or meters completion
         const newTotalTakas = currentOutwardTakas + takas;
+        const newTotalMeters = currentOutwardMeters + meters;
         let newOutwardStatus = 'AVAILABLE';
-        if (newTotalTakas >= receivedTakas && receivedTakas > 0) {
+        const isTakasComplete = receivedTakas > 0 && newTotalTakas >= receivedTakas;
+        const isMetersComplete = receivedMeters > 0 && newTotalMeters >= receivedMeters - 0.001;
+
+        if (isTakasComplete || isMetersComplete) {
           newOutwardStatus = 'FULLY_OUTWARDED';
-        } else if (newTotalTakas > 0) {
+        } else if (newTotalTakas > 0 || newTotalMeters > 0) {
           newOutwardStatus = 'PARTIALLY_OUTWARDED';
         }
 
@@ -259,7 +273,14 @@ export class OutwardService {
     const transactions = await this.db
       .select()
       .from(inwardSchema.lot_outward_transactions)
-      .where(eq(inwardSchema.lot_outward_transactions.lot_id, lotId))
+      .where(
+        or(
+          eq(inwardSchema.lot_outward_transactions.lot_id, lotId),
+          sql`${inwardSchema.lot_outward_transactions.lot_id} IN (
+            SELECT id FROM inward_lots WHERE parent_lot_id = ${lotId}
+          )`
+        )
+      )
       .orderBy(asc(inwardSchema.lot_outward_transactions.outward_date), asc(inwardSchema.lot_outward_transactions.created_at));
 
     const totalTakasOutwarded = transactions.reduce((sum, tx) => sum + tx.outward_takas, 0);
@@ -271,6 +292,15 @@ export class OutwardService {
     const remainingTakas = Math.max(0, receivedTakas - totalTakasOutwarded);
     const remainingMeters = Math.max(0, receivedMeters - totalMetersOutwarded);
 
+    let outwardStatus = lot.outward_status || 'AVAILABLE';
+    if ((receivedMeters > 0 && remainingMeters <= 0.001) || (receivedTakas > 0 && remainingTakas <= 0)) {
+      outwardStatus = 'FULLY_OUTWARDED';
+    } else if (totalTakasOutwarded > 0 || totalMetersOutwarded > 0) {
+      if (outwardStatus === 'AVAILABLE') {
+        outwardStatus = 'PARTIALLY_OUTWARDED';
+      }
+    }
+
     return {
       lot,
       transactions,
@@ -281,7 +311,7 @@ export class OutwardService {
         outward_meters: totalMetersOutwarded.toFixed(3),
         remaining_takas: remainingTakas,
         remaining_meters: remainingMeters.toFixed(3),
-        outward_status: lot.outward_status || 'AVAILABLE',
+        outward_status: outwardStatus,
       },
     };
   }

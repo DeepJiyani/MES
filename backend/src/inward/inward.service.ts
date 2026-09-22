@@ -1052,7 +1052,7 @@ export class InwardService implements OnModuleInit {
           quality_lots_count: children.length,
           qualities_summary: qualityNames.join(', '),
           remaining_unassigned_meters: p.total_received_meters ? remainingSum.toFixed(3) : null,
-          outward_status: p.outward_status || parentOutwardStatus,
+          outward_status: children.length > 0 ? parentOutwardStatus : (p.outward_status || 'AVAILABLE'),
           children,
         });
       } else if (p.quality_id !== null) {
@@ -1429,6 +1429,22 @@ export class InwardService implements OnModuleInit {
           }
         }
 
+        const outwardRowsForLots = await this.db
+          .select({
+            lot_id: inwardSchema.lot_outward_transactions.lot_id,
+            outward_meters: inwardSchema.lot_outward_transactions.outward_meters,
+          })
+          .from(inwardSchema.lot_outward_transactions)
+          .where(inArray(inwardSchema.lot_outward_transactions.lot_id, childIds));
+
+        const lotOutwardMap = new Map<string, number>();
+        for (const o of outwardRowsForLots) {
+          if (o.lot_id) {
+            const m = parseFloat(o.outward_meters || '0');
+            lotOutwardMap.set(o.lot_id, (lotOutwardMap.get(o.lot_id) || 0) + m);
+          }
+        }
+
         allShadeSplits = await this.db
           .select({
             id: inwardSchema.shade_splits.id,
@@ -1513,7 +1529,8 @@ export class InwardService implements OnModuleInit {
           const availableRolls = Math.max(0, totalRolls - allocatedRolls);
 
           const childConsumed = lotConsumedMap.get(child.id) || 0;
-          const childRemaining = childTotal !== null ? Math.max(0, childTotal - childConsumed) : null;
+          const childOutwarded = lotOutwardMap.get(child.id) || 0;
+          const childRemaining = childTotal !== null ? Math.max(0, childTotal - childConsumed - childOutwarded) : null;
 
           return {
             ...child,
@@ -1609,8 +1626,14 @@ export class InwardService implements OnModuleInit {
         return sum + m;
       }, 0);
 
+      const outwardTx = await this.db
+        .select({ outward_meters: inwardSchema.lot_outward_transactions.outward_meters })
+        .from(inwardSchema.lot_outward_transactions)
+        .where(eq(inwardSchema.lot_outward_transactions.lot_id, id));
+      const totalOutwarded = outwardTx.reduce((sum, tx) => sum + parseFloat(tx.outward_meters || '0'), 0);
+
       const totalReceived = currentLot.total_received_meters ? parseFloat(currentLot.total_received_meters) : 0;
-      const remainingM = Math.max(0, totalReceived - totalConsumed);
+      const remainingM = Math.max(0, totalReceived - totalConsumed - totalOutwarded);
 
       const shadeSplits = await this.db
         .select({

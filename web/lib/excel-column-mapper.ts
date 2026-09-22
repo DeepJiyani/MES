@@ -567,7 +567,7 @@ export const OUTWARD_IMPORT_FIELDS: ImportFieldDefinition[] = [
   {
     key: 'Outward Takas',
     label: 'Outward Takas',
-    required: true,
+    required: false,
     aliases: [
       'Takas',
       'Taka',
@@ -579,7 +579,7 @@ export const OUTWARD_IMPORT_FIELDS: ImportFieldDefinition[] = [
       'Dispatched Takas',
       'Dispatch Takas',
     ],
-    description: 'Number of physical takas being dispatched (integer >= 1).',
+    description: 'Optional number of physical takas being dispatched (integer >= 0). Leave unmapped or blank for meters-only outward.',
   },
   {
     key: 'Outward Meters',

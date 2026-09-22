@@ -4,7 +4,7 @@
 import { useEffect, useState, useCallback } from 'react';
 import { api } from '@/lib/api';
 import Link from 'next/link';
-import { CheckCircle2, AlertCircle, Layers, Package, ChevronDown, ChevronUp, Edit3, Check, X, MessageSquare, Truck, Download, FileSpreadsheet, Printer } from 'lucide-react';
+import { CheckCircle2, AlertCircle, Layers, Package, ChevronDown, ChevronUp, Edit3, Check, X, MessageSquare, Truck, Download, Printer } from 'lucide-react';
 import { generateOutwardExcelTemplate } from '@/lib/excel-template';
 import { PrintDocumentModal, InwardLotPrintDocument, OutwardPrintDocument } from '@/components/print';
 
@@ -167,12 +167,12 @@ export function InwardDetailView({ id, expectedType }: InwardDetailViewProps) {
             </a>
           ) : (
             <Link
-              href={`/outward/import?lot=${encodeURIComponent(childLots[0]?.lot_number || childLots[0]?.lot_id || '')}`}
+              href={`/outward/import?lot=${encodeURIComponent(childLots[0]?.lot_number || childLots[0]?.lot_id || '')}&lotId=${encodeURIComponent(childLots[0]?.id || '')}`}
               className="text-xs font-semibold px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg transition inline-flex items-center gap-1.5 shadow-xs"
-              title={`Import outward transaction for quality lot ${childLots[0]?.lot_id || ''}`}
+              title={`Record outward transaction for quality lot ${childLots[0]?.lot_id || ''}`}
             >
               <Truck className="w-3.5 h-3.5" />
-              Outward Fabric (Excel)
+              Outward Fabric
             </Link>
           )}
           <Link href={backHref} className="text-sm text-slate-600 hover:text-slate-900 font-medium px-3 py-1.5 rounded border border-slate-200 hover:bg-slate-50 transition">
@@ -373,12 +373,12 @@ export function InwardDetailView({ id, expectedType }: InwardDetailViewProps) {
                   {/* Whole Roll Status Badge and Outward Action */}
                   <div className="flex items-center gap-2">
                     <Link
-                      href={`/outward/import?lot=${encodeURIComponent(child.lot_number || child.lot_id)}`}
+                      href={`/outward/import?lot=${encodeURIComponent(child.lot_number || child.lot_id)}&lotId=${encodeURIComponent(child.id || '')}`}
                       className="px-2.5 py-1 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 transition shadow-2xs"
                       title={`Record outward transaction for quality lot ${child.lot_id}`}
                     >
                       <Truck className="w-3.5 h-3.5" />
-                      Record Outward (Excel)
+                      Record Outward
                     </Link>
                     <span
                       className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold border ${
@@ -578,12 +578,12 @@ function LotOutwardHistory({ lotId, lotIdentifier }: { lotId: string; lotIdentif
                 Template
               </button>
               <Link
-                href={`/outward/import?lot=${encodeURIComponent(lotIdentifier)}`}
+                href={`/outward/import?lot=${encodeURIComponent(lotIdentifier)}&lotId=${encodeURIComponent(lotId)}`}
                 className="px-2.5 py-1 text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg transition inline-flex items-center gap-1 shadow-2xs"
-                title="Import Excel outward transactions for this lot"
+                title="Record outward transactions for this lot"
               >
-                <FileSpreadsheet className="w-3.5 h-3.5" />
-                Import Outward
+                <Truck className="w-3.5 h-3.5" />
+                Record Outward
               </Link>
             </div>
           )}

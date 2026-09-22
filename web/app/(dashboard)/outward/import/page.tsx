@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 "use client";
 
-import { useState, useRef, useCallback, useMemo, Suspense } from 'react';
+import { useState, useRef, useCallback, useMemo, Suspense, useEffect } from 'react';
 import { useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import * as XLSX from 'xlsx';
@@ -20,6 +20,7 @@ import {
   Eye,
   Check,
   Columns,
+  Truck,
 } from 'lucide-react';
 import {
   OUTWARD_IMPORT_FIELDS,
@@ -46,6 +47,180 @@ interface ParsedOutwardRow {
 function OutwardExcelImportContent() {
   const searchParams = useSearchParams();
   const targetLot = searchParams?.get('lot') || searchParams?.get('lotNumber') || '';
+  const targetLotId = searchParams?.get('lotId') || '';
+  const initialMode = searchParams?.get('mode') === 'excel' ? 'EXCEL' : 'MANUAL';
+  const [outwardMode, setOutwardMode] = useState<'MANUAL' | 'EXCEL'>(initialMode);
+
+  // Manual Outward Entry State
+  const [manualLotData, setManualLotData] = useState<any | null>(null);
+  const [manualSummary, setManualSummary] = useState<any | null>(null);
+  const [loadingManualLot, setLoadingManualLot] = useState(false);
+  const [manualLotError, setManualLotError] = useState('');
+  const [manualMeters, setManualMeters] = useState('');
+  const [manualTakas, setManualTakas] = useState('');
+  const [submittingManual, setSubmittingManual] = useState(false);
+  const [manualSuccess, setManualSuccess] = useState<any | null>(null);
+  const [manualError, setManualError] = useState('');
+
+  const fetchManualLotDetails = useCallback(async () => {
+    if (!targetLot && !targetLotId) return;
+    setLoadingManualLot(true);
+    setManualLotError('');
+    try {
+      let resolvedLotId = targetLotId;
+      let resolvedLot: any = null;
+
+      if (resolvedLotId) {
+        try {
+          const res = await api.get(`/inward-lots/${resolvedLotId}`);
+          resolvedLot = res.data;
+        } catch (e) {
+          console.warn('Could not load inward lot by id:', e);
+        }
+      }
+
+      if (!resolvedLot && targetLot) {
+        const searchRes = await api.get(`/inward-lots?search=${encodeURIComponent(targetLot)}&all=true`);
+        const lotsList = searchRes.data?.data || searchRes.data || [];
+        for (const parent of lotsList) {
+          if (parent.children && parent.children.length > 0) {
+            const matchedChild = parent.children.find(
+              (c: any) =>
+                c.lot_id?.toLowerCase() === targetLot.toLowerCase() ||
+                c.lot_number?.toLowerCase() === targetLot.toLowerCase()
+            );
+            if (matchedChild) {
+              resolvedLot = {
+                ...matchedChild,
+                customer_name: parent.customer_name || matchedChild.customer_name,
+                weaver_name: parent.weaver_name || matchedChild.weaver_name,
+              };
+              resolvedLotId = matchedChild.id;
+              break;
+            }
+          }
+          if (
+            parent.lot_id?.toLowerCase() === targetLot.toLowerCase() ||
+            parent.lot_number?.toLowerCase() === targetLot.toLowerCase()
+          ) {
+            resolvedLot = parent;
+            resolvedLotId = parent.id;
+            break;
+          }
+        }
+      }
+
+      // If resolved lot is a parent receipt that has child quality lots, target the specific child lot
+      if (resolvedLot?.children && resolvedLot.children.length > 0) {
+        const matchedChild = resolvedLot.children.find(
+          (c: any) =>
+            c.id === targetLotId ||
+            c.lot_id?.toLowerCase() === targetLot.toLowerCase() ||
+            c.lot_number?.toLowerCase() === targetLot.toLowerCase()
+        );
+        const childToUse = matchedChild || resolvedLot.children[0];
+        resolvedLot = {
+          ...childToUse,
+          customer_name: resolvedLot.customer_name || childToUse.customer_name,
+          weaver_name: resolvedLot.weaver_name || childToUse.weaver_name,
+        };
+        resolvedLotId = childToUse.id;
+      }
+
+      setManualLotData(resolvedLot);
+
+      if (resolvedLotId) {
+        try {
+          const txRes = await api.get(`/outward/lot-transactions/${resolvedLotId}`);
+          setManualSummary(txRes.data?.summary || null);
+        } catch (txErr) {
+          console.warn('Could not load outward transactions summary:', txErr);
+        }
+      }
+    } catch (err: any) {
+      setManualLotError(err.response?.data?.message || 'Failed to load lot information');
+    } finally {
+      setLoadingManualLot(false);
+    }
+  }, [targetLot, targetLotId]);
+
+  useEffect(() => {
+    fetchManualLotDetails();
+  }, [fetchManualLotDetails]);
+
+  const effectiveLotIdentifier = manualLotData?.lot_number || manualLotData?.lot_id || targetLot || 'N/A';
+  const customerName = manualLotData?.customer_name || 'N/A';
+  const weaverName = manualLotData?.weaver_name || 'N/A';
+  const qualityName = manualLotData?.quality_name ? `${manualLotData.quality_name}${manualLotData.quality_code ? ` (${manualLotData.quality_code})` : ''}` : 'N/A';
+
+  const receivedTakas = manualSummary?.received_takas ?? manualLotData?.received_takas ?? 0;
+  const receivedMeters = parseFloat(manualSummary?.received_meters ?? manualLotData?.total_received_meters ?? '0');
+
+  const outwardedTakas = manualSummary?.outward_takas ?? 0;
+  const outwardedMeters = parseFloat(manualSummary?.outward_meters ?? '0');
+
+  const remainingTakas = manualSummary?.remaining_takas ?? Math.max(0, receivedTakas - outwardedTakas);
+  const remainingMeters = manualSummary?.remaining_meters !== undefined 
+    ? parseFloat(manualSummary.remaining_meters) 
+    : Math.max(0, receivedMeters - outwardedMeters);
+
+  const handleManualSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setManualError('');
+    setManualSuccess(null);
+
+    const parsedMeters = parseFloat(manualMeters.trim());
+    if (isNaN(parsedMeters) || parsedMeters <= 0) {
+      setManualError('Outward Meters must be a positive number greater than 0.');
+      return;
+    }
+
+    if (parsedMeters > remainingMeters + 0.001) {
+      setManualError(`Outward Meters (${parsedMeters.toFixed(3)} m) exceeds available remaining meters (${remainingMeters.toFixed(3)} m).`);
+      return;
+    }
+
+    let takasToSend = 0;
+    if (manualTakas.trim()) {
+      const parsedTakas = Number(manualTakas.trim());
+      if (isNaN(parsedTakas) || parsedTakas <= 0 || !Number.isInteger(parsedTakas)) {
+        setManualError('Outward Takas must be a positive whole number (or left blank).');
+        return;
+      }
+      if (parsedTakas > remainingTakas) {
+        setManualError(`Outward Takas (${parsedTakas}) exceeds available remaining takas (${remainingTakas}).`);
+        return;
+      }
+      takasToSend = parsedTakas;
+    }
+
+    setSubmittingManual(true);
+    try {
+      const today = new Date();
+      const todayStr = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+
+      const payload = {
+        rows: [
+          {
+            lot_number: effectiveLotIdentifier,
+            outward_date: todayStr,
+            outward_takas: takasToSend,
+            outward_meters: parsedMeters.toFixed(3),
+          },
+        ],
+      };
+
+      const res = await api.post('/outward/import-lots', payload);
+      setManualSuccess(res.data);
+      setManualMeters('');
+      setManualTakas('');
+      fetchManualLotDetails();
+    } catch (err: any) {
+      setManualError(err.response?.data?.message || 'Failed to record outward transaction.');
+    } finally {
+      setSubmittingManual(false);
+    }
+  };
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -172,15 +347,15 @@ function OutwardExcelImportContent() {
         errors.push('Lot Number is required');
       }
 
-      // 3. Validate Outward Takas
-      let outwardTakas: number | undefined = undefined;
-      const takasNum = Number(rawTakasVal);
-      if (rawTakasVal === '' || rawTakasVal === undefined || rawTakasVal === null) {
-        errors.push('Outward Takas is required');
-      } else if (isNaN(takasNum) || takasNum <= 0 || !Number.isInteger(takasNum)) {
-        errors.push(`Outward Takas must be a positive integer (got "${rawTakasVal}")`);
-      } else {
-        outwardTakas = takasNum;
+      // 3. Validate Outward Takas (Optional)
+      let outwardTakas = 0;
+      if (rawTakasVal !== '' && rawTakasVal !== undefined && rawTakasVal !== null) {
+        const takasNum = Number(rawTakasVal);
+        if (isNaN(takasNum) || takasNum < 0 || !Number.isInteger(takasNum)) {
+          errors.push(`Outward Takas must be a non-negative integer (got "${rawTakasVal}")`);
+        } else {
+          outwardTakas = takasNum;
+        }
       }
 
       // 4. Validate Outward Meters
@@ -412,9 +587,13 @@ function OutwardExcelImportContent() {
             <ArrowLeft className="w-5 h-5" />
           </Link>
           <div>
-            <h1 className="text-2xl font-bold text-slate-900">Import Outward Transactions</h1>
+            <h1 className="text-2xl font-bold text-slate-900">
+              {outwardMode === 'MANUAL' ? 'Record Outward' : 'Import Outward Transactions'}
+            </h1>
             <p className="text-sm text-slate-500">
-              Upload Excel (.xlsx / .xls) to record lot-level outward Takas and Meters against existing Inward Lots.
+              {outwardMode === 'MANUAL'
+                ? 'Record manual outward dispatch meters against existing Inward Lots.'
+                : 'Upload Excel (.xlsx / .xls) to record lot-level outward Takas and Meters against existing Inward Lots.'}
             </p>
           </div>
         </div>
@@ -445,8 +624,224 @@ function OutwardExcelImportContent() {
         </div>
       )}
 
-      {/* Success Notification */}
-      {importResult && (
+      {/* Choice: Manual Entry | Import from Excel */}
+      <div className="bg-white p-1.5 rounded-xl border border-slate-200 shadow-xs flex gap-2">
+        <button
+          type="button"
+          onClick={() => setOutwardMode('MANUAL')}
+          className={`flex-1 py-2.5 px-4 rounded-lg font-bold text-sm flex items-center justify-center gap-2 transition cursor-pointer ${
+            outwardMode === 'MANUAL'
+              ? 'bg-indigo-600 text-white shadow-xs'
+              : 'bg-slate-50 hover:bg-slate-100 text-slate-700 border border-slate-200'
+          }`}
+        >
+          <Truck className="w-4 h-4" />
+          Manual Entry
+        </button>
+        <button
+          type="button"
+          onClick={() => setOutwardMode('EXCEL')}
+          className={`flex-1 py-2.5 px-4 rounded-lg font-bold text-sm flex items-center justify-center gap-2 transition cursor-pointer ${
+            outwardMode === 'EXCEL'
+              ? 'bg-indigo-600 text-white shadow-xs'
+              : 'bg-slate-50 hover:bg-slate-100 text-slate-700 border border-slate-200'
+          }`}
+        >
+          <FileSpreadsheet className="w-4 h-4" />
+          Import from Excel
+        </button>
+      </div>
+
+      {/* Manual Outward Entry Form */}
+      {outwardMode === 'MANUAL' && (
+        <div className="bg-white p-6 rounded-xl border border-slate-200 shadow-xs space-y-6">
+          <div className="border-b border-slate-200 pb-4 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2">
+            <div>
+              <h2 className="text-lg font-bold text-slate-900 flex items-center gap-2">
+                <Truck className="w-5 h-5 text-indigo-600" />
+                Record Outward
+              </h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Enter outward dispatch meters for this lot. All lot details are loaded automatically.
+              </p>
+            </div>
+            {manualLotData?.id && (
+              <Link
+                href={manualLotData.inward_type === 'SAMPLE' ? `/inward/sample/${manualLotData.id}` : `/inward/${manualLotData.id}`}
+                className="text-xs font-semibold text-indigo-600 hover:text-indigo-800 inline-flex items-center gap-1"
+              >
+                ← Back to Lot Details
+              </Link>
+            )}
+          </div>
+
+          {/* Success Alert */}
+          {manualSuccess && (
+            <div className="p-4 bg-emerald-50 border border-emerald-300 rounded-xl space-y-2">
+              <div className="flex items-center gap-2">
+                <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
+                <h4 className="text-sm font-bold text-emerald-950">Outward Recorded Successfully!</h4>
+              </div>
+              <p className="text-xs text-emerald-800">{manualSuccess.message || 'Transaction saved successfully.'}</p>
+              {manualLotData?.id && (
+                <div className="pt-1">
+                  <Link
+                    href={manualLotData.inward_type === 'SAMPLE' ? `/inward/sample/${manualLotData.id}` : `/inward/${manualLotData.id}`}
+                    className="text-xs font-semibold text-emerald-900 underline hover:text-emerald-950"
+                  >
+                    ← Return to Lot Details
+                  </Link>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Error Alert */}
+          {(manualError || manualLotError) && (
+            <div className="p-4 bg-red-50 border border-red-300 rounded-xl flex items-start gap-2 text-red-800 text-xs">
+              <AlertCircle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+              <div className="flex-1 font-medium">{manualError || manualLotError}</div>
+            </div>
+          )}
+
+          {loadingManualLot ? (
+            <div className="p-8 text-center text-slate-400 text-sm">
+              Loading lot information...
+            </div>
+          ) : (
+            <form onSubmit={handleManualSubmit} className="space-y-6">
+              {/* Read-only Lot Details Section */}
+              <div className="bg-slate-50 rounded-xl border border-slate-200 p-5 space-y-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 text-xs">
+                  <div>
+                    <span className="text-slate-400 uppercase font-semibold block text-[10px]">Lot Number / Lot ID</span>
+                    <span className="font-mono font-bold text-slate-900 text-sm mt-0.5 block">{effectiveLotIdentifier}</span>
+                  </div>
+                  <div>
+                    <span className="text-slate-400 uppercase font-semibold block text-[10px]">Customer</span>
+                    <span className="font-semibold text-slate-800 mt-0.5 block">{customerName}</span>
+                  </div>
+                  <div>
+                    <span className="text-slate-400 uppercase font-semibold block text-[10px]">Weaver</span>
+                    <span className="font-semibold text-slate-800 mt-0.5 block">{weaverName}</span>
+                  </div>
+                  <div>
+                    <span className="text-slate-400 uppercase font-semibold block text-[10px]">Quality</span>
+                    <span className="font-semibold text-slate-800 mt-0.5 block">{qualityName}</span>
+                  </div>
+                </div>
+
+                <div className="border-t border-slate-200 pt-3 grid grid-cols-2 sm:grid-cols-4 gap-4 text-xs">
+                  <div>
+                    <span className="text-slate-400 uppercase font-semibold block text-[10px]">Received Takas</span>
+                    <span className="font-mono font-bold text-slate-800 text-xs mt-0.5 block">{receivedTakas} rolls</span>
+                  </div>
+                  <div>
+                    <span className="text-slate-400 uppercase font-semibold block text-[10px]">Received Meters</span>
+                    <span className="font-mono font-bold text-slate-800 text-xs mt-0.5 block">{receivedMeters.toFixed(3)} m</span>
+                  </div>
+                  <div>
+                    <span className="text-slate-400 uppercase font-semibold block text-[10px]">Already Outwarded</span>
+                    <span className="font-mono font-bold text-slate-800 text-xs mt-0.5 block">
+                      {outwardedTakas} rolls / {outwardedMeters.toFixed(3)} m
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-slate-400 uppercase font-semibold block text-[10px]">Remaining Balance</span>
+                    <span className="font-mono font-bold text-indigo-700 text-xs mt-0.5 block">
+                      {remainingTakas} rolls / {remainingMeters.toFixed(3)} m
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              {/* REQUIRED: Outward Meters */}
+              <div className="max-w-md space-y-1.5">
+                <label className="block text-xs font-bold text-slate-700">
+                  Outward Meters <span className="text-red-500">*</span>
+                </label>
+                <div className="relative">
+                  <input
+                    type="number"
+                    step="0.001"
+                    min="0.001"
+                    max={remainingMeters > 0 ? remainingMeters : 0}
+                    disabled={submittingManual || remainingMeters <= 0}
+                    placeholder={remainingMeters > 0 ? `e.g. ${remainingMeters.toFixed(2)}` : 'Lot fully outwarded'}
+                    value={manualMeters}
+                    onChange={(e) => setManualMeters(e.target.value)}
+                    className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 disabled:bg-slate-100 disabled:text-slate-400"
+                    required
+                  />
+                  <span className="absolute right-3 top-2.5 text-xs text-slate-400 font-mono">meters</span>
+                </div>
+                <p className="text-[11px] text-slate-500">
+                  Available: <strong className="text-emerald-700 font-mono font-bold">{remainingMeters.toFixed(3)} m</strong>
+                  {remainingMeters <= 0 && <span className="text-amber-700 font-semibold ml-2">(Lot is fully outwarded)</span>}
+                </p>
+              </div>
+
+              {/* OPTIONAL: Outward Takas */}
+              <div className="max-w-md space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <label className="block text-xs font-bold text-slate-700">
+                    Outward Takas <span className="text-slate-400 font-normal">(Optional)</span>
+                  </label>
+                  {remainingTakas > 0 && (
+                    <span className="text-[11px] text-slate-500 font-mono">
+                      Available: <strong className="text-indigo-700">{remainingTakas}</strong> rolls
+                    </span>
+                  )}
+                </div>
+                <div className="relative">
+                  <input
+                    type="number"
+                    step="1"
+                    min="1"
+                    max={remainingTakas > 0 ? remainingTakas : 0}
+                    disabled={submittingManual || remainingMeters <= 0}
+                    placeholder="Leave blank to outward meters only"
+                    value={manualTakas}
+                    onChange={(e) => setManualTakas(e.target.value)}
+                    className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 disabled:bg-slate-100 disabled:text-slate-400"
+                  />
+                  <span className="absolute right-3 top-2.5 text-xs text-slate-400 font-mono">rolls</span>
+                </div>
+                <p className="text-[11px] text-slate-500">
+                  Optional. If left blank, outward dispatch is recorded by meters only without deducting takas.
+                </p>
+              </div>
+
+              {/* Submit Button */}
+              <div>
+                <button
+                  type="submit"
+                  disabled={submittingManual || remainingMeters <= 0 || !manualMeters.trim()}
+                  className="px-6 py-2.5 bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-300 disabled:cursor-not-allowed text-white text-xs font-bold rounded-lg transition inline-flex items-center gap-2 shadow-xs cursor-pointer"
+                >
+                  {submittingManual ? (
+                    <>
+                      <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                      <span>Recording Outward...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Check className="w-3.5 h-3.5" />
+                      <span>Record Outward</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            </form>
+          )}
+        </div>
+      )}
+
+      {/* Excel Import View (Existing flow preserved 100% untouched) */}
+      {outwardMode === 'EXCEL' && (
+        <>
+          {/* Success Notification */}
+          {importResult && (
         <div className="p-6 bg-emerald-50 border border-emerald-300 rounded-xl space-y-4">
           <div className="flex items-center gap-3">
             <CheckCircle2 className="w-7 h-7 text-emerald-600 shrink-0" />
@@ -802,6 +1197,8 @@ function OutwardExcelImportContent() {
             </button>
           </div>
         </div>
+      )}
+        </>
       )}
     </div>
   );
