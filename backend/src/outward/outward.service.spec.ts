@@ -105,7 +105,7 @@ describe('OutwardService', () => {
       }, 'user-1')).rejects.toThrow(NotFoundException);
     });
 
-    it('should throw UnprocessableEntityException if outward takas exceeds remaining', async () => {
+    it('should allow outward takas exceeding remaining takas (takas splitting supported)', async () => {
       mockDb.select
         .mockReturnValueOnce({
           from: jest.fn().mockReturnValue({
@@ -130,13 +130,37 @@ describe('OutwardService', () => {
           }),
         });
 
-      await expect(service.importOutwardLots({
+      mockDb.insert
+        .mockReturnValueOnce({
+          values: jest.fn().mockReturnValue({
+            returning: jest.fn().mockResolvedValue([{
+              id: 'tx-split-1',
+              lot_id: 'lot-uuid-1',
+              outward_takas: 5,
+              outward_meters: '200.000',
+            }]),
+          }),
+        })
+        .mockReturnValueOnce({
+          values: jest.fn().mockResolvedValue([{ id: 'mov-1' }]),
+        });
+
+      mockDb.update.mockReturnValue({
+        set: jest.fn().mockReturnValue({
+          where: jest.fn().mockResolvedValue([{ id: 'lot-uuid-1' }]),
+        }),
+      });
+
+      const res = await service.importOutwardLots({
         rows: [{
           lot_number: 'LOT-A1',
           outward_takas: 5,
           outward_meters: '200',
         }],
-      }, 'user-1')).rejects.toThrow(UnprocessableEntityException);
+      }, 'user-1');
+
+      expect(res.success).toBe(true);
+      expect(res.importedCount).toBe(1);
     });
 
     it('should throw UnprocessableEntityException if outward meters exceeds remaining', async () => {
@@ -685,7 +709,7 @@ describe('OutwardService', () => {
       }, 'user-1')).rejects.toThrow(UnprocessableEntityException);
     });
 
-    it('Case 5: Excess explicit takas rejected with UnprocessableEntityException', async () => {
+    it('Case 5: Excess explicit takas accepted without error due to takas splitting', async () => {
       mockDb.select
         .mockReturnValueOnce({
           from: jest.fn().mockReturnValue({
@@ -704,20 +728,285 @@ describe('OutwardService', () => {
         .mockReturnValueOnce({
           from: jest.fn().mockReturnValue({
             where: jest.fn().mockResolvedValue([{
-              total_takas: 3, // 3 takas already outwarded -> remaining 2 takas
+              total_takas: 3, // 3 takas already outwarded -> 2 remain originally
               total_meters: '300.000',
             }]),
           }),
         });
 
-      // Attempt to outward 4 takas when only 2 remain
-      await expect(service.importOutwardLots({
+      mockDb.insert
+        .mockReturnValueOnce({
+          values: jest.fn().mockReturnValue({
+            returning: jest.fn().mockResolvedValue([{
+              id: 'tx-case5',
+              lot_id: 'lot-case5',
+              outward_takas: 4, // 4 > 2 remaining, accepted!
+              outward_meters: '200.000',
+            }]),
+          }),
+        })
+        .mockReturnValueOnce({
+          values: jest.fn().mockResolvedValue([{ id: 'mov-c5' }]),
+        });
+
+      mockDb.update.mockReturnValue({
+        set: jest.fn().mockReturnValue({
+          where: jest.fn().mockResolvedValue([{ id: 'lot-case5' }]),
+        }),
+      });
+
+      const res = await service.importOutwardLots({
         rows: [{
           lot_number: 'LOT-C5',
           outward_takas: 4,
           outward_meters: '200.000',
         }],
+      }, 'user-1');
+
+      expect(res.success).toBe(true);
+      expect(res.importedCount).toBe(1);
+    });
+
+    it('should correctly store independent meters: gMts -> outward_meters, fMts -> f_meters, sMts -> s_meters without derivation', async () => {
+      mockDb.select
+        .mockReturnValueOnce({
+          from: jest.fn().mockReturnValue({
+            where: jest.fn().mockReturnValue({
+              for: jest.fn().mockResolvedValue([{
+                id: 'lot-indep',
+                lot_id: 'LOT-INDEP',
+                lot_number: 'LOT-INDEP',
+                parent_lot_id: 'parent-1',
+                received_takas: 10,
+                total_received_meters: '1000.000',
+              }]),
+            }),
+          }),
+        })
+        .mockReturnValueOnce({
+          from: jest.fn().mockReturnValue({
+            where: jest.fn().mockResolvedValue([{
+              total_takas: 0,
+              total_meters: '0',
+            }]),
+          }),
+        });
+
+      let insertedValues: any = null;
+      mockDb.insert
+        .mockReturnValueOnce({
+          values: jest.fn().mockImplementation((val) => {
+            insertedValues = val;
+            return {
+              returning: jest.fn().mockResolvedValue([{
+                id: 'tx-indep',
+                ...val,
+              }]),
+            };
+          }),
+        })
+        .mockReturnValueOnce({
+          values: jest.fn().mockResolvedValue([{ id: 'mov-indep' }]),
+        });
+
+      mockDb.update.mockReturnValue({
+        set: jest.fn().mockReturnValue({
+          where: jest.fn().mockResolvedValue([{ id: 'lot-indep' }]),
+        }),
+      });
+
+      // gMts = 500, fMts = 430, sMts = 20 (430 + 20 != 500, must NOT reject or recalculate!)
+      const res = await service.importOutwardLots({
+        rows: [{
+          lot_number: 'LOT-INDEP',
+          outward_meters: '500.000',
+          f_meters: '430.000',
+          s_meters: '20.000',
+          bill_number: 'BILL-100',
+          balance_meters: '300.000',
+        }],
+      }, 'user-1');
+
+      expect(res.success).toBe(true);
+      expect(insertedValues.outward_meters).toBe('500.000');
+      expect(insertedValues.f_meters).toBe('430.000');
+      expect(insertedValues.s_meters).toBe('20.000');
+      expect(insertedValues.challan_number).toBe('BILL-100');
+    });
+
+    it('should set PARTIALLY_OUTWARDED when Bal gMts > 0', async () => {
+      mockDb.select
+        .mockReturnValueOnce({
+          from: jest.fn().mockReturnValue({
+            where: jest.fn().mockReturnValue({
+              for: jest.fn().mockResolvedValue([{
+                id: 'lot-bal1',
+                lot_id: 'LOT-BAL1',
+                parent_lot_id: 'parent-1',
+                received_takas: 10,
+                total_received_meters: '1000.000',
+              }]),
+            }),
+          }),
+        })
+        .mockReturnValueOnce({
+          from: jest.fn().mockReturnValue({
+            where: jest.fn().mockResolvedValue([{ total_takas: 0, total_meters: '0' }]),
+          }),
+        });
+
+      mockDb.insert
+        .mockReturnValueOnce({
+          values: jest.fn().mockReturnValue({
+            returning: jest.fn().mockResolvedValue([{ id: 'tx-bal1', outward_meters: '500.000' }]),
+          }),
+        })
+        .mockReturnValueOnce({ values: jest.fn().mockResolvedValue([{ id: 'mov-1' }]) });
+
+      let updatedStatus: string | null = null;
+      mockDb.update.mockReturnValue({
+        set: jest.fn().mockImplementation((val) => {
+          updatedStatus = val.outward_status;
+          return { where: jest.fn().mockResolvedValue([]) };
+        }),
+      });
+
+      await service.importOutwardLots({
+        rows: [{
+          lot_number: 'LOT-BAL1',
+          outward_meters: '500.000',
+          balance_meters: '500.000', // Bal > 0
+        }],
+      }, 'user-1');
+
+      expect(updatedStatus).toBe('PARTIALLY_OUTWARDED');
+    });
+
+    it('should set FULLY_OUTWARDED when Bal gMts == 0 or blank/null', async () => {
+      mockDb.select
+        .mockReturnValueOnce({
+          from: jest.fn().mockReturnValue({
+            where: jest.fn().mockReturnValue({
+              for: jest.fn().mockResolvedValue([{
+                id: 'lot-bal2',
+                lot_id: 'LOT-BAL2',
+                parent_lot_id: 'parent-1',
+                received_takas: 10,
+                total_received_meters: '1000.000',
+              }]),
+            }),
+          }),
+        })
+        .mockReturnValueOnce({
+          from: jest.fn().mockReturnValue({
+            where: jest.fn().mockResolvedValue([{ total_takas: 0, total_meters: '0' }]),
+          }),
+        });
+
+      mockDb.insert
+        .mockReturnValueOnce({
+          values: jest.fn().mockReturnValue({
+            returning: jest.fn().mockResolvedValue([{ id: 'tx-bal2', outward_meters: '500.000' }]),
+          }),
+        })
+        .mockReturnValueOnce({ values: jest.fn().mockResolvedValue([{ id: 'mov-2' }]) });
+
+      let updatedStatus: string | null = null;
+      mockDb.update.mockReturnValue({
+        set: jest.fn().mockImplementation((val) => {
+          updatedStatus = val.outward_status;
+          return { where: jest.fn().mockResolvedValue([]) };
+        }),
+      });
+
+      await service.importOutwardLots({
+        rows: [{
+          lot_number: 'LOT-BAL2',
+          outward_meters: '500.000',
+          balance_meters: '0', // Bal == 0 -> FULLY_OUTWARDED
+        }],
+      }, 'user-1');
+
+      expect(updatedStatus).toBe('FULLY_OUTWARDED');
+    });
+
+    it('should throw UnprocessableEntityException when lot match is ambiguous', async () => {
+      mockDb.select.mockReturnValueOnce({
+        from: jest.fn().mockReturnValue({
+          where: jest.fn().mockReturnValue({
+            for: jest.fn().mockResolvedValue([
+              { id: 'lot-1', lot_id: 'LOT-DUP', parent_lot_id: 'p-1' },
+              { id: 'lot-2', lot_id: 'LOT-DUP', parent_lot_id: 'p-2' },
+            ]),
+          }),
+        }),
+      });
+
+      await expect(service.importOutwardLots({
+        rows: [{
+          lot_number: 'LOT-DUP',
+          party_name: 'Customer X',
+          quality_name: 'Quality Y',
+          outward_meters: '500.000',
+        }],
       }, 'user-1')).rejects.toThrow(UnprocessableEntityException);
+    });
+
+    it('should strip leading DYED prefix for quality matching in importOutwardLots', async () => {
+      mockDb.select
+        .mockReturnValueOnce({
+          from: jest.fn().mockReturnValue({
+            where: jest.fn().mockReturnValue({
+              for: jest.fn().mockResolvedValue([
+                { id: 'lot-dyed-1', lot_id: 'LOT-D1', parent_lot_id: 'p-1', quality_id: 'q-1' },
+              ]),
+            }),
+          }),
+        })
+        .mockReturnValueOnce({
+          from: jest.fn().mockReturnValue({
+            where: jest.fn().mockResolvedValue([{ total_takas: 0, total_meters: '0' }]),
+          }),
+        });
+
+      let insertedQualityName: string | null = null;
+      mockDb.insert
+        .mockReturnValueOnce({
+          values: jest.fn().mockImplementation((val) => {
+            insertedQualityName = val.quality_name;
+            return {
+              returning: jest.fn().mockResolvedValue([{ id: 'tx-dyed', outward_meters: '500.000' }]),
+            };
+          }),
+        })
+        .mockReturnValueOnce({ values: jest.fn().mockResolvedValue([{ id: 'mov-dyed' }]) });
+
+      mockDb.update.mockReturnValue({
+        set: jest.fn().mockReturnValue({
+          where: jest.fn().mockResolvedValue([]),
+        }),
+      });
+
+      const res = await service.importOutwardLots({
+        rows: [{
+          lot_number: 'LOT-D1',
+          party_name: 'Customer X',
+          quality_name: 'DYED 60X60 CHIFFON',
+          outward_meters: '500.000',
+          balance_meters: '0',
+        }],
+      }, 'user-1');
+
+      expect(res.importedCount).toBe(1);
+      // Confirms raw quality name is preserved for audit trail
+      expect(mockAuditService.logTx).toHaveBeenCalledWith(
+        mockDb,
+        expect.objectContaining({
+          newData: expect.objectContaining({
+            quality_name: 'DYED 60X60 CHIFFON',
+          }),
+        }),
+      );
     });
   });
 });

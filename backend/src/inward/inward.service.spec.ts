@@ -239,19 +239,132 @@ describe('InwardService', () => {
       ).rejects.toThrow(BadRequestException);
     });
 
-    it('TEST D: TAKAS REQUIRED - throws BadRequestException when received_takas is empty or <= 0', async () => {
+    it('TEST D: TAKAS VALIDATION - accepts positive (10), zero (0), negative (-10), blank, null and rejects decimals, non-numeric', async () => {
+      const insertedPieces: any[] = [];
+      mockDb.transaction = jest.fn(async (cb) => {
+        const mockTx: any = {
+          execute: jest.fn().mockImplementation((query) => {
+            const str = query.queryChunks ? query.queryChunks.join('') : String(query);
+            if (str.includes('lot_id_seq')) return [{ code: 'LOT-20260831-0001' }];
+            if (str.includes('sample_id_seq')) return [{ code: 'SMP-20260831-0001' }];
+            return [];
+          }),
+          insert: jest.fn().mockImplementation((table) => ({
+            values: jest.fn().mockImplementation((val) => {
+              if (val.piece_number) {
+                insertedPieces.push(val);
+              }
+              return {
+                returning: jest.fn().mockReturnValue([{ id: 'mock-uuid', ...val }]),
+              };
+            }),
+          })),
+        };
+        return cb(mockTx);
+      });
+
+      // 1. Positive takas (10) -> accepted and creates 10 pieces
+      insertedPieces.length = 0;
+      const res10 = await service.createLot(
+        {
+          inward_type: 'MATERIAL_TRANSFER',
+          customer_id: 'cust-uuid',
+          quality_id: 'qual-uuid',
+          total_received_meters: '1000.000',
+          received_takas: 10,
+        },
+        'user-uuid'
+      );
+      expect(res10.received_takas).toBe(10);
+      expect(insertedPieces).toHaveLength(10);
+
+      // 2. Zero takas (0) -> accepted, no pieces created, no Infinity / division-by-zero
+      insertedPieces.length = 0;
+      const res0 = await service.createLot(
+        {
+          inward_type: 'MATERIAL_TRANSFER',
+          customer_id: 'cust-uuid',
+          quality_id: 'qual-uuid',
+          total_received_meters: '1000.000',
+          received_takas: 0,
+        },
+        'user-uuid'
+      );
+      expect(res0.received_takas).toBe(0);
+      expect(insertedPieces).toHaveLength(0);
+
+      // 3. Negative takas (-10) -> accepted, no pieces created, no division-by-zero
+      insertedPieces.length = 0;
+      const resNeg = await service.createLot(
+        {
+          inward_type: 'MATERIAL_TRANSFER',
+          customer_id: 'cust-uuid',
+          quality_id: 'qual-uuid',
+          total_received_meters: '1000.000',
+          received_takas: -10,
+        },
+        'user-uuid'
+      );
+      expect(resNeg.received_takas).toBe(-10);
+      expect(insertedPieces).toHaveLength(0);
+
+      // 4. Decimal (10.5) -> rejected
       await expect(
         service.createLot(
           {
             inward_type: 'MATERIAL_TRANSFER',
             customer_id: 'cust-uuid',
             quality_id: 'qual-uuid',
-            total_received_meters: '2000.000',
-            received_takas: 0,
+            total_received_meters: '1000.000',
+            received_takas: 10.5,
           },
           'user-uuid'
         )
       ).rejects.toThrow(BadRequestException);
+
+      // 5. Non-numeric ('abc') -> rejected
+      await expect(
+        service.createLot(
+          {
+            inward_type: 'MATERIAL_TRANSFER',
+            customer_id: 'cust-uuid',
+            quality_id: 'qual-uuid',
+            total_received_meters: '1000.000',
+            received_takas: 'abc' as any,
+          },
+          'user-uuid'
+        )
+      ).rejects.toThrow(BadRequestException);
+
+      // 6. Empty string ('') -> accepted, received_takas is null, no pieces created
+      insertedPieces.length = 0;
+      const resBlank = await service.createLot(
+        {
+          inward_type: 'MATERIAL_TRANSFER',
+          customer_id: 'cust-uuid',
+          quality_id: 'qual-uuid',
+          total_received_meters: '1000.000',
+          received_takas: '' as any,
+        },
+        'user-uuid'
+      );
+      expect(resBlank.received_takas).toBeNull();
+      expect(insertedPieces).toHaveLength(0);
+
+      // 7. Null -> accepted, received_takas is null, no pieces created
+      insertedPieces.length = 0;
+      const resNull = await service.createLot(
+        {
+          inward_type: 'MATERIAL_TRANSFER',
+          customer_id: 'cust-uuid',
+          quality_id: 'qual-uuid',
+          total_received_meters: '1000.000',
+          received_takas: null as any,
+        },
+        'user-uuid'
+      );
+      expect(resNull.received_takas).toBeNull();
+      expect(insertedPieces).toHaveLength(0);
     });
 
     it('TEST E: SAMPLE STREAM PRESERVED - allows creation with required kg and optional meters', async () => {
@@ -585,7 +698,7 @@ describe('InwardService', () => {
       ).rejects.toThrow(BadRequestException);
     });
 
-    it('should reject if any material transfer lot row is missing total_received_meters or received_takas', async () => {
+    it('should reject if any material transfer lot row is missing total_received_meters', async () => {
       await expect(
         service.createMultipleLots(
           {
@@ -1738,15 +1851,13 @@ describe('InwardService', () => {
 
   describe('importExcelLots', () => {
     it('should successfully import valid rows grouped into parent receipts, creating child lots and physical rolls', async () => {
-      // Mock master data verification queries
+      // Mock inward_lots check (Step 0) and master data verification queries
       mockDb.select
+        .mockReturnValueOnce({ from: jest.fn().mockReturnValue({ where: jest.fn().mockResolvedValue([]) }) }) // inward_lots (no existing duplicates)
         .mockReturnValueOnce({ from: jest.fn().mockReturnValue({ where: jest.fn().mockResolvedValue([{ id: 'cust-1' }]) }) }) // customers
         .mockReturnValueOnce({ from: jest.fn().mockReturnValue({ where: jest.fn().mockResolvedValue([{ id: 'weav-1' }]) }) }) // weavers
         .mockReturnValueOnce({ from: jest.fn().mockReturnValue({ where: jest.fn().mockResolvedValue([{ id: 'qual-1' }, { id: 'qual-2' }]) }) }) // qualities
-        .mockReturnValueOnce({ from: jest.fn().mockReturnValue({ where: jest.fn().mockResolvedValue([{ id: 'col-1' }]) }) }) // colors
-        // DB duplicate queries for each row
-        .mockReturnValueOnce({ from: jest.fn().mockReturnValue({ where: jest.fn().mockReturnValue({ limit: jest.fn().mockResolvedValue([]) }) }) })
-        .mockReturnValueOnce({ from: jest.fn().mockReturnValue({ where: jest.fn().mockReturnValue({ limit: jest.fn().mockResolvedValue([]) }) }) });
+        .mockReturnValueOnce({ from: jest.fn().mockReturnValue({ where: jest.fn().mockResolvedValue([{ id: 'col-1' }]) }) }); // colors
 
       const dto = {
         lots: [
@@ -1817,17 +1928,39 @@ describe('InwardService', () => {
     });
 
     it('should throw BadRequestException if received_takas is invalid', async () => {
-      const dto = {
-        lots: [
+      // Non-numeric
+      await expect(
+        service.importExcelLots(
           {
-            customer_id: 'cust-1',
-            quality_id: 'qual-1',
-            total_received_meters: '100.000',
-            received_takas: 0,
-          },
-        ],
-      };
-      await expect(service.importExcelLots(dto as any, 'user-uuid')).rejects.toThrow(BadRequestException);
+            lots: [
+              {
+                customer_id: 'cust-1',
+                quality_id: 'qual-1',
+                total_received_meters: '100.000',
+                received_takas: 'abc' as any,
+              },
+            ],
+          } as any,
+          'user-uuid'
+        )
+      ).rejects.toThrow(BadRequestException);
+
+      // Decimal
+      await expect(
+        service.importExcelLots(
+          {
+            lots: [
+              {
+                customer_id: 'cust-1',
+                quality_id: 'qual-1',
+                total_received_meters: '100.000',
+                received_takas: 10.5 as any,
+              },
+            ],
+          } as any,
+          'user-uuid'
+        )
+      ).rejects.toThrow(BadRequestException);
     });
 
     it('should throw BadRequestException if customer does not exist in master data', async () => {
@@ -1851,7 +1984,12 @@ describe('InwardService', () => {
       await expect(service.importExcelLots(dto as any, 'user-uuid')).rejects.toThrow(BadRequestException);
     });
 
-    it('should throw ConflictException on intra-file duplicate (same customer, challan, lot number)', async () => {
+    it('should skip duplicate lot within the same Excel batch instead of failing', async () => {
+      mockDb.select
+        .mockReturnValueOnce({ from: jest.fn().mockReturnValue({ where: jest.fn().mockResolvedValue([]) }) }) // inward_lots
+        .mockReturnValueOnce({ from: jest.fn().mockReturnValue({ where: jest.fn().mockResolvedValue([{ id: 'cust-1' }]) }) }) // customers
+        .mockReturnValueOnce({ from: jest.fn().mockReturnValue({ where: jest.fn().mockResolvedValue([{ id: 'qual-1' }, { id: 'qual-2' }]) }) }); // qualities
+
       const dto = {
         lots: [
           {
@@ -1873,15 +2011,16 @@ describe('InwardService', () => {
         ],
       };
 
-      await expect(service.importExcelLots(dto as any, 'user-uuid')).rejects.toThrow(ConflictException);
+      const result = await service.importExcelLots(dto as any, 'user-uuid');
+      expect(result.success).toBe(true);
+      expect(result.importedLotsCount).toBe(1);
+      expect(result.skippedCount).toBe(1);
+      expect(result.skippedEntries).toEqual([{ lot_id: 'L-1', reason: 'Already exists' }]);
     });
 
-    it('should throw ConflictException on database duplicate (same customer, challan, lot number already in DB)', async () => {
+    it('should skip lot when lot_id/lot_number already exists in inward_lots instead of failing', async () => {
       mockDb.select
-        .mockReturnValueOnce({ from: jest.fn().mockReturnValue({ where: jest.fn().mockResolvedValue([{ id: 'cust-1' }]) }) }) // customers
-        .mockReturnValueOnce({ from: jest.fn().mockReturnValue({ where: jest.fn().mockResolvedValue([{ id: 'qual-1' }]) }) }) // qualities
-        // DB duplicate query finds an existing lot
-        .mockReturnValueOnce({ from: jest.fn().mockReturnValue({ where: jest.fn().mockReturnValue({ limit: jest.fn().mockResolvedValue([{ id: 'existing-id', lot_id: 'LOT-EXISTING' }]) }) }) });
+        .mockReturnValueOnce({ from: jest.fn().mockReturnValue({ where: jest.fn().mockResolvedValue([{ lot_id: 'LOT-EXISTING', lot_number: 'LOT-EXISTING' }]) }) }); // inward_lots
 
       const dto = {
         lots: [
@@ -1896,16 +2035,18 @@ describe('InwardService', () => {
         ],
       };
 
-      await expect(service.importExcelLots(dto as any, 'user-uuid')).rejects.toThrow(ConflictException);
+      const result = await service.importExcelLots(dto as any, 'user-uuid');
+      expect(result.success).toBe(true);
+      expect(result.importedLotsCount).toBe(0);
+      expect(result.skippedCount).toBe(1);
+      expect(result.skippedEntries).toEqual([{ lot_id: 'LOT-EXISTING', reason: 'Already exists' }]);
     });
 
     it('should group rows by customer_id + weaver_id into separate parent receipts within one transaction', async () => {
       mockDb.select
         .mockReturnValueOnce({ from: jest.fn().mockReturnValue({ where: jest.fn().mockResolvedValue([{ id: 'cust-A' }, { id: 'cust-B' }]) }) })
         .mockReturnValueOnce({ from: jest.fn().mockReturnValue({ where: jest.fn().mockResolvedValue([{ id: 'weav-A' }, { id: 'weav-B' }]) }) })
-        .mockReturnValueOnce({ from: jest.fn().mockReturnValue({ where: jest.fn().mockResolvedValue([{ id: 'qual-1' }, { id: 'qual-2' }]) }) })
-        .mockReturnValueOnce({ from: jest.fn().mockReturnValue({ where: jest.fn().mockReturnValue({ limit: jest.fn().mockResolvedValue([]) }) }) })
-        .mockReturnValueOnce({ from: jest.fn().mockReturnValue({ where: jest.fn().mockReturnValue({ limit: jest.fn().mockResolvedValue([]) }) }) });
+        .mockReturnValueOnce({ from: jest.fn().mockReturnValue({ where: jest.fn().mockResolvedValue([{ id: 'qual-1' }, { id: 'qual-2' }]) }) });
 
       const dto = {
         lots: [

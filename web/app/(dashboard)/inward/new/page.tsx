@@ -152,8 +152,11 @@ function NewInwardLotContent() {
       const isQualityValid = Boolean(r.quality_id);
       const meters = parseFloat(r.total_received_meters);
       const isMetersValid = !isNaN(meters) && meters > 0;
-      const takas = parseInt(r.received_takas, 10);
-      const isTakasValid = !isNaN(takas) && takas >= 1;
+      const isTakasValid =
+        r.received_takas === '' ||
+        r.received_takas === null ||
+        r.received_takas === undefined ||
+        (!isNaN(Number(r.received_takas)) && Number.isInteger(Number(r.received_takas)));
       const kg = r.received_kg ? parseFloat(r.received_kg) : null;
       const isKgValid = kg === null || (!isNaN(kg) && kg > 0);
       return isQualityValid && isMetersValid && isTakasValid && isKgValid;
@@ -182,10 +185,12 @@ function NewInwardLotContent() {
         setError(`Quality Lot #${i + 1}: Received Meters is required and must be greater than 0`);
         return;
       }
-      const takas = parseInt(row.received_takas, 10);
-      if (isNaN(takas) || takas < 1) {
-        setError(`Quality Lot #${i + 1}: Received Takas is required and must be at least 1`);
-        return;
+      if (row.received_takas !== '' && row.received_takas !== null && row.received_takas !== undefined) {
+        const takasNum = Number(row.received_takas);
+        if (isNaN(takasNum) || !Number.isInteger(takasNum)) {
+          setError(`Quality Lot #${i + 1}: Received Takas must be an integer`);
+          return;
+        }
       }
       if (row.received_kg) {
         const kg = parseFloat(row.received_kg);
@@ -212,7 +217,7 @@ function NewInwardLotContent() {
           lot_number: r.lot_number.trim() || (lotRows.length === 1 && commonLotNumber.trim() ? commonLotNumber.trim() : undefined),
           total_received_meters: r.total_received_meters.trim(),
           received_kg: r.received_kg.trim() || undefined,
-          received_takas: parseInt(r.received_takas, 10),
+          received_takas: (r.received_takas !== '' && r.received_takas !== null && r.received_takas !== undefined) ? Number(r.received_takas) : undefined,
         })),
       };
 
@@ -453,17 +458,15 @@ function NewInwardLotContent() {
                       />
                     </div>
 
-                    {/* 6. Received Takas * */}
+                    {/* 6. Received Takas */}
                     <div>
-                      <label className="block text-xs font-semibold text-slate-700 mb-1">Received Takas *</label>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">Received Takas</label>
                       <input
                         type="number"
                         step="1"
-                        min="1"
                         placeholder="e.g. 10"
                         value={row.received_takas}
                         onChange={(e) => handleRowChange(idx, 'received_takas', e.target.value)}
-                        required
                         className="w-full border border-slate-300 rounded px-2.5 py-1.5 text-xs bg-white text-slate-900 focus:ring-blue-500 focus:border-blue-500 font-bold text-blue-700"
                       />
                     </div>

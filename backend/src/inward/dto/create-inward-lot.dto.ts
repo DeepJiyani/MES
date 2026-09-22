@@ -1,5 +1,5 @@
-import { IsString, IsNotEmpty, IsOptional, IsUUID, IsIn, IsNumberString, IsInt, Min } from 'class-validator';
-import { Type } from 'class-transformer';
+import { IsString, IsNotEmpty, IsOptional, IsUUID, IsIn, IsNumberString, IsInt } from 'class-validator';
+import { Transform } from 'class-transformer';
 
 export class CreateInwardLotDto {
   @IsNotEmpty()
@@ -39,11 +39,10 @@ export class CreateInwardLotDto {
   @IsNumberString()
   received_kg?: string;
 
-  @IsNotEmpty()
-  @Type(() => Number)
+  @IsOptional()
+  @Transform(({ value }) => (value === null || value === undefined || (typeof value === 'string' && value.trim() === '') ? null : Number(value)))
   @IsInt()
-  @Min(1)
-  received_takas: number;
+  received_takas?: number | null;
 
   @IsOptional()
   @IsString()

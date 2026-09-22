@@ -72,6 +72,8 @@ export const lot_outward_transactions = pgTable('lot_outward_transactions', {
   outward_date: timestamp('outward_date', { withTimezone: true }).notNull(),
   outward_takas: integer('outward_takas').notNull(),
   outward_meters: numeric('outward_meters', { precision: 14, scale: 3 }).notNull(),
+  f_meters: numeric('f_meters', { precision: 14, scale: 3 }),
+  s_meters: numeric('s_meters', { precision: 14, scale: 3 }),
   challan_number: varchar('challan_number', { length: 64 }),
   remarks: text('remarks'),
   import_batch_id: uuid('import_batch_id'),

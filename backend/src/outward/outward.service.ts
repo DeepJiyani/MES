@@ -8,9 +8,10 @@ import { PlanningGateway } from '../notifications/planning.gateway';
 import * as outwardSchema from '../drizzle/schema/outward.schema';
 import * as inwardSchema from '../drizzle/schema/inward.schema';
 import * as inventorySchema from '../drizzle/schema/inventory.schema';
+import * as mastersSchema from '../drizzle/schema/masters.schema';
 import { ImportOutwardLotsDto } from './dto/import-outward-lots.dto';
 
-type Schema = typeof outwardSchema & typeof inwardSchema & typeof inventorySchema;
+type Schema = typeof outwardSchema & typeof inwardSchema & typeof inventorySchema & typeof mastersSchema;
 
 @Injectable()
 export class OutwardService {
@@ -96,11 +97,59 @@ export class OutwardService {
         const row = dto.rows[i];
         const rowNum = i + 1;
         const lotNumTrim = row.lot_number.trim();
+        const partyTrim = row.party_name?.trim();
+        const qualityTrim = row.quality_name?.trim();
         const parsedDate = this.parseOutwardDate(row.outward_date, rowNum);
         const takas = row.outward_takas !== undefined && row.outward_takas !== null && String(row.outward_takas).trim() !== ''
           ? Number(row.outward_takas)
           : 0;
         const meters = parseFloat(row.outward_meters);
+        const fMeters = row.f_meters !== undefined && row.f_meters !== null && String(row.f_meters).trim() !== ''
+          ? parseFloat(String(row.f_meters)).toFixed(3)
+          : null;
+        const sMeters = row.s_meters !== undefined && row.s_meters !== null && String(row.s_meters).trim() !== ''
+          ? parseFloat(String(row.s_meters)).toFixed(3)
+          : null;
+        const billNumber = (row.bill_number || row.challan_number || '').trim() || null;
+
+        // Build lot matching conditions
+        const conditions: any[] = [
+          sql`${inwardSchema.inward_lots.parent_lot_id} IS NOT NULL`,
+          or(
+            sql`LOWER(TRIM(${inwardSchema.inward_lots.lot_id})) = LOWER(${lotNumTrim})`,
+            sql`LOWER(TRIM(${inwardSchema.inward_lots.lot_number})) = LOWER(${lotNumTrim})`,
+            sql`${inwardSchema.inward_lots.parent_lot_id} IN (
+              SELECT id FROM inward_lots WHERE parent_lot_id IS NULL AND (
+                LOWER(TRIM(lot_id)) = LOWER(${lotNumTrim}) OR
+                LOWER(TRIM(COALESCE(lot_number, ''))) = LOWER(${lotNumTrim})
+              )
+            )`
+          ),
+        ];
+
+        if (partyTrim) {
+          conditions.push(
+            or(
+              sql`${inwardSchema.inward_lots.customer_id} IN (
+                SELECT id FROM customers WHERE LOWER(TRIM(company_name)) = LOWER(${partyTrim}) OR LOWER(TRIM(customer_code)) = LOWER(${partyTrim})
+              )`,
+              sql`${inwardSchema.inward_lots.parent_lot_id} IN (
+                SELECT id FROM inward_lots WHERE customer_id IN (
+                  SELECT id FROM customers WHERE LOWER(TRIM(company_name)) = LOWER(${partyTrim}) OR LOWER(TRIM(customer_code)) = LOWER(${partyTrim})
+                )
+              )`
+            )
+          );
+        }
+
+        if (qualityTrim) {
+          const matchQuality = qualityTrim.replace(/^DYED\s+/i, '').trim();
+          conditions.push(
+            sql`${inwardSchema.inward_lots.quality_id} IN (
+              SELECT id FROM qualities WHERE LOWER(TRIM(quality_name)) = LOWER(${matchQuality}) OR LOWER(TRIM(quality_code)) = LOWER(${matchQuality}) OR LOWER(TRIM(quality_name)) = LOWER(${qualityTrim}) OR LOWER(TRIM(quality_code)) = LOWER(${qualityTrim})
+            )`
+          );
+        }
 
         // Lock child lot record
         let lotRows: any[];
@@ -108,21 +157,7 @@ export class OutwardService {
           lotRows = await tx
             .select()
             .from(inwardSchema.inward_lots)
-            .where(
-              and(
-                sql`${inwardSchema.inward_lots.parent_lot_id} IS NOT NULL`,
-                or(
-                  sql`LOWER(TRIM(${inwardSchema.inward_lots.lot_id})) = LOWER(${lotNumTrim})`,
-                  sql`LOWER(TRIM(${inwardSchema.inward_lots.lot_number})) = LOWER(${lotNumTrim})`,
-                  sql`${inwardSchema.inward_lots.parent_lot_id} IN (
-                    SELECT id FROM inward_lots WHERE parent_lot_id IS NULL AND (
-                      LOWER(TRIM(lot_id)) = LOWER(${lotNumTrim}) OR
-                      LOWER(TRIM(COALESCE(lot_number, ''))) = LOWER(${lotNumTrim})
-                    )
-                  )`
-                )
-              )
-            )
+            .where(and(...conditions))
             .for('update', { noWait: true });
         } catch (err: any) {
           if (err.code === '55P03') {
@@ -132,7 +167,21 @@ export class OutwardService {
         }
 
         if (lotRows.length === 0) {
-          throw new NotFoundException(`Row #${rowNum}: Inward Lot "${lotNumTrim}" not found or is not a valid child lot.`);
+          const details = [
+            `Lot "${lotNumTrim}"`,
+            partyTrim ? `Customer "${partyTrim}"` : null,
+            qualityTrim ? `Quality "${qualityTrim}"` : null,
+          ].filter(Boolean).join(', ');
+          throw new NotFoundException(`Row #${rowNum}: Inward child lot not found matching ${details}.`);
+        }
+
+        if (lotRows.length > 1) {
+          const details = [
+            `Lot "${lotNumTrim}"`,
+            partyTrim ? `Customer "${partyTrim}"` : null,
+            qualityTrim ? `Quality "${qualityTrim}"` : null,
+          ].filter(Boolean).join(', ');
+          throw new UnprocessableEntityException(`Row #${rowNum}: Ambiguous match - multiple child lots found matching ${details}.`);
         }
 
         const lot = lotRows[0];
@@ -155,15 +204,8 @@ export class OutwardService {
         const remainingTakas = Math.max(0, receivedTakas - currentOutwardTakas);
         const remainingMeters = Math.max(0, receivedMeters - currentOutwardMeters);
 
-        // Validations: Takas cannot exceed remaining (only if explicitly specified > 0)
-        if (takas > 0 && takas > remainingTakas) {
-          throw new UnprocessableEntityException(
-            `Row #${rowNum}: Outward Takas (${takas}) exceeds current remaining takas (${remainingTakas}) for lot "${lot.lot_number || lot.lot_id}". Received: ${receivedTakas}, Already Outwarded: ${currentOutwardTakas}.`
-          );
-        }
-
-        // Validations: Meters cannot exceed remaining (with 0.001 tolerance)
-        if (meters > remainingMeters + 0.001) {
+        // Validations for manual outward flow: meters cannot exceed remaining
+        if (row.balance_meters === undefined && meters > remainingMeters + 0.001) {
           throw new UnprocessableEntityException(
             `Row #${rowNum}: Outward Meters (${meters.toFixed(3)}m) exceeds current remaining meters (${remainingMeters.toFixed(3)}m) for lot "${lot.lot_number || lot.lot_id}". Received: ${receivedMeters.toFixed(3)}m, Already Outwarded: ${currentOutwardMeters.toFixed(3)}m.`
           );
@@ -177,24 +219,41 @@ export class OutwardService {
             outward_date: parsedDate,
             outward_takas: takas,
             outward_meters: meters.toFixed(3),
-            challan_number: row.challan_number?.trim() || null,
+            f_meters: fMeters,
+            s_meters: sMeters,
+            challan_number: billNumber,
             remarks: row.remarks?.trim() || null,
             import_batch_id: batchId,
             created_by: userId,
           })
           .returning();
 
-        // Calculate new outward status based on takas or meters completion
-        const newTotalTakas = currentOutwardTakas + takas;
-        const newTotalMeters = currentOutwardMeters + meters;
+        // Calculate new outward status:
+        // When balance_meters is supplied (from Excel import), it is the authoritative status source:
+        // Bal gMts > 0 -> PARTIALLY_OUTWARDED
+        // Bal gMts == 0 or blank/null -> FULLY_OUTWARDED
+        // When balance_meters is not supplied (manual entry), status is determined by meters completion (Takas NEVER determine completion).
         let newOutwardStatus = 'AVAILABLE';
-        const isTakasComplete = receivedTakas > 0 && newTotalTakas >= receivedTakas;
-        const isMetersComplete = receivedMeters > 0 && newTotalMeters >= receivedMeters - 0.001;
-
-        if (isTakasComplete || isMetersComplete) {
-          newOutwardStatus = 'FULLY_OUTWARDED';
-        } else if (newTotalTakas > 0 || newTotalMeters > 0) {
-          newOutwardStatus = 'PARTIALLY_OUTWARDED';
+        if (row.balance_meters !== undefined) {
+          const balTrimmed = String(row.balance_meters ?? '').trim();
+          if (balTrimmed === '' || balTrimmed === null) {
+            newOutwardStatus = 'FULLY_OUTWARDED';
+          } else {
+            const balNum = parseFloat(balTrimmed);
+            if (isNaN(balNum) || balNum <= 0.001) {
+              newOutwardStatus = 'FULLY_OUTWARDED';
+            } else {
+              newOutwardStatus = 'PARTIALLY_OUTWARDED';
+            }
+          }
+        } else {
+          const newTotalMeters = currentOutwardMeters + meters;
+          const isMetersComplete = receivedMeters > 0 && newTotalMeters >= receivedMeters - 0.001;
+          if (isMetersComplete) {
+            newOutwardStatus = 'FULLY_OUTWARDED';
+          } else if (newTotalMeters > 0) {
+            newOutwardStatus = 'PARTIALLY_OUTWARDED';
+          }
         }
 
         // Update lot's outward_status (keep status untouched)
@@ -231,9 +290,14 @@ export class OutwardService {
             lot_number: lot.lot_number,
             outward_takas: takas,
             outward_meters: meters.toFixed(3),
+            f_meters: fMeters,
+            s_meters: sMeters,
             outward_date: parsedDate,
             challan_number: insertedTx.challan_number,
             outward_status: newOutwardStatus,
+            party_name: partyTrim || null,
+            quality_name: qualityTrim || null,
+            balance_meters: row.balance_meters ?? null,
           },
           result: 'SUCCESS',
         });
@@ -293,7 +357,7 @@ export class OutwardService {
     const remainingMeters = Math.max(0, receivedMeters - totalMetersOutwarded);
 
     let outwardStatus = lot.outward_status || 'AVAILABLE';
-    if ((receivedMeters > 0 && remainingMeters <= 0.001) || (receivedTakas > 0 && remainingTakas <= 0)) {
+    if (receivedMeters > 0 && remainingMeters <= 0.001) {
       outwardStatus = 'FULLY_OUTWARDED';
     } else if (totalTakasOutwarded > 0 || totalMetersOutwarded > 0) {
       if (outwardStatus === 'AVAILABLE') {

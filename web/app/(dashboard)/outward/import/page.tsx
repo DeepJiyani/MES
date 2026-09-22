@@ -19,15 +19,11 @@ import {
   RefreshCw,
   Eye,
   Check,
-  Columns,
   Truck,
 } from 'lucide-react';
 import {
-  OUTWARD_IMPORT_FIELDS,
-  readExcelSheetHeadersAndSamples,
-  applyColumnMapping,
-} from '@/lib/excel-column-mapper';
-import { ExcelColumnMappingStep } from '@/components/excel/ExcelColumnMappingStep';
+  parseOutwardExcelReport,
+} from '@/lib/outward-excel-parser';
 
 interface ParsedOutwardRow {
   rowIndex: number;
@@ -35,13 +31,96 @@ interface ParsedOutwardRow {
   outwardDate: string;
   isDateDefaulted: boolean;
   lotNumber: string;
-  outwardTakas?: number;
-  outwardMeters?: string;
-  challanNumber?: string;
+  billNumber?: string;
+  qualityName: string;
+  outwardTakas: number;
+  outwardMeters: string;
+  fMeters?: string;
+  sMeters?: string;
+  balanceMeters?: string;
+  partyName: string;
+  inwardDate?: string;
+  inwardTakas?: number;
+  inwardMeters?: string;
+  matchedLotId?: string;
+  matchedLotCode?: string;
+  matchStatus: 'MATCHED' | 'NOT_FOUND' | 'AMBIGUOUS' | 'PENDING';
+  matchDetail?: string;
   remarks?: string;
   status: 'VALID' | 'WARNING' | 'ERROR';
   errors: string[];
   warnings: string[];
+}
+
+function matchInwardLot(
+  row: { lotNumber: string; partyName: string; qualityName: string },
+  inwardLotsTree: any[]
+): { status: 'MATCHED' | 'NOT_FOUND' | 'AMBIGUOUS'; lot?: any; detail?: string } {
+  const lotNumTrim = row.lotNumber.trim().toLowerCase();
+  const partyTrim = (row.partyName || '').trim().toLowerCase();
+  const rawQualityTrim = (row.qualityName || '').trim();
+  const rawQualityLower = rawQualityTrim.toLowerCase();
+  // Strip only leading "DYED" prefix for matching against Inward Quality
+  const qualityTrim = rawQualityTrim.replace(/^DYED\s+/i, '').trim().toLowerCase();
+
+  const candidates: any[] = [];
+
+  for (const parent of inwardLotsTree) {
+    const parentCustomer = (parent.customer_name || parent.customer?.company_name || parent.customer_code || '').trim().toLowerCase();
+    const children = parent.children && parent.children.length > 0 ? parent.children : [parent];
+
+    for (const child of children) {
+      const childLotId = (child.lot_id || '').trim().toLowerCase();
+      const childLotNum = (child.lot_number || '').trim().toLowerCase();
+      const parentLotId = (parent.lot_id || '').trim().toLowerCase();
+      const parentLotNum = (parent.lot_number || '').trim().toLowerCase();
+
+      const lotMatches =
+        childLotId === lotNumTrim ||
+        childLotNum === lotNumTrim ||
+        parentLotId === lotNumTrim ||
+        parentLotNum === lotNumTrim;
+
+      if (!lotMatches) continue;
+
+      // Check Customer
+      const childCustomer = (child.customer_name || child.customer?.company_name || child.customer_code || parentCustomer).trim().toLowerCase();
+      let customerMatches = true;
+      if (partyTrim && childCustomer) {
+        customerMatches =
+          childCustomer === partyTrim ||
+          childCustomer.includes(partyTrim) ||
+          partyTrim.includes(childCustomer);
+      }
+
+      // Check Quality
+      const childQuality = (child.quality_name || child.quality?.quality_name || child.quality_code || '').trim().toLowerCase();
+      let qualityMatches = true;
+      if (qualityTrim && childQuality) {
+        qualityMatches =
+          childQuality === qualityTrim ||
+          childQuality === rawQualityLower ||
+          childQuality.includes(qualityTrim) ||
+          qualityTrim.includes(childQuality);
+      }
+
+      if (customerMatches && qualityMatches) {
+        candidates.push({
+          child,
+          parent,
+          display: `${child.lot_number || child.lot_id} (${child.quality_name || 'No quality'} - ${child.customer_name || parent.customer_name || 'No customer'})`,
+        });
+      }
+    }
+  }
+
+  if (candidates.length === 1) {
+    return { status: 'MATCHED', lot: candidates[0].child, detail: candidates[0].display };
+  } else if (candidates.length > 1) {
+    return { status: 'AMBIGUOUS', detail: `Multiple matching child lots (${candidates.length}) found for Lot "${row.lotNumber}"` };
+  } else {
+    return { status: 'NOT_FOUND', detail: `Inward child lot not found for Lot "${row.lotNumber}", Customer "${row.partyName || 'N/A'}", Quality "${row.qualityName || 'N/A'}"` };
+  }
 }
 
 function OutwardExcelImportContent() {
@@ -187,10 +266,6 @@ function OutwardExcelImportContent() {
         setManualError('Outward Takas must be a positive whole number (or left blank).');
         return;
       }
-      if (parsedTakas > remainingTakas) {
-        setManualError(`Outward Takas (${parsedTakas}) exceeds available remaining takas (${remainingTakas}).`);
-        return;
-      }
       takasToSend = parsedTakas;
     }
 
@@ -224,18 +299,11 @@ function OutwardExcelImportContent() {
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const [step, setStep] = useState<'UPLOAD' | 'MAPPING' | 'PREVIEW'>('UPLOAD');
+  const [step, setStep] = useState<'UPLOAD' | 'PREVIEW'>('UPLOAD');
   const [fileName, setFileName] = useState('');
-  const [loadedWorkbook, setLoadedWorkbook] = useState<XLSX.WorkBook | null>(null);
-  const [availableSheets, setAvailableSheets] = useState<string[]>([]);
-  const [selectedSheet, setSelectedSheet] = useState<string>('');
-  const [rawJsonRows, setRawJsonRows] = useState<any[]>([]);
-  const [detectedHeaders, setDetectedHeaders] = useState<string[]>([]);
-  const [sampleValues, setSampleValues] = useState<Record<string, any[]>>({});
-  const [activeMapping, setActiveMapping] = useState<Record<string, string | null>>({});
-
-  const [rawRows, setRawRows] = useState<any[]>([]);
   const [parsedRows, setParsedRows] = useState<ParsedOutwardRow[]>([]);
+  const [selectedRowIndices, setSelectedRowIndices] = useState<Set<number>>(new Set());
+  const [scannedStats, setScannedStats] = useState<{ totalScanned: number; ignoredCount: number; extractedCount: number } | null>(null);
   const [isDragging, setIsDragging] = useState(false);
   const [filterTab, setFilterTab] = useState<'ALL' | 'VALID' | 'WARNING' | 'ERROR'>('ALL');
   const [searchQuery, setSearchQuery] = useState(targetLot);
@@ -243,247 +311,119 @@ function OutwardExcelImportContent() {
   const [serverError, setServerError] = useState('');
   const [importResult, setImportResult] = useState<any | null>(null);
 
-  const parseFrontendDate = (val: any): { formatted: string; isValid: boolean; isDefaulted: boolean; rawDisplay: string } => {
-    const today = new Date();
-    const todayStr = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+  const processWorksheet = useCallback(async (worksheet: XLSX.WorkSheet) => {
+    // 1. Read sheet as raw 2D array
+    const matrix: any[][] = XLSX.utils.sheet_to_json(worksheet, { header: 1, defval: '' });
 
-    if (val === undefined || val === null || (typeof val === 'string' && val.trim() === '')) {
-      return { formatted: todayStr, isValid: true, isDefaulted: true, rawDisplay: '' };
+    if (!matrix || matrix.length === 0) {
+      setServerError('The selected sheet contains no data.');
+      setParsedRows([]);
+      setScannedStats(null);
+      return;
     }
 
-    if (val instanceof Date && !isNaN(val.getTime())) {
-      const y = val.getFullYear();
-      const m = String(val.getMonth() + 1).padStart(2, '0');
-      const d = String(val.getDate()).padStart(2, '0');
-      return { formatted: `${y}-${m}-${d}`, isValid: true, isDefaulted: false, rawDisplay: `${d}/${m}/${y}` };
+    // 2. Parse using structure-based report parser with confirmed physical columns A–T
+    const parseResult = parseOutwardExcelReport(matrix);
+
+    if (parseResult.rows.length === 0) {
+      setServerError(
+        `No outward transaction rows found in this sheet. (Scanned ${parseResult.totalScannedRows} rows; ignored ${parseResult.ignoredRowCount} title/header/Total rows).`
+      );
+      setParsedRows([]);
+      setScannedStats(null);
+      return;
     }
 
-    if (typeof val === 'number') {
-      const jsDate = new Date(Math.round((val - 25569) * 86400 * 1000));
-      if (!isNaN(jsDate.getTime())) {
-        const y = jsDate.getUTCFullYear();
-        const m = String(jsDate.getUTCMonth() + 1).padStart(2, '0');
-        const d = String(jsDate.getUTCDate()).padStart(2, '0');
-        return { formatted: `${y}-${m}-${d}`, isValid: true, isDefaulted: false, rawDisplay: `${d}/${m}/${y}` };
-      }
+    // 3. Load inward lots to perform client-side matching for preview
+    let inwardLotsTree: any[] = [];
+    try {
+      const lotsRes = await api.get('/inward-lots?all=true');
+      inwardLotsTree = lotsRes.data?.data || lotsRes.data || [];
+    } catch (lotErr) {
+      console.warn('Could not fetch inward lots for preview matching:', lotErr);
     }
 
-    const str = String(val).trim();
+    // 4. Enrich each row with client-side match status
+    const enrichedRows: ParsedOutwardRow[] = parseResult.rows.map((r) => {
+      const match = matchInwardLot(
+        { lotNumber: r.lotNumber, partyName: r.partyName, qualityName: r.qualityName },
+        inwardLotsTree
+      );
 
-    const isoMatch = str.match(/^(\d{4})[-\/](\d{1,2})[-\/](\d{1,2})(?:T.*)?$/);
-    if (isoMatch) {
-      const y = parseInt(isoMatch[1], 10);
-      const m = parseInt(isoMatch[2], 10);
-      const d = parseInt(isoMatch[3], 10);
-      if (m >= 1 && m <= 12 && d >= 1 && d <= 31) {
-        const dt = new Date(y, m - 1, d);
-        if (dt.getFullYear() === y && dt.getMonth() === m - 1 && dt.getDate() === d) {
-          const formatted = `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
-          return { formatted, isValid: true, isDefaulted: false, rawDisplay: str };
-        }
-      }
-    }
+      const errors = [...r.errors];
+      let status = r.status;
 
-    const dmyMatch = str.match(/^(\d{1,2})[-\/](\d{1,2})[-\/](\d{4})$/);
-    if (dmyMatch) {
-      const d = parseInt(dmyMatch[1], 10);
-      const m = parseInt(dmyMatch[2], 10);
-      const y = parseInt(dmyMatch[3], 10);
-      if (m >= 1 && m <= 12 && d >= 1 && d <= 31) {
-        const dt = new Date(y, m - 1, d);
-        if (dt.getFullYear() === y && dt.getMonth() === m - 1 && dt.getDate() === d) {
-          const formatted = `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
-          return { formatted, isValid: true, isDefaulted: false, rawDisplay: str };
-        }
-      }
-    }
-
-    const parsed = new Date(str);
-    if (!isNaN(parsed.getTime())) {
-      const y = parsed.getFullYear();
-      const m = String(parsed.getMonth() + 1).padStart(2, '0');
-      const d = String(parsed.getDate()).padStart(2, '0');
-      return { formatted: `${y}-${m}-${d}`, isValid: true, isDefaulted: false, rawDisplay: str };
-    }
-
-    return { formatted: '', isValid: false, isDefaulted: false, rawDisplay: str };
-  };
-
-  const findColumnValue = (row: any, aliases: string[]): any => {
-    const keys = Object.keys(row);
-    for (const alias of aliases) {
-      const matchedKey = keys.find((k) => k.trim().toLowerCase() === alias.toLowerCase());
-      if (matchedKey && row[matchedKey] !== undefined && row[matchedKey] !== null) {
-        return row[matchedKey];
-      }
-    }
-    return '';
-  };
-
-  const validateAndMapRows = useCallback((rows: any[]): ParsedOutwardRow[] => {
-    const result: ParsedOutwardRow[] = [];
-    const lotOccurrences = new Map<string, number[]>();
-
-    rows.forEach((row, idx) => {
-      const rawDateVal = findColumnValue(row, ['Outward Date', 'Date', 'OutwardDate', 'Dispatch Date', 'Outward_Date']);
-      const rawLotVal = findColumnValue(row, ['Lot Number', 'Lot No', 'Lot', 'Lot ID', 'LotID', 'Lot_Number']);
-      const rawTakasVal = findColumnValue(row, ['Outward Takas', 'Takas', 'Taka', 'OutwardTakas', 'Rolls', 'Outward_Takas']);
-      const rawMetersVal = findColumnValue(row, ['Outward Meters', 'Meters', 'Meter', 'OutwardMeters', 'Length', 'Outward_Meters']);
-      const rawChallanVal = findColumnValue(row, ['Challan Number', 'Challan No', 'Challan', 'DC Number', 'DC No', 'Challan_Number']);
-      const rawRemarksVal = findColumnValue(row, ['Remarks', 'Remark', 'Notes', 'Description']);
-
-      const errors: string[] = [];
-      const warnings: string[] = [];
-
-      // 1. Validate Date
-      const dateRes = parseFrontendDate(rawDateVal);
-      if (!dateRes.isValid) {
-        errors.push(`Invalid Outward Date "${dateRes.rawDisplay}". Please use DD/MM/YYYY or YYYY-MM-DD.`);
+      if (match.status === 'NOT_FOUND') {
+        errors.push(match.detail || 'Inward Lot not found.');
+        status = 'ERROR';
+      } else if (match.status === 'AMBIGUOUS') {
+        errors.push(match.detail || 'Ambiguous inward lot match.');
+        status = 'ERROR';
       }
 
-      // 2. Validate Lot Number
-      const lotNumber = String(rawLotVal || '').trim();
-      if (!lotNumber) {
-        errors.push('Lot Number is required');
-      }
-
-      // 3. Validate Outward Takas (Optional)
-      let outwardTakas = 0;
-      if (rawTakasVal !== '' && rawTakasVal !== undefined && rawTakasVal !== null) {
-        const takasNum = Number(rawTakasVal);
-        if (isNaN(takasNum) || takasNum < 0 || !Number.isInteger(takasNum)) {
-          errors.push(`Outward Takas must be a non-negative integer (got "${rawTakasVal}")`);
-        } else {
-          outwardTakas = takasNum;
-        }
-      }
-
-      // 4. Validate Outward Meters
-      let outwardMeters: string | undefined = undefined;
-      if (rawMetersVal === '' || rawMetersVal === undefined || rawMetersVal === null) {
-        errors.push('Outward Meters is required');
-      } else {
-        const metersNum = parseFloat(String(rawMetersVal));
-        if (isNaN(metersNum) || metersNum <= 0) {
-          errors.push(`Outward Meters must be positive (got "${rawMetersVal}")`);
-        } else {
-          outwardMeters = metersNum.toFixed(3);
-        }
-      }
-
-      // Check multiple occurrences in same file
-      if (lotNumber) {
-        const key = lotNumber.toLowerCase();
-        const existing = lotOccurrences.get(key) || [];
-        existing.push(idx + 1);
-        lotOccurrences.set(key, existing);
-      }
-
-      result.push({
-        rowIndex: idx + 1,
-        rawDate: dateRes.rawDisplay,
-        outwardDate: dateRes.formatted,
-        isDateDefaulted: dateRes.isDefaulted,
-        lotNumber,
-        outwardTakas,
-        outwardMeters,
-        challanNumber: rawChallanVal ? String(rawChallanVal).trim() : undefined,
-        remarks: rawRemarksVal ? String(rawRemarksVal).trim() : undefined,
-        status: errors.length > 0 ? 'ERROR' : 'VALID',
+      return {
+        rowIndex: r.rowIndex,
+        rawDate: r.rawDate || '',
+        outwardDate: r.outwardDate,
+        isDateDefaulted: r.isDateDefaulted,
+        lotNumber: r.lotNumber,
+        billNumber: r.billNumber,
+        qualityName: r.qualityName,
+        outwardTakas: r.outwardTakas,
+        outwardMeters: r.outwardMeters,
+        fMeters: r.fMeters,
+        sMeters: r.sMeters,
+        partyName: r.partyName,
+        inwardDate: r.inwardDate,
+        inwardTakas: r.inwardTakas,
+        inwardMeters: r.inwardMeters,
+        balanceMeters: r.balanceMeters,
+        matchedLotId: match.lot?.id,
+        matchedLotCode: match.lot?.lot_id,
+        matchStatus: match.status,
+        matchDetail: match.detail,
+        status,
         errors,
-        warnings,
-      });
+        warnings: r.warnings,
+      };
     });
 
-    // Add informational warnings for lots appearing multiple times
-    result.forEach((r) => {
-      if (r.lotNumber) {
-        const rowsForLot = lotOccurrences.get(r.lotNumber.toLowerCase()) || [];
-        if (rowsForLot.length > 1) {
-          r.warnings.push(`Lot "${r.lotNumber}" appears ${rowsForLot.length} times in this file (Rows: ${rowsForLot.join(', ')}). Multiple outward events for the same lot will be processed sequentially.`);
-          if (r.status !== 'ERROR') {
-            r.status = 'WARNING';
-          }
-        }
-      }
+    setParsedRows(enrichedRows);
+    setScannedStats({
+      totalScanned: parseResult.totalScannedRows,
+      ignoredCount: parseResult.ignoredRowCount,
+      extractedCount: parseResult.rows.length,
     });
-
-    return result;
+    setStep('PREVIEW');
   }, []);
 
   const handleFileUpload = (file: File) => {
     if (!file) return;
     setFileName(file.name);
+    setSelectedRowIndices(new Set());
     setServerError('');
     setImportResult(null);
 
     const reader = new FileReader();
-    reader.onload = (e) => {
+    reader.onload = async (e) => {
       try {
         const data = new Uint8Array(e.target?.result as ArrayBuffer);
         const workbook = XLSX.read(data, { type: 'array', cellDates: true });
-        setLoadedWorkbook(workbook);
-
         const sheetNames = workbook.SheetNames;
-        setAvailableSheets(sheetNames);
-
         const sheetName =
           sheetNames.find((s) => !s.toLowerCase().includes('instruction')) ||
           sheetNames[0];
-        setSelectedSheet(sheetName);
 
         const worksheet = workbook.Sheets[sheetName];
-        const jsonRows: any[] = XLSX.utils.sheet_to_json(worksheet, { defval: '' });
-
-        if (!jsonRows || jsonRows.length === 0) {
-          setServerError('The uploaded Excel file contains no data rows.');
-          setRawRows([]);
-          setRawJsonRows([]);
-          setParsedRows([]);
-          return;
-        }
-
-        const { headers, sampleValues: samples } = readExcelSheetHeadersAndSamples(worksheet);
-        if (!headers || headers.length === 0) {
-          setServerError('The uploaded Excel file contains no header row.');
-          setRawRows([]);
-          setRawJsonRows([]);
-          setParsedRows([]);
-          return;
-        }
-
-        setRawJsonRows(jsonRows);
-        setDetectedHeaders(headers);
-        setSampleValues(samples);
-        setStep('MAPPING');
+        await processWorksheet(worksheet);
       } catch (err: any) {
         setServerError(`Failed to parse Excel file: ${err.message}`);
-        setRawRows([]);
-        setRawJsonRows([]);
         setParsedRows([]);
+        setSelectedRowIndices(new Set());
+        setScannedStats(null);
       }
     };
     reader.readAsArrayBuffer(file);
-  };
-
-  const handleSheetChange = (newSheet: string) => {
-    setSelectedSheet(newSheet);
-    if (!loadedWorkbook) return;
-    const worksheet = loadedWorkbook.Sheets[newSheet];
-    if (!worksheet) return;
-    const jsonRows: any[] = XLSX.utils.sheet_to_json(worksheet, { defval: '' });
-    const { headers, sampleValues: samples } = readExcelSheetHeadersAndSamples(worksheet);
-    setRawJsonRows(jsonRows);
-    setDetectedHeaders(headers);
-    setSampleValues(samples);
-  };
-
-  const handleConfirmMapping = (confirmedMapping: Record<string, string | null>) => {
-    setActiveMapping(confirmedMapping);
-    const normalizedRows = applyColumnMapping(rawJsonRows, confirmedMapping, OUTWARD_IMPORT_FIELDS);
-    setRawRows(normalizedRows);
-    setParsedRows(validateAndMapRows(normalizedRows));
-    setStep('PREVIEW');
   };
 
   const handleDrop = (e: React.DragEvent<HTMLDivElement>) => {
@@ -496,15 +436,9 @@ function OutwardExcelImportContent() {
 
   const handleReset = () => {
     setFileName('');
-    setLoadedWorkbook(null);
-    setAvailableSheets([]);
-    setSelectedSheet('');
-    setRawJsonRows([]);
-    setDetectedHeaders([]);
-    setSampleValues({});
-    setActiveMapping({});
-    setRawRows([]);
     setParsedRows([]);
+    setSelectedRowIndices(new Set());
+    setScannedStats(null);
     setServerError('');
     setImportResult(null);
     setStep('UPLOAD');
@@ -533,7 +467,9 @@ function OutwardExcelImportContent() {
         const q = searchQuery.toLowerCase();
         return (
           r.lotNumber.toLowerCase().includes(q) ||
-          (r.challanNumber && r.challanNumber.toLowerCase().includes(q)) ||
+          (r.partyName && r.partyName.toLowerCase().includes(q)) ||
+          (r.qualityName && r.qualityName.toLowerCase().includes(q)) ||
+          (r.billNumber && r.billNumber.toLowerCase().includes(q)) ||
           (r.remarks && r.remarks.toLowerCase().includes(q))
         );
       }
@@ -541,13 +477,67 @@ function OutwardExcelImportContent() {
     });
   }, [parsedRows, filterTab, searchQuery]);
 
-  const handleConfirmImport = async () => {
-    if (counts.error > 0) {
-      setServerError(`Please resolve the ${counts.error} error row(s) before importing.`);
-      return;
-    }
-    if (parsedRows.length === 0) {
-      setServerError('No rows to import.');
+  const validRows = useMemo(() => {
+    return parsedRows.filter((r) => r.status !== 'ERROR');
+  }, [parsedRows]);
+
+  const selectedRows = useMemo(() => {
+    return parsedRows.filter((r) => selectedRowIndices.has(r.rowIndex));
+  }, [parsedRows, selectedRowIndices]);
+
+  const selectedValidRows = useMemo(() => {
+    return selectedRows.filter((r) => r.status !== 'ERROR');
+  }, [selectedRows]);
+
+  const handleToggleSelectRow = (rowIndex: number) => {
+    setSelectedRowIndices((prev) => {
+      const next = new Set(prev);
+      if (next.has(rowIndex)) {
+        next.delete(rowIndex);
+      } else {
+        next.add(rowIndex);
+      }
+      return next;
+    });
+  };
+
+  const handleToggleSelectAll = () => {
+    const displayedIndices = filteredRows.map((r) => r.rowIndex);
+    const allSelected =
+      displayedIndices.length > 0 && displayedIndices.every((idx) => selectedRowIndices.has(idx));
+    setSelectedRowIndices((prev) => {
+      const next = new Set(prev);
+      if (allSelected) {
+        displayedIndices.forEach((idx) => next.delete(idx));
+      } else {
+        displayedIndices.forEach((idx) => next.add(idx));
+      }
+      return next;
+    });
+  };
+
+  const handleRemoveRow = (rowIndex: number) => {
+    setParsedRows((prev) => prev.filter((r) => r.rowIndex !== rowIndex));
+    setSelectedRowIndices((prev) => {
+      if (prev.has(rowIndex)) {
+        const next = new Set(prev);
+        next.delete(rowIndex);
+        return next;
+      }
+      return prev;
+    });
+  };
+
+  const handleRemoveSelected = () => {
+    setParsedRows((prev) => prev.filter((r) => !selectedRowIndices.has(r.rowIndex)));
+    setSelectedRowIndices(new Set());
+  };
+
+  const submitRows = async (rowsToImport: ParsedOutwardRow[]) => {
+    // Strictly exclude any ERROR rows from the import payload
+    const safeRows = rowsToImport.filter((r) => r.status !== 'ERROR');
+    if (safeRows.length === 0) {
+      setServerError('No valid rows to import.');
       return;
     }
 
@@ -555,13 +545,19 @@ function OutwardExcelImportContent() {
     setServerError('');
     try {
       const payload = {
-        rows: parsedRows.map((r) => ({
+        rows: safeRows.map((r) => ({
           lot_number: r.lotNumber,
           outward_date: r.outwardDate,
           outward_takas: r.outwardTakas,
           outward_meters: r.outwardMeters,
-          challan_number: r.challanNumber || undefined,
-          remarks: r.remarks || undefined,
+          f_meters: r.fMeters || undefined,
+          s_meters: r.sMeters || undefined,
+          balance_meters: r.balanceMeters || undefined,
+          party_name: r.partyName || undefined,
+          quality_name: r.qualityName || undefined,
+          bill_number: r.billNumber || undefined,
+          challan_number: r.billNumber || undefined,
+          remarks: undefined,
         })),
       };
 
@@ -572,6 +568,14 @@ function OutwardExcelImportContent() {
     } finally {
       setSubmitting(false);
     }
+  };
+
+  const handleImportValid = () => {
+    submitRows(validRows);
+  };
+
+  const handleImportSelected = () => {
+    submitRows(selectedValidRows);
   };
 
   return (
@@ -937,7 +941,7 @@ function OutwardExcelImportContent() {
                 <FileSpreadsheet className="w-10 h-10 text-emerald-600" />
                 <div>
                   <p className="text-base font-semibold text-slate-900">{fileName}</p>
-                  <p className="text-xs text-slate-500">{rawRows.length} rows detected & parsed</p>
+                  <p className="text-xs text-slate-500">{parsedRows.length} transactions extracted</p>
                 </div>
                 <span className="text-xs font-bold text-blue-600 hover:underline mt-1">Click to replace file</span>
               </>
@@ -956,23 +960,7 @@ function OutwardExcelImportContent() {
         </div>
       )}
 
-      {/* Column Mapping Step */}
-      {!importResult && step === 'MAPPING' && (
-        <ExcelColumnMappingStep
-          fileName={fileName}
-          sheetName={selectedSheet}
-          availableSheets={availableSheets}
-          onSheetChange={handleSheetChange}
-          headers={detectedHeaders}
-          sampleValues={sampleValues}
-          systemFields={OUTWARD_IMPORT_FIELDS}
-          initialMapping={activeMapping}
-          onConfirmMapping={handleConfirmMapping}
-          onCancel={handleReset}
-          title="Outward Lots — Column Mapping"
-          subtitle="Confirm how columns in your file map to outward transaction fields (Lot Number, Takas, Meters, etc.)."
-        />
-      )}
+
 
       {/* Step 2: Preview & Validation Table */}
       {!importResult && step === 'PREVIEW' && parsedRows.length > 0 && (
@@ -981,24 +969,25 @@ function OutwardExcelImportContent() {
             <div>
               <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
                 <Eye className="w-5 h-5 text-blue-600" />
-                2. Preview & Validation ({counts.all} rows)
+                2. Preview & Validation ({counts.all} transactions)
               </h2>
               <p className="text-xs text-slate-500 mt-0.5">
-                Verify parsed lot numbers, takas, and meters before confirming transaction.
+                Review parsed outward transactions with lot/customer/quality matching and independent meter values.
               </p>
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={() => setStep('MAPPING')}
-                className="text-xs font-semibold text-slate-700 bg-white hover:bg-slate-100 border border-slate-300 px-3 py-1.5 rounded-lg transition inline-flex items-center gap-1.5 shadow-2xs cursor-pointer"
-                title="Edit column mappings"
-              >
-                <Columns className="w-3.5 h-3.5 text-blue-600" />
-                <span>Edit Mapping</span>
-              </button>
-
+              {selectedRowIndices.size > 0 && (
+                <button
+                  type="button"
+                  onClick={handleRemoveSelected}
+                  className="text-xs font-semibold text-red-700 bg-red-50 hover:bg-red-100 border border-red-200 px-3 py-1.5 rounded-lg transition inline-flex items-center gap-1.5 shadow-2xs cursor-pointer"
+                  title="Remove selected rows from preview queue"
+                >
+                  <Trash2 className="w-3.5 h-3.5 text-red-600" />
+                  <span>Remove Selected ({selectedRowIndices.size})</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={handleReset}
@@ -1049,11 +1038,21 @@ function OutwardExcelImportContent() {
             </div>
           </div>
 
-          {/* Search bar */}
-          <div className="flex items-center gap-3">
+          {/* Scanner Stats & Search Bar */}
+          <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+            {scannedStats && (
+              <div className="flex items-center gap-2 text-xs font-medium text-slate-600 bg-slate-50 border border-slate-200 px-3 py-1.5 rounded-lg">
+                <span className="inline-block w-2 h-2 rounded-full bg-emerald-500"></span>
+                <span>Scanned <strong>{scannedStats.totalScanned}</strong> rows</span>
+                <span className="text-slate-300">|</span>
+                <span>Extracted <strong>{scannedStats.extractedCount}</strong> transactions</span>
+                <span className="text-slate-300">|</span>
+                <span>Ignored <strong>{scannedStats.ignoredCount}</strong> title/header/Total rows</span>
+              </div>
+            )}
             <input
               type="text"
-              placeholder="Filter preview by Lot Number, Challan, Remarks..."
+              placeholder="Search Lot, Customer, Quality, Bill No..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               className="border border-slate-300 rounded-lg px-3 py-1.5 text-xs text-slate-900 w-full sm:w-80 focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
@@ -1065,21 +1064,36 @@ function OutwardExcelImportContent() {
             <table className="min-w-full divide-y divide-slate-200 text-xs">
               <thead className="bg-slate-100 sticky top-0 z-10">
                 <tr>
-                  <th className="px-3 py-2 text-left font-bold text-slate-700">#</th>
-                  <th className="px-3 py-2 text-left font-bold text-slate-700">Status</th>
-                  <th className="px-3 py-2 text-left font-bold text-slate-700">Outward Date</th>
-                  <th className="px-3 py-2 text-left font-bold text-slate-700">Lot Number</th>
-                  <th className="px-3 py-2 text-right font-bold text-slate-700">Outward Takas</th>
-                  <th className="px-3 py-2 text-right font-bold text-slate-700">Outward Meters</th>
-                  <th className="px-3 py-2 text-left font-bold text-slate-700">Challan Number</th>
-                  <th className="px-3 py-2 text-left font-bold text-slate-700">Remarks</th>
-                  <th className="px-3 py-2 text-left font-bold text-slate-700">Validation Details</th>
+                  <th className="px-3 py-2 text-center w-8">
+                    <input
+                      type="checkbox"
+                      checked={filteredRows.length > 0 && filteredRows.every((r) => selectedRowIndices.has(r.rowIndex))}
+                      onChange={handleToggleSelectAll}
+                      className="rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer"
+                      title="Select all displayed rows"
+                    />
+                  </th>
+                  <th className="px-3 py-2 text-left font-bold text-slate-700 whitespace-nowrap">#</th>
+                  <th className="px-3 py-2 text-left font-bold text-slate-700 whitespace-nowrap">Status</th>
+                  <th className="px-3 py-2 text-left font-bold text-slate-700 whitespace-nowrap">Lot Match</th>
+                  <th className="px-3 py-2 text-left font-bold text-slate-700 whitespace-nowrap">Date</th>
+                  <th className="px-3 py-2 text-left font-bold text-slate-700 whitespace-nowrap">Lot No.</th>
+                  <th className="px-3 py-2 text-left font-bold text-slate-700 whitespace-nowrap">Bill No.</th>
+                  <th className="px-3 py-2 text-left font-bold text-slate-700 whitespace-nowrap">Customer (Party)</th>
+                  <th className="px-3 py-2 text-left font-bold text-slate-700 whitespace-nowrap">Quality (Item)</th>
+                  <th className="px-3 py-2 text-right font-bold text-slate-700 whitespace-nowrap">fPcs</th>
+                  <th className="px-3 py-2 text-right font-bold text-slate-700 whitespace-nowrap">gMts (Grey)</th>
+                  <th className="px-3 py-2 text-right font-bold text-slate-700 whitespace-nowrap">fMts (Fin)</th>
+                  <th className="px-3 py-2 text-right font-bold text-slate-700 whitespace-nowrap">sMts (Sort)</th>
+                  <th className="px-3 py-2 text-right font-bold text-slate-700 whitespace-nowrap">Bal gMts</th>
+                  <th className="px-3 py-2 text-left font-bold text-slate-700 whitespace-nowrap">Validation Details</th>
+                  <th className="px-3 py-2 text-center font-bold text-slate-700 whitespace-nowrap">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200 bg-white">
                 {filteredRows.length === 0 ? (
                   <tr>
-                    <td colSpan={9} className="px-4 py-8 text-center text-slate-400">
+                    <td colSpan={16} className="px-4 py-8 text-center text-slate-400">
                       No rows match the selected filter.
                     </td>
                   </tr>
@@ -1095,6 +1109,14 @@ function OutwardExcelImportContent() {
                           : 'hover:bg-slate-50'
                       }
                     >
+                      <td className="px-3 py-2 text-center">
+                        <input
+                          type="checkbox"
+                          checked={selectedRowIndices.has(row.rowIndex)}
+                          onChange={() => handleToggleSelectRow(row.rowIndex)}
+                          className="rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer"
+                        />
+                      </td>
                       <td className="px-3 py-2 font-mono text-slate-500">{row.rowIndex}</td>
                       <td className="px-3 py-2 whitespace-nowrap">
                         {row.status === 'VALID' && (
@@ -1113,6 +1135,26 @@ function OutwardExcelImportContent() {
                           </span>
                         )}
                       </td>
+                      <td className="px-3 py-2 whitespace-nowrap">
+                        {row.matchStatus === 'MATCHED' && (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-blue-100 text-blue-800 border border-blue-200" title={row.matchDetail}>
+                            <Check className="w-3 h-3" /> {row.matchedLotCode || 'Matched'}
+                          </span>
+                        )}
+                        {row.matchStatus === 'NOT_FOUND' && (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-red-100 text-red-800 border border-red-200" title={row.matchDetail}>
+                            <AlertCircle className="w-3 h-3" /> Not Found
+                          </span>
+                        )}
+                        {row.matchStatus === 'AMBIGUOUS' && (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 text-amber-800 border border-amber-200" title={row.matchDetail}>
+                            <AlertTriangle className="w-3 h-3" /> Ambiguous
+                          </span>
+                        )}
+                        {(!row.matchStatus || row.matchStatus === 'PENDING') && (
+                          <span className="text-slate-400">—</span>
+                        )}
+                      </td>
                       <td className="px-3 py-2 whitespace-nowrap font-mono text-slate-700">
                         {row.outwardDate}
                         {row.isDateDefaulted && <span className="text-[10px] text-slate-400 ml-1">(today)</span>}
@@ -1120,17 +1162,37 @@ function OutwardExcelImportContent() {
                       <td className="px-3 py-2 font-bold font-mono text-blue-900 whitespace-nowrap">
                         {row.lotNumber || <span className="text-red-500 font-normal italic">Missing</span>}
                       </td>
-                      <td className="px-3 py-2 text-right font-bold font-mono text-slate-900">
-                        {row.outwardTakas !== undefined ? row.outwardTakas : <span className="text-red-500 font-normal italic">—</span>}
-                      </td>
-                      <td className="px-3 py-2 text-right font-bold font-mono text-slate-900">
-                        {row.outwardMeters !== undefined ? `${row.outwardMeters} m` : <span className="text-red-500 font-normal italic">—</span>}
-                      </td>
                       <td className="px-3 py-2 font-mono text-slate-700 whitespace-nowrap">
-                        {row.challanNumber || <span className="text-slate-300">—</span>}
+                        {row.billNumber || <span className="text-slate-300">—</span>}
                       </td>
-                      <td className="px-3 py-2 text-slate-600 max-w-xs truncate" title={row.remarks}>
-                        {row.remarks || <span className="text-slate-300">—</span>}
+                      <td className="px-3 py-2 text-slate-800 font-medium whitespace-nowrap">
+                        {row.partyName || <span className="text-red-500 font-normal italic">Missing</span>}
+                      </td>
+                      <td className="px-3 py-2 text-slate-800 whitespace-nowrap">
+                        {row.qualityName || <span className="text-red-500 font-normal italic">Missing</span>}
+                      </td>
+                      <td className="px-3 py-2 text-right font-bold font-mono text-slate-900">
+                        {row.outwardTakas !== undefined ? row.outwardTakas : 0}
+                      </td>
+                      <td className="px-3 py-2 text-right font-bold font-mono text-emerald-700">
+                        {row.outwardMeters ? `${row.outwardMeters} m` : <span className="text-red-500 font-normal italic">Missing</span>}
+                      </td>
+                      <td className="px-3 py-2 text-right font-mono text-slate-600">
+                        {row.fMeters ? `${row.fMeters} m` : <span className="text-slate-300">—</span>}
+                      </td>
+                      <td className="px-3 py-2 text-right font-mono text-slate-600">
+                        {row.sMeters ? `${row.sMeters} m` : <span className="text-slate-300">—</span>}
+                      </td>
+                      <td className="px-3 py-2 text-right font-mono text-slate-600 whitespace-nowrap">
+                        {row.balanceMeters !== undefined ? (
+                          parseFloat(row.balanceMeters) <= 0.001 || row.balanceMeters === '' ? (
+                            <span className="text-emerald-700 font-semibold">{row.balanceMeters || '0'} (Full)</span>
+                          ) : (
+                            <span className="text-amber-700 font-semibold">{row.balanceMeters} (Part)</span>
+                          )
+                        ) : (
+                          <span className="text-slate-300">—</span>
+                        )}
                       </td>
                       <td className="px-3 py-2 text-xs">
                         {row.errors.length > 0 && (
@@ -1151,6 +1213,16 @@ function OutwardExcelImportContent() {
                           <span className="text-emerald-700">Ready to outward</span>
                         )}
                       </td>
+                      <td className="px-3 py-2 text-center whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveRow(row.rowIndex)}
+                          className="text-slate-400 hover:text-red-600 p-1 hover:bg-red-50 rounded transition cursor-pointer"
+                          title="Remove row from queue"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </td>
                     </tr>
                   ))
                 )}
@@ -1159,42 +1231,87 @@ function OutwardExcelImportContent() {
           </div>
 
           {/* Action Bar */}
-          <div className="flex flex-col sm:flex-row justify-between items-center gap-3 pt-4 border-t border-slate-200">
-            <div className="text-xs text-slate-500">
+          <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 pt-4 border-t border-slate-200">
+            <div className="text-xs text-slate-500 space-y-1">
               {counts.error > 0 ? (
-                <span className="text-red-600 font-bold flex items-center gap-1">
-                  <AlertCircle className="w-4 h-4" />
-                  Cannot import while {counts.error} row(s) contain errors. Please fix Excel and re-upload.
+                <span className="text-amber-700 font-medium flex items-center gap-1.5">
+                  <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+                  <span>
+                    <strong className="font-semibold text-red-600">{counts.error} row(s)</strong> contain errors. You can import the valid rows or select specific rows.
+                  </span>
                 </span>
               ) : (
-                <span className="text-emerald-700 font-medium flex items-center gap-1">
-                  <CheckCircle2 className="w-4 h-4" />
+                <span className="text-emerald-700 font-medium flex items-center gap-1.5">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
                   All {counts.valid + counts.warning} row(s) are valid for transactional outward import.
                 </span>
               )}
+              {selectedRowIndices.size > 0 && (
+                <div className="text-slate-500">
+                  <strong className="font-semibold text-slate-700">{selectedRowIndices.size}</strong> row(s) selected
+                  {selectedRows.length !== selectedValidRows.length && (
+                    <span className="text-amber-600 ml-1 font-medium">
+                      ({selectedValidRows.length} valid, {selectedRows.length - selectedValidRows.length} with errors excluded)
+                    </span>
+                  )}
+                </div>
+              )}
             </div>
 
-            <button
-              onClick={handleConfirmImport}
-              disabled={counts.error > 0 || counts.all === 0 || submitting}
-              className={`px-6 py-2.5 rounded-lg font-bold text-sm transition flex items-center gap-2 shadow-sm ${
-                counts.error > 0 || counts.all === 0 || submitting
-                  ? 'bg-slate-300 text-slate-500 cursor-not-allowed'
-                  : 'bg-emerald-600 text-white hover:bg-emerald-700 cursor-pointer'
-              }`}
-            >
-              {submitting ? (
-                <>
-                  <RefreshCw className="w-4 h-4 animate-spin" />
-                  Importing Outward Transactions...
-                </>
-              ) : (
-                <>
-                  <Check className="w-4 h-4" />
-                  Confirm & Import ({counts.valid + counts.warning} Rows)
-                </>
+            <div className="flex flex-wrap items-center gap-2">
+              {selectedRowIndices.size > 0 && (
+                <button
+                  type="button"
+                  onClick={handleImportSelected}
+                  disabled={selectedValidRows.length === 0 || submitting}
+                  className={`px-4 py-2 rounded-lg font-bold text-xs transition flex items-center gap-1.5 shadow-xs ${
+                    selectedValidRows.length === 0 || submitting
+                      ? 'bg-slate-200 text-slate-400 cursor-not-allowed'
+                      : 'bg-blue-600 text-white hover:bg-blue-700 cursor-pointer'
+                  }`}
+                  title={
+                    selectedValidRows.length === 0
+                      ? 'No valid rows selected'
+                      : `Import ${selectedValidRows.length} selected valid row(s)`
+                  }
+                >
+                  {submitting ? (
+                    <>
+                      <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                      <span>Importing...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Check className="w-3.5 h-3.5" />
+                      <span>Import Selected ({selectedValidRows.length})</span>
+                    </>
+                  )}
+                </button>
               )}
-            </button>
+
+              <button
+                type="button"
+                onClick={handleImportValid}
+                disabled={validRows.length === 0 || submitting}
+                className={`px-5 py-2 rounded-lg font-bold text-xs transition flex items-center gap-1.5 shadow-xs ${
+                  validRows.length === 0 || submitting
+                    ? 'bg-slate-200 text-slate-400 cursor-not-allowed'
+                    : 'bg-emerald-600 text-white hover:bg-emerald-700 cursor-pointer'
+                }`}
+              >
+                {submitting ? (
+                  <>
+                    <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                    <span>Importing...</span>
+                  </>
+                ) : (
+                  <>
+                    <Check className="w-3.5 h-3.5" />
+                    <span>Import Valid ({validRows.length})</span>
+                  </>
+                )}
+              </button>
+            </div>
           </div>
         </div>
       )}

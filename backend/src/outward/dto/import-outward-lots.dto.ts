@@ -22,6 +22,31 @@ export class ImportedOutwardRowDto {
   outward_meters: string;
 
   @IsOptional()
+  @IsNumberString()
+  f_meters?: string;
+
+  @IsOptional()
+  @IsNumberString()
+  s_meters?: string;
+
+  @IsOptional()
+  @IsString()
+  balance_meters?: string;
+
+  @IsOptional()
+  @IsString()
+  party_name?: string;
+
+  @IsOptional()
+  @IsString()
+  quality_name?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  bill_number?: string;
+
+  @IsOptional()
   @IsString()
   @MaxLength(64)
   challan_number?: string;

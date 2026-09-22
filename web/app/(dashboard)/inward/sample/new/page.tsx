@@ -146,8 +146,11 @@ function NewInwardSampleContent() {
       const isQualityValid = Boolean(r.quality_id);
       const kg = parseFloat(r.received_kg);
       const isKgValid = !isNaN(kg) && kg > 0;
-      const takas = parseInt(r.received_takas, 10);
-      const isTakasValid = !isNaN(takas) && takas >= 1;
+      const isTakasValid =
+        r.received_takas === '' ||
+        r.received_takas === null ||
+        r.received_takas === undefined ||
+        (!isNaN(Number(r.received_takas)) && Number.isInteger(Number(r.received_takas)));
       const meters = r.total_received_meters ? parseFloat(r.total_received_meters) : null;
       const isMetersValid = meters === null || (!isNaN(meters) && meters > 0);
       return isQualityValid && isKgValid && isTakasValid && isMetersValid;
@@ -176,10 +179,12 @@ function NewInwardSampleContent() {
         setError(`Sample Item #${i + 1}: Received KGs is required and must be greater than 0`);
         return;
       }
-      const takas = parseInt(row.received_takas, 10);
-      if (isNaN(takas) || takas < 1) {
-        setError(`Sample Item #${i + 1}: Received Takas is required and must be at least 1`);
-        return;
+      if (row.received_takas !== '' && row.received_takas !== null && row.received_takas !== undefined) {
+        const takasNum = Number(row.received_takas);
+        if (isNaN(takasNum) || !Number.isInteger(takasNum)) {
+          setError(`Sample Item #${i + 1}: Received Takas must be an integer`);
+          return;
+        }
       }
       if (row.total_received_meters) {
         const meters = parseFloat(row.total_received_meters);
@@ -205,7 +210,7 @@ function NewInwardSampleContent() {
           lot_number: r.lot_number.trim() || undefined,
           total_received_meters: r.total_received_meters.trim() || undefined,
           received_kg: r.received_kg.trim(),
-          received_takas: parseInt(r.received_takas, 10),
+          received_takas: (r.received_takas !== '' && r.received_takas !== null && r.received_takas !== undefined) ? Number(r.received_takas) : undefined,
         })),
       };
 
@@ -349,7 +354,7 @@ function NewInwardSampleContent() {
                     <th className="py-2.5 px-3 min-w-[140px]">3. Lot Number</th>
                     <th className="py-2.5 px-3 min-w-[140px]">4. Received Meters</th>
                     <th className="py-2.5 px-3 min-w-[140px]">5. Received KGs *</th>
-                    <th className="py-2.5 px-3 min-w-[130px]">6. Received Takas *</th>
+                    <th className="py-2.5 px-3 min-w-[130px]">6. Received Takas</th>
                     <th className="py-2.5 px-3 text-center w-12">Action</th>
                   </tr>
                 </thead>
@@ -421,16 +426,14 @@ function NewInwardSampleContent() {
                         />
                       </td>
 
-                      {/* 6. Received Takas (Mandatory) */}
+                      {/* 6. Received Takas (Optional) */}
                       <td className="py-2 px-3">
                         <input
                           type="number"
                           step="1"
-                          min="1"
                           placeholder="e.g. 1"
                           value={row.received_takas}
                           onChange={(e) => handleRowChange(idx, 'received_takas', e.target.value)}
-                          required
                           className="w-full border border-slate-300 rounded px-2.5 py-1.5 text-xs bg-white text-slate-900 font-mono font-semibold focus:ring-amber-500 focus:border-amber-500"
                         />
                       </td>

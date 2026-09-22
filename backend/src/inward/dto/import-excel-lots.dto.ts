@@ -1,5 +1,5 @@
-import { IsString, IsNotEmpty, IsOptional, IsUUID, IsArray, ValidateNested, ArrayMinSize, IsNumberString, IsInt, Min, MaxLength } from 'class-validator';
-import { Type } from 'class-transformer';
+import { IsString, IsNotEmpty, IsOptional, IsUUID, IsArray, ValidateNested, ArrayMinSize, IsNumberString, IsInt, MaxLength } from 'class-validator';
+import { Type, Transform } from 'class-transformer';
 
 export class ImportedLotRowDto {
   @IsNotEmpty()
@@ -33,6 +33,10 @@ export class ImportedLotRowDto {
 
   @IsOptional()
   @IsString()
+  lot_id?: string;
+
+  @IsOptional()
+  @IsString()
   lot_number?: string;
 
   @IsNotEmpty()
@@ -43,11 +47,10 @@ export class ImportedLotRowDto {
   @IsNumberString()
   received_kg?: string;
 
-  @IsNotEmpty()
-  @Type(() => Number)
+  @IsOptional()
+  @Transform(({ value }) => (value === null || value === undefined || (typeof value === 'string' && value.trim() === '') ? null : Number(value)))
   @IsInt()
-  @Min(1)
-  received_takas: number;
+  received_takas?: number | null;
 
   @IsOptional()
   @IsNumberString()

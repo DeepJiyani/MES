@@ -82,6 +82,8 @@ export class InwardService implements OnModuleInit {
           outward_date timestamp with time zone NOT NULL,
           outward_takas integer NOT NULL,
           outward_meters numeric(14, 3) NOT NULL,
+          f_meters numeric(14, 3),
+          s_meters numeric(14, 3),
           challan_number varchar(64),
           remarks text,
           import_batch_id uuid,
@@ -89,6 +91,8 @@ export class InwardService implements OnModuleInit {
           created_at timestamp with time zone NOT NULL DEFAULT now()
         );
       `);
+      await this.db.execute(sql`ALTER TABLE lot_outward_transactions ADD COLUMN IF NOT EXISTS f_meters numeric(14, 3);`);
+      await this.db.execute(sql`ALTER TABLE lot_outward_transactions ADD COLUMN IF NOT EXISTS s_meters numeric(14, 3);`);
       await this.db.execute(sql`CREATE INDEX IF NOT EXISTS idx_lot_outward_tx_lot_id ON lot_outward_transactions(lot_id);`);
     } catch (err) {
       console.error('Failed to initialize inward sequences/tables:', err);
@@ -192,9 +196,13 @@ export class InwardService implements OnModuleInit {
       }
     }
 
-    const takas = Number(createDto.received_takas);
-    if (!takas || isNaN(takas) || takas <= 0 || !Number.isInteger(takas)) {
-      throw new BadRequestException('Received Takas is required and must be a positive integer');
+    let takas: number | null = null;
+    if (createDto.received_takas !== undefined && createDto.received_takas !== null && String(createDto.received_takas).trim() !== '') {
+      const parsedTakas = Number(createDto.received_takas);
+      if (isNaN(parsedTakas) || !Number.isInteger(parsedTakas)) {
+        throw new BadRequestException('Received Takas must be an integer');
+      }
+      takas = parsedTakas;
     }
 
     return await this.db.transaction(async (tx) => {
@@ -248,24 +256,26 @@ export class InwardService implements OnModuleInit {
         const lotResult = await tx.insert(inwardSchema.inward_lots).values(lotPayload as any).returning();
         const newLot = lotResult[0];
 
-        // Automatically create whole physical roll records (takas count)
-        const kgPerRoll = receivedKgFormatted ? (parseFloat(receivedKgFormatted) / takas).toFixed(3) : null;
-        const metersPerRoll = totalMeters ? (parseFloat(totalMeters) / takas).toFixed(3) : null;
+        // Automatically create whole physical roll records (takas count) when takas > 0
+        if (takas !== null && takas > 0) {
+          const kgPerRoll = receivedKgFormatted ? (parseFloat(receivedKgFormatted) / takas).toFixed(3) : null;
+          const metersPerRoll = totalMeters ? (parseFloat(totalMeters) / takas).toFixed(3) : null;
 
-        for (let i = 1; i <= takas; i++) {
-          const pieceNumber = i.toString();
-          const barcode = `ROLL-${finalLotId}-${pieceNumber}`;
-          await tx.insert(inwardSchema.inward_pieces).values({
-            lot_id: newLot.id,
-            piece_number: pieceNumber,
-            gross_weight_kg: kgPerRoll,
-            tare_weight_kg: '0.000',
-            net_weight_kg: kgPerRoll,
-            measured_length_m: metersPerRoll,
-            barcode,
-            status: 'ACTIVE',
-            lineage_status: 'ACTIVE',
-          } as any);
+          for (let i = 1; i <= takas; i++) {
+            const pieceNumber = i.toString();
+            const barcode = `ROLL-${finalLotId}-${pieceNumber}`;
+            await tx.insert(inwardSchema.inward_pieces).values({
+              lot_id: newLot.id,
+              piece_number: pieceNumber,
+              gross_weight_kg: kgPerRoll,
+              tare_weight_kg: '0.000',
+              net_weight_kg: kgPerRoll,
+              measured_length_m: metersPerRoll,
+              barcode,
+              status: 'ACTIVE',
+              lineage_status: 'ACTIVE',
+            } as any);
+          }
         }
 
         // Transactional inventory RECEIPT creation
@@ -314,6 +324,7 @@ export class InwardService implements OnModuleInit {
     let sumKg = 0;
     let hasAnyKg = false;
     let sumTakas = 0;
+    let hasAnyTakas = false;
     let sumMeters = 0;
     let hasAnyMeters = false;
 
@@ -323,11 +334,14 @@ export class InwardService implements OnModuleInit {
         throw new BadRequestException(`Row #${i + 1}: Fabric quality is required`);
       }
 
-      const takas = Number(row.received_takas);
-      if (!takas || isNaN(takas) || takas <= 0 || !Number.isInteger(takas)) {
-        throw new BadRequestException(`Row #${i + 1}: Received Takas is required and must be a positive integer`);
+      if (row.received_takas !== undefined && row.received_takas !== null && String(row.received_takas).trim() !== '') {
+        const takas = Number(row.received_takas);
+        if (isNaN(takas) || !Number.isInteger(takas)) {
+          throw new BadRequestException(`Row #${i + 1}: Received Takas must be an integer`);
+        }
+        hasAnyTakas = true;
+        sumTakas += takas;
       }
-      sumTakas += takas;
 
       if (!isSample) {
         // MATERIAL_TRANSFER: Received Meters is mandatory
@@ -400,6 +414,12 @@ export class InwardService implements OnModuleInit {
         const headerLotNumber = createDto.lot_number?.trim() || createDto.lots[0]?.lot_number?.trim() || null;
         const headerRemarks = createDto.remarks?.trim() || createDto.lots[0]?.remarks?.trim() || null;
 
+        const parentTakas = hasAnyTakas
+          ? sumTakas
+          : (createDto.received_takas !== undefined && createDto.received_takas !== null && String(createDto.received_takas).trim() !== ''
+              ? Number(createDto.received_takas)
+              : null);
+
         // 2. Insert Parent Record (quality_id = null, parent_lot_id = null)
         const parentPayload = {
           parent_lot_id: null,
@@ -414,7 +434,7 @@ export class InwardService implements OnModuleInit {
           quality_id: null,
           remarks: headerRemarks,
           received_kg: parentTotalKg,
-          received_takas: sumTakas,
+          received_takas: parentTakas,
           total_received_meters: parentTotalMeters,
           remaining_unassigned_meters: parentTotalMeters,
           status: 'RECEIVED',
@@ -447,7 +467,9 @@ export class InwardService implements OnModuleInit {
             }
           }
 
-        const childTakas = Number(row.received_takas);
+        const childTakas = (row.received_takas !== undefined && row.received_takas !== null && String(row.received_takas).trim() !== '')
+          ? Number(row.received_takas)
+          : null;
         let childMeters: string | null = null;
         if (row.total_received_meters !== undefined && row.total_received_meters !== null && String(row.total_received_meters).trim() !== '') {
           childMeters = parseFloat(row.total_received_meters).toFixed(3);
@@ -480,24 +502,26 @@ export class InwardService implements OnModuleInit {
 
         const [childLot] = await tx.insert(inwardSchema.inward_lots).values(childPayload as any).returning();
 
-        // Auto-create whole physical rolls for child lot
-        const kgPerRoll = childKg ? (parseFloat(childKg) / childTakas).toFixed(3) : null;
-        const metersPerRoll = childMeters ? (parseFloat(childMeters) / childTakas).toFixed(3) : null;
+        // Auto-create whole physical rolls for child lot when childTakas > 0
+        if (childTakas !== null && childTakas > 0) {
+          const kgPerRoll = childKg ? (parseFloat(childKg) / childTakas).toFixed(3) : null;
+          const metersPerRoll = childMeters ? (parseFloat(childMeters) / childTakas).toFixed(3) : null;
 
-        for (let i = 1; i <= childTakas; i++) {
-          const pieceNumber = i.toString();
-          const barcode = `ROLL-${finalLotId}-${pieceNumber}`;
-          await tx.insert(inwardSchema.inward_pieces).values({
-            lot_id: childLot.id,
-            piece_number: pieceNumber,
-            gross_weight_kg: kgPerRoll,
-            tare_weight_kg: '0.000',
-            net_weight_kg: kgPerRoll,
-            measured_length_m: metersPerRoll,
-            barcode,
-            status: 'ACTIVE',
-            lineage_status: 'ACTIVE',
-          } as any);
+          for (let i = 1; i <= childTakas; i++) {
+            const pieceNumber = i.toString();
+            const barcode = `ROLL-${finalLotId}-${pieceNumber}`;
+            await tx.insert(inwardSchema.inward_pieces).values({
+              lot_id: childLot.id,
+              piece_number: pieceNumber,
+              gross_weight_kg: kgPerRoll,
+              tare_weight_kg: '0.000',
+              net_weight_kg: kgPerRoll,
+              measured_length_m: metersPerRoll,
+              barcode,
+              status: 'ACTIVE',
+              lineage_status: 'ACTIVE',
+            } as any);
+          }
         }
 
         // Transactional inventory RECEIPT creation for CHILD LOT ONLY
@@ -554,15 +578,105 @@ export class InwardService implements OnModuleInit {
       throw new BadRequestException('At least one inward lot row must be provided for import');
     }
 
-    // 1. Authoritative Backend Validation of every row
+    // 0. Pre-check candidate Lot ID / Lot Number against inward_lots table
+    const candidateLotIds = Array.from(
+      new Set(
+        dto.lots
+          .map((r) => (r.lot_id?.trim() || r.lot_number?.trim() || ''))
+          .filter((id) => id.length > 0)
+      )
+    );
+
+    const existingDbLotIds = new Set<string>();
+    const existingDbLotMap = new Map<string, string>(); // lowercase -> display casing
+
+    if (candidateLotIds.length > 0) {
+      const chunkSize = 500;
+      for (let i = 0; i < candidateLotIds.length; i += chunkSize) {
+        const chunk = candidateLotIds.slice(i, i + chunkSize);
+        const chunkLower = chunk.map((c) => c.toLowerCase());
+
+        const matches = await this.db
+          .select({
+            lot_id: inwardSchema.inward_lots.lot_id,
+            lot_number: inwardSchema.inward_lots.lot_number,
+          })
+          .from(inwardSchema.inward_lots)
+          .where(
+            or(
+              inArray(sql`LOWER(TRIM(${inwardSchema.inward_lots.lot_id}))`, chunkLower),
+              inArray(sql`LOWER(TRIM(${inwardSchema.inward_lots.lot_number}))`, chunkLower)
+            )
+          );
+
+        for (const m of matches) {
+          if (m.lot_id) {
+            const norm = m.lot_id.trim().toLowerCase();
+            existingDbLotIds.add(norm);
+            if (!existingDbLotMap.has(norm)) existingDbLotMap.set(norm, m.lot_id.trim());
+          }
+          if (m.lot_number) {
+            const norm = m.lot_number.trim().toLowerCase();
+            existingDbLotIds.add(norm);
+            if (!existingDbLotMap.has(norm)) existingDbLotMap.set(norm, m.lot_number.trim());
+          }
+        }
+      }
+    }
+
+    // Partition dto.lots into skippedEntries vs rowsToImport
+    const skippedEntries: Array<{ lot_id: string; reason: string }> = [];
+    const skippedLotSet = new Set<string>();
+    const acceptedBatchLotIds = new Set<string>();
+    const rowsToImport: ImportedLotRowDto[] = [];
+
+    for (let i = 0; i < dto.lots.length; i++) {
+      const row = dto.lots[i];
+      const lotId = (row.lot_id?.trim() || row.lot_number?.trim() || '');
+      const lotIdLower = lotId.toLowerCase();
+
+      if (lotId) {
+        if (existingDbLotIds.has(lotIdLower) || acceptedBatchLotIds.has(lotIdLower)) {
+          // Duplicate in DB or duplicate within current batch -> SKIP
+          if (!skippedLotSet.has(lotIdLower)) {
+            skippedLotSet.add(lotIdLower);
+            skippedEntries.push({
+              lot_id: existingDbLotMap.get(lotIdLower) || lotId,
+              reason: 'Already exists',
+            });
+          }
+          continue;
+        }
+        acceptedBatchLotIds.add(lotIdLower);
+      }
+
+      rowsToImport.push(row);
+    }
+
+    // If all rows were duplicates/skipped, complete successfully with Imported = 0
+    if (rowsToImport.length === 0) {
+      return {
+        success: true,
+        message: `Import completed. 0 lots imported, ${skippedEntries.length} lot(s) skipped because they already exist.`,
+        importedLotsCount: 0,
+        skippedCount: skippedEntries.length,
+        skippedEntries,
+        errorCount: 0,
+        receiptsCount: 0,
+        rollsCount: 0,
+        parentReceipts: [],
+      };
+    }
+
+    // 1. Authoritative Backend Validation of rows to import
     const customerIds = new Set<string>();
     const weaverIds = new Set<string>();
     const qualityIds = new Set<string>();
     const colorIds = new Set<string>();
     const intraFileKeys = new Set<string>();
 
-    for (let i = 0; i < dto.lots.length; i++) {
-      const row = dto.lots[i];
+    for (let i = 0; i < rowsToImport.length; i++) {
+      const row = rowsToImport[i];
       const rowNum = i + 1;
 
       if (!row.customer_id) {
@@ -596,10 +710,12 @@ export class InwardService implements OnModuleInit {
         throw new BadRequestException(`Row #${rowNum}: Received meters is required and must be positive`);
       }
 
-      // Received Takas is mandatory and must be a positive integer
-      const takas = Number(row.received_takas);
-      if (!takas || isNaN(takas) || takas <= 0 || !Number.isInteger(takas)) {
-        throw new BadRequestException(`Row #${rowNum}: Received Takas is required and must be a positive integer`);
+      // Received Takas is optional, must be an integer if provided
+      if (row.received_takas !== undefined && row.received_takas !== null && String(row.received_takas).trim() !== '') {
+        const takas = Number(row.received_takas);
+        if (isNaN(takas) || !Number.isInteger(takas)) {
+          throw new BadRequestException(`Row #${rowNum}: Received Takas must be an integer`);
+        }
       }
 
       // Received KGs is optional but must be positive if provided
@@ -693,8 +809,8 @@ export class InwardService implements OnModuleInit {
       }
 
       // Authoritatively enforce: Quality must be GLOBAL or assigned to row.customer_id
-      for (let i = 0; i < dto.lots.length; i++) {
-        const row = dto.lots[i];
+      for (let i = 0; i < rowsToImport.length; i++) {
+        const row = rowsToImport[i];
         const rowNum = i + 1;
         const q = qualityMap.get(row.quality_id);
         if (!q) continue;
@@ -723,37 +839,11 @@ export class InwardService implements OnModuleInit {
       }
     }
 
-    // 3. Check for duplicates against existing DB records
-    for (let i = 0; i < dto.lots.length; i++) {
-      const row = dto.lots[i];
-      const challanTrim = (row.challan_number || '').trim();
-      const lotNumTrim = (row.lot_number || '').trim();
-      if (challanTrim && lotNumTrim) {
-        const existingLotQuery: any = this.db
-          .select({ id: inwardSchema.inward_lots.id, lot_id: inwardSchema.inward_lots.lot_id })
-          .from(inwardSchema.inward_lots)
-          .where(
-            and(
-              eq(inwardSchema.inward_lots.customer_id, row.customer_id),
-              sql`LOWER(TRIM(${inwardSchema.inward_lots.challan_number})) = LOWER(${challanTrim})`,
-              sql`LOWER(TRIM(${inwardSchema.inward_lots.lot_number})) = LOWER(${lotNumTrim})`
-            )
-          );
-        const existingLot = typeof existingLotQuery?.limit === 'function' ? await existingLotQuery.limit(1) : await existingLotQuery;
-
-        if (existingLot.length > 0) {
-          throw new ConflictException(
-            `Duplicate lot detected: Inward lot with Challan "${challanTrim}" and Lot "${lotNumTrim}" already exists in the system (${existingLot[0].lot_id})`
-          );
-        }
-      }
-    }
-
-    // 4. Group rows by Challan Number (each unique Challan Number creates a separate Inward Lot entry)
+    // 2. Group rows by Challan Number (each unique Challan Number creates a separate Inward Lot entry)
     const groups = new Map<string, { challan_number: string | null; customer_id: string; weaver_id: string | null; rows: ImportedLotRowDto[] }>();
 
-    for (let i = 0; i < dto.lots.length; i++) {
-      const row = dto.lots[i];
+    for (let i = 0; i < rowsToImport.length; i++) {
+      const row = rowsToImport[i];
       const challanTrim = (row.challan_number || '').trim();
       // Group strictly by Challan Number (case-insensitive). If challan is empty/missing, assign unique fallback key per row.
       const groupKey = challanTrim ? challanTrim.toLowerCase() : `__NO_CHALLAN__ROW_${i}`;
@@ -777,13 +867,16 @@ export class InwardService implements OnModuleInit {
       for (const [, group] of groups.entries()) {
         // Group totals
         let sumTakas = 0;
+        let hasAnyTakas = false;
         let sumMeters = 0;
         let sumKg = 0;
         let hasAnyKg = false;
 
         for (const row of group.rows) {
-          const takas = Number(row.received_takas);
-          sumTakas += takas;
+          if (row.received_takas !== undefined && row.received_takas !== null && String(row.received_takas).trim() !== '') {
+            hasAnyTakas = true;
+            sumTakas += Number(row.received_takas);
+          }
           sumMeters += parseFloat(row.total_received_meters);
           if (row.received_kg !== undefined && row.received_kg !== null && String(row.received_kg).trim() !== '') {
             hasAnyKg = true;
@@ -828,7 +921,7 @@ export class InwardService implements OnModuleInit {
           description: group.rows[0]?.description?.trim() || null,
           remarks: group.rows[0]?.remarks?.trim() || group.rows[0]?.description?.trim() || null,
           received_kg: parentTotalKg,
-          received_takas: sumTakas,
+          received_takas: hasAnyTakas ? sumTakas : null,
           total_received_meters: parentTotalMeters,
           remaining_unassigned_meters: parentTotalMeters,
           status: 'RECEIVED',
@@ -847,14 +940,16 @@ export class InwardService implements OnModuleInit {
           const childGroupCode = row.group_code?.trim() || null;
 
           const userLotNumber = row.lot_number?.trim() || null;
-          let finalLotId = userLotNumber;
+          let finalLotId = (row.lot_id?.trim() || userLotNumber);
           if (!finalLotId) {
             const lotSeqResult = await tx.execute(sql`SELECT 'LOT-' || ${childDateStr} || '-' || lpad(nextval('lot_id_seq')::text, 4, '0') as code`);
             const firstLotRow = (lotSeqResult && lotSeqResult[0]) ? (lotSeqResult[0] as any) : null;
             finalLotId = firstLotRow?.code || `LOT-${childDateStr}-0001`;
           }
 
-          const childTakas = Number(row.received_takas);
+          const childTakas = (row.received_takas !== undefined && row.received_takas !== null && String(row.received_takas).trim() !== '')
+            ? Number(row.received_takas)
+            : null;
           const childMeters = parseFloat(row.total_received_meters).toFixed(3);
           const childKg = (row.received_kg !== undefined && row.received_kg !== null && String(row.received_kg).trim() !== '')
             ? parseFloat(row.received_kg).toFixed(3)
@@ -892,26 +987,28 @@ export class InwardService implements OnModuleInit {
 
           const [childLot] = await tx.insert(inwardSchema.inward_lots).values(childPayload as any).returning();
 
-          // Auto-create whole physical rolls for child lot
-          const kgPerRoll = childKg ? (parseFloat(childKg) / childTakas).toFixed(3) : null;
-          const metersPerRoll = (parseFloat(childMeters) / childTakas).toFixed(3);
+          // Auto-create whole physical rolls for child lot when childTakas > 0
+          if (childTakas !== null && childTakas > 0) {
+            const kgPerRoll = childKg ? (parseFloat(childKg) / childTakas).toFixed(3) : null;
+            const metersPerRoll = (parseFloat(childMeters) / childTakas).toFixed(3);
 
-          for (let i = 1; i <= childTakas; i++) {
-            const pieceNumber = i.toString();
-            const barcode = `ROLL-${finalLotId}-${pieceNumber}`;
-            await tx.insert(inwardSchema.inward_pieces).values({
-              lot_id: childLot.id,
-              piece_number: pieceNumber,
-              gross_weight_kg: kgPerRoll,
-              tare_weight_kg: '0.000',
-              net_weight_kg: kgPerRoll,
-              measured_length_m: metersPerRoll,
-              barcode,
-              status: 'ACTIVE',
-              lineage_status: 'ACTIVE',
-              created_at: childDate,
-            } as any);
-            totalCreatedPieces++;
+            for (let i = 1; i <= childTakas; i++) {
+              const pieceNumber = i.toString();
+              const barcode = `ROLL-${finalLotId}-${pieceNumber}`;
+              await tx.insert(inwardSchema.inward_pieces).values({
+                lot_id: childLot.id,
+                piece_number: pieceNumber,
+                gross_weight_kg: kgPerRoll,
+                tare_weight_kg: '0.000',
+                net_weight_kg: kgPerRoll,
+                measured_length_m: metersPerRoll,
+                barcode,
+                status: 'ACTIVE',
+                lineage_status: 'ACTIVE',
+                created_at: childDate,
+              } as any);
+              totalCreatedPieces++;
+            }
           }
 
           // Transactional inventory RECEIPT creation for CHILD LOT ONLY
@@ -958,8 +1055,11 @@ export class InwardService implements OnModuleInit {
 
       return {
         success: true,
-        message: `Successfully imported ${totalCreatedLots} inward lots across ${createdParentLots.length} receipt group(s) with ${totalCreatedPieces} physical rolls created.`,
+        message: `Successfully imported ${totalCreatedLots} inward lots across ${createdParentLots.length} receipt group(s) with ${totalCreatedPieces} physical rolls created.${skippedEntries.length > 0 ? ` (${skippedEntries.length} lot(s) skipped — already exist)` : ''}`,
         importedLotsCount: totalCreatedLots,
+        skippedCount: skippedEntries.length,
+        skippedEntries,
+        errorCount: 0,
         receiptsCount: createdParentLots.length,
         rollsCount: totalCreatedPieces,
         parentReceipts: createdParentLots,

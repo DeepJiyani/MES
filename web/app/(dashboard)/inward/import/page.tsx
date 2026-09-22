@@ -418,16 +418,14 @@ export default function InwardExcelImportPage() {
         }
       }
 
-      // 5. Validate Received Takas (Required, int >= 1)
+      // 5. Validate Received Takas (Optional, integer: positive, zero, or negative)
       let validTakas: number | undefined;
-      if (!rawTakas) {
-        errors.push('Received Takas is required');
-      } else {
-        const t = parseInt(rawTakas, 10);
-        if (isNaN(t) || t < 1 || !Number.isInteger(parseFloat(rawTakas))) {
-          errors.push('Received Takas must be a positive integer (e.g. 10)');
+      if (rawTakas) {
+        const num = Number(rawTakas);
+        if (isNaN(num) || !Number.isInteger(num)) {
+          errors.push('Received Takas must be an integer (e.g. 10)');
         } else {
-          validTakas = t;
+          validTakas = num;
         }
       }
 
@@ -1031,10 +1029,11 @@ export default function InwardExcelImportPage() {
           import_date: r.importDate,
           group_code: r.groupCode || undefined,
           challan_number: r.challanNumber || undefined,
+          lot_id: r.lotNumber || undefined,
           lot_number: r.lotNumber || undefined,
           total_received_meters: r.totalReceivedMeters!,
           received_kg: r.receivedKg || undefined,
-          received_takas: r.receivedTakas!,
+          received_takas: r.receivedTakas !== undefined ? r.receivedTakas : undefined,
           glm: r.glm || undefined,
           description: r.description || undefined,
           remarks: r.description || undefined,
@@ -1083,28 +1082,64 @@ export default function InwardExcelImportPage() {
         </div>
       </div>
 
-      {/* Success Modal / Banner */}
+      {/* Success / Completion Banner */}
       {importResult && (
-        <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-6 space-y-4">
-          <div className="flex items-center gap-3 text-emerald-800 font-bold text-lg">
-            <CheckCircle2 className="w-6 h-6 text-emerald-600" />
-            <span>Import Successful!</span>
+        <div className={`border rounded-xl p-6 space-y-4 ${
+          (importResult.importedLotsCount ?? 0) > 0 ? 'bg-emerald-50 border-emerald-200' : 'bg-amber-50 border-amber-200'
+        }`}>
+          <div className="flex items-center gap-3 font-bold text-lg">
+            <CheckCircle2 className={`w-6 h-6 ${
+              (importResult.importedLotsCount ?? 0) > 0 ? 'text-emerald-600' : 'text-amber-600'
+            }`} />
+            <span className={(importResult.importedLotsCount ?? 0) > 0 ? 'text-emerald-800' : 'text-amber-800'}>
+              {(importResult.importedLotsCount ?? 0) > 0 ? 'Import Successful!' : 'Import Completed'}
+            </span>
           </div>
-          <p className="text-sm text-emerald-900">{importResult.message}</p>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-2">
+          <p className="text-sm text-slate-700">{importResult.message}</p>
+
+          {/* Final Summary Counts */}
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 pt-2">
             <div className="bg-white p-3 rounded-lg border border-emerald-100 shadow-xs">
-              <span className="text-xs uppercase font-bold text-slate-500">Quality Lots Imported</span>
-              <p className="text-xl font-bold text-slate-900 font-mono mt-0.5">{importResult.importedLotsCount}</p>
+              <span className="text-xs uppercase font-bold text-slate-500">Imported count</span>
+              <p className="text-xl font-bold text-emerald-700 font-mono mt-0.5">{importResult.importedLotsCount ?? 0}</p>
             </div>
-            <div className="bg-white p-3 rounded-lg border border-emerald-100 shadow-xs">
+            <div className="bg-white p-3 rounded-lg border border-amber-100 shadow-xs">
+              <span className="text-xs uppercase font-bold text-slate-500">Skipped count</span>
+              <p className="text-xl font-bold text-amber-700 font-mono mt-0.5">{importResult.skippedCount ?? 0}</p>
+            </div>
+            <div className="bg-white p-3 rounded-lg border border-slate-100 shadow-xs">
+              <span className="text-xs uppercase font-bold text-slate-500">Error count</span>
+              <p className="text-xl font-bold text-slate-700 font-mono mt-0.5">{importResult.errorCount ?? 0}</p>
+            </div>
+            <div className="bg-white p-3 rounded-lg border border-blue-100 shadow-xs">
               <span className="text-xs uppercase font-bold text-slate-500">Parent Receipts Created</span>
-              <p className="text-xl font-bold text-blue-700 font-mono mt-0.5">{importResult.receiptsCount}</p>
+              <p className="text-xl font-bold text-blue-700 font-mono mt-0.5">{importResult.receiptsCount ?? 0}</p>
             </div>
             <div className="bg-white p-3 rounded-lg border border-emerald-100 shadow-xs">
               <span className="text-xs uppercase font-bold text-slate-500">Physical Takas Auto-Generated</span>
-              <p className="text-xl font-bold text-emerald-700 font-mono mt-0.5">{importResult.rollsCount}</p>
+              <p className="text-xl font-bold text-emerald-700 font-mono mt-0.5">{importResult.rollsCount ?? 0}</p>
             </div>
           </div>
+
+          {/* Skipped Entries List */}
+          {importResult.skippedEntries && importResult.skippedEntries.length > 0 && (
+            <div className="bg-white border border-amber-200 rounded-lg p-4 space-y-2">
+              <h3 className="text-sm font-bold text-slate-900">Skipped Entries</h3>
+              <ul className="space-y-1 text-sm text-slate-700 font-mono">
+                {importResult.skippedEntries.map((entry: any, i: number) => {
+                  const displayLot = entry.lot_id?.toLowerCase().startsWith('lot')
+                    ? entry.lot_id
+                    : `Lot ${entry.lot_id}`;
+                  return (
+                    <li key={i}>
+                      - {displayLot} — {entry.reason || 'Already exists'}
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          )}
+
           <div className="flex gap-3 pt-2">
             <Link
               href="/inward"
