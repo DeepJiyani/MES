@@ -5,7 +5,7 @@ import { users } from './security.schema';
 export const inward_lots = pgTable('inward_lots', {
   id: uuid('id').primaryKey().defaultRandom(),
   parent_lot_id: uuid('parent_lot_id'),
-  lot_id: varchar('lot_id', { length: 32 }).notNull().unique(),
+  lot_id: varchar('lot_id', { length: 32 }).notNull(),
   inward_type: varchar('inward_type', { length: 32 }).notNull(),
   voucher_number: varchar('voucher_number', { length: 64 }),
   challan_number: varchar('challan_number', { length: 64 }),

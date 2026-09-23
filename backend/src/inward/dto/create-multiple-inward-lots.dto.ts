@@ -56,6 +56,10 @@ export class CreateMultipleInwardLotsDto {
 
   @IsOptional()
   @IsString()
+  challan_number?: string;
+
+  @IsOptional()
+  @IsString()
   lot_number?: string;
 
   @IsOptional()

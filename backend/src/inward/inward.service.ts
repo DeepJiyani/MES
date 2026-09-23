@@ -8,7 +8,7 @@ import * as recipesSchema from '../drizzle/schema/recipes.schema';
 import * as labSchema from '../drizzle/schema/lab.schema';
 import * as programsSchema from '../drizzle/schema/programs.schema';
 import * as outwardSchema from '../drizzle/schema/outward.schema';
-import { eq, sql, inArray, and, or, asc, desc } from 'drizzle-orm';
+import { eq, ne, sql, inArray, and, or, asc, desc } from 'drizzle-orm';
 import { CreateInwardLotDto } from './dto/create-inward-lot.dto';
 import { CreateMultipleInwardLotsDto } from './dto/create-multiple-inward-lots.dto';
 import { CreateInwardPieceDto } from './dto/create-inward-piece.dto';
@@ -94,6 +94,11 @@ export class InwardService implements OnModuleInit {
       await this.db.execute(sql`ALTER TABLE lot_outward_transactions ADD COLUMN IF NOT EXISTS f_meters numeric(14, 3);`);
       await this.db.execute(sql`ALTER TABLE lot_outward_transactions ADD COLUMN IF NOT EXISTS s_meters numeric(14, 3);`);
       await this.db.execute(sql`CREATE INDEX IF NOT EXISTS idx_lot_outward_tx_lot_id ON lot_outward_transactions(lot_id);`);
+      await this.db.execute(sql`ALTER TABLE inward_lots DROP CONSTRAINT IF EXISTS inward_lots_lot_id_unique;`);
+      await this.db.execute(sql`DROP INDEX IF EXISTS inward_lots_customer_lot_id_unique;`);
+      await this.db.execute(sql`DROP INDEX IF EXISTS inward_lots_customer_lot_number_unique;`);
+      await this.db.execute(sql`CREATE UNIQUE INDEX IF NOT EXISTS inward_lots_customer_lot_challan_unique ON inward_lots (customer_id, lot_number, COALESCE(challan_number, '')) WHERE parent_lot_id IS NOT NULL;`);
+      await this.db.execute(sql`CREATE UNIQUE INDEX IF NOT EXISTS inward_lots_customer_lot_id_challan_unique ON inward_lots (customer_id, lot_id, COALESCE(challan_number, ''));`);
     } catch (err) {
       console.error('Failed to initialize inward sequences/tables:', err);
     }
@@ -216,15 +221,26 @@ export class InwardService implements OnModuleInit {
           finalLotId = firstLotRow?.code || `LOT-${dateStr}-0001`;
         } else {
           finalLotId = userLotNumber;
+          const newChallanNorm = (createDto.challan_number || '').trim().toLowerCase();
           const existing = await tx
-            .select({ id: inwardSchema.inward_lots.id })
+            .select({
+              id: inwardSchema.inward_lots.id,
+              challan_number: inwardSchema.inward_lots.challan_number,
+            })
             .from(inwardSchema.inward_lots)
-            .where(or(
-              eq(inwardSchema.inward_lots.lot_id, userLotNumber),
-              eq(inwardSchema.inward_lots.lot_number, userLotNumber)
-            ))
-            .limit(1);
-          if (existing.length > 0) {
+            .where(
+              and(
+                eq(inwardSchema.inward_lots.customer_id, createDto.customer_id),
+                or(
+                  eq(inwardSchema.inward_lots.lot_id, userLotNumber),
+                  eq(inwardSchema.inward_lots.lot_number, userLotNumber)
+                )
+              )
+            );
+          const hasDuplicate = (Array.isArray(existing) ? existing : []).some(
+            (row) => (row.challan_number || '').trim().toLowerCase() === newChallanNorm
+          );
+          if (hasDuplicate) {
             throw new ConflictException(`Lot number "${userLotNumber}" already exists`);
           }
         }
@@ -263,7 +279,7 @@ export class InwardService implements OnModuleInit {
 
           for (let i = 1; i <= takas; i++) {
             const pieceNumber = i.toString();
-            const barcode = `ROLL-${finalLotId}-${pieceNumber}`;
+            const barcode = `ROLL-${newLot.id}-${pieceNumber}`;
             await tx.insert(inwardSchema.inward_pieces).values({
               lot_id: newLot.id,
               piece_number: pieceNumber,
@@ -380,18 +396,21 @@ export class InwardService implements OnModuleInit {
       }
     }
 
-    // Check intra-submission duplicate lot numbers
+    // Check intra-submission duplicate lot numbers (scoped by challan)
     const seenUserLots = new Set<string>();
+    const headerChallan = (createDto.lots[0]?.challan_number || '').trim().toLowerCase();
     if (createDto.lot_number?.trim()) {
-      seenUserLots.add(createDto.lot_number.trim());
+      seenUserLots.add(`${createDto.lot_number.trim().toLowerCase()}::${headerChallan}`);
     }
     for (const row of createDto.lots) {
       const userLot = row.lot_number?.trim();
       if (userLot) {
-        if (seenUserLots.has(userLot)) {
+        const rowChallan = (row.challan_number || '').trim().toLowerCase();
+        const key = `${userLot.toLowerCase()}::${rowChallan}`;
+        if (seenUserLots.has(key)) {
           throw new BadRequestException(`Duplicate Lot Number "${userLot}" in submission`);
         }
-        seenUserLots.add(userLot);
+        seenUserLots.add(key);
       }
     }
 
@@ -427,7 +446,7 @@ export class InwardService implements OnModuleInit {
           sample_id: generatedSampleId,
           inward_type: createDto.inward_type,
           voucher_number: createDto.lots[0]?.voucher_number?.trim() || null,
-          challan_number: createDto.lots[0]?.challan_number?.trim() || null,
+          challan_number: createDto.challan_number?.trim() || createDto.lots[0]?.challan_number?.trim() || null,
           lot_number: headerLotNumber,
           customer_id: createDto.customer_id,
           weaver_id: createDto.weaver_id || null,
@@ -454,15 +473,27 @@ export class InwardService implements OnModuleInit {
             finalLotId = firstLotRow?.code || `LOT-${dateStr}-0001`;
           } else {
             finalLotId = userLotNumber;
+            const rowChallanNorm = (row.challan_number?.trim() || createDto.challan_number?.trim() || '').toLowerCase();
             const existing = await tx
-              .select({ id: inwardSchema.inward_lots.id })
+              .select({
+                id: inwardSchema.inward_lots.id,
+                challan_number: inwardSchema.inward_lots.challan_number,
+              })
               .from(inwardSchema.inward_lots)
-              .where(or(
-                eq(inwardSchema.inward_lots.lot_id, userLotNumber),
-                eq(inwardSchema.inward_lots.lot_number, userLotNumber)
-              ))
-              .limit(1);
-            if (existing.length > 0) {
+              .where(
+                and(
+                  eq(inwardSchema.inward_lots.customer_id, createDto.customer_id),
+                  ne(inwardSchema.inward_lots.id, parentLot.id),
+                  or(
+                    eq(inwardSchema.inward_lots.lot_id, userLotNumber),
+                    eq(inwardSchema.inward_lots.lot_number, userLotNumber)
+                  )
+                )
+              );
+            const hasDuplicate = (Array.isArray(existing) ? existing : []).some(
+              (ex) => (ex.challan_number || '').trim().toLowerCase() === rowChallanNorm
+            );
+            if (hasDuplicate) {
               throw new ConflictException(`Lot number "${userLotNumber}" already exists`);
             }
           }
@@ -486,7 +517,7 @@ export class InwardService implements OnModuleInit {
           sample_id: generatedSampleId,
           inward_type: createDto.inward_type,
           voucher_number: row.voucher_number?.trim() || row.reference_number?.trim() || null,
-          challan_number: row.challan_number?.trim() || null,
+          challan_number: row.challan_number?.trim() || createDto.challan_number?.trim() || null,
           lot_number: userLotNumber || finalLotId,
           customer_id: createDto.customer_id,
           weaver_id: createDto.weaver_id || null,
@@ -509,7 +540,7 @@ export class InwardService implements OnModuleInit {
 
           for (let i = 1; i <= childTakas; i++) {
             const pieceNumber = i.toString();
-            const barcode = `ROLL-${finalLotId}-${pieceNumber}`;
+            const barcode = `ROLL-${childLot.id}-${pieceNumber}`;
             await tx.insert(inwardSchema.inward_pieces).values({
               lot_id: childLot.id,
               piece_number: pieceNumber,
@@ -587,8 +618,8 @@ export class InwardService implements OnModuleInit {
       )
     );
 
-    const existingDbLotIds = new Set<string>();
-    const existingDbLotMap = new Map<string, string>(); // lowercase -> display casing
+    const existingDbLotKeys = new Set<string>();
+    const existingDbLotMap = new Map<string, string>(); // composite key -> display casing
 
     if (candidateLotIds.length > 0) {
       const chunkSize = 500;
@@ -598,8 +629,10 @@ export class InwardService implements OnModuleInit {
 
         const matches = await this.db
           .select({
+            customer_id: inwardSchema.inward_lots.customer_id,
             lot_id: inwardSchema.inward_lots.lot_id,
             lot_number: inwardSchema.inward_lots.lot_number,
+            challan_number: inwardSchema.inward_lots.challan_number,
           })
           .from(inwardSchema.inward_lots)
           .where(
@@ -610,15 +643,33 @@ export class InwardService implements OnModuleInit {
           );
 
         for (const m of matches) {
+          const custKey = m.customer_id ? m.customer_id.trim().toLowerCase() : '';
+          const challanNorm = (m.challan_number || '').trim().toLowerCase();
           if (m.lot_id) {
             const norm = m.lot_id.trim().toLowerCase();
-            existingDbLotIds.add(norm);
-            if (!existingDbLotMap.has(norm)) existingDbLotMap.set(norm, m.lot_id.trim());
+            if (custKey) {
+              const compKey = `${custKey}::${norm}::${challanNorm}`;
+              existingDbLotKeys.add(compKey);
+              if (!existingDbLotMap.has(compKey)) existingDbLotMap.set(compKey, m.lot_id.trim());
+            } else if (m.customer_id === undefined) {
+              existingDbLotKeys.add(`*::${norm}::${challanNorm}`);
+              existingDbLotKeys.add(`*::${norm}::*`);
+              if (!existingDbLotMap.has(`*::${norm}::${challanNorm}`)) existingDbLotMap.set(`*::${norm}::${challanNorm}`, m.lot_id.trim());
+              if (!existingDbLotMap.has(`*::${norm}::*`)) existingDbLotMap.set(`*::${norm}::*`, m.lot_id.trim());
+            }
           }
           if (m.lot_number) {
             const norm = m.lot_number.trim().toLowerCase();
-            existingDbLotIds.add(norm);
-            if (!existingDbLotMap.has(norm)) existingDbLotMap.set(norm, m.lot_number.trim());
+            if (custKey) {
+              const compKey = `${custKey}::${norm}::${challanNorm}`;
+              existingDbLotKeys.add(compKey);
+              if (!existingDbLotMap.has(compKey)) existingDbLotMap.set(compKey, m.lot_number.trim());
+            } else if (m.customer_id === undefined) {
+              existingDbLotKeys.add(`*::${norm}::${challanNorm}`);
+              existingDbLotKeys.add(`*::${norm}::*`);
+              if (!existingDbLotMap.has(`*::${norm}::${challanNorm}`)) existingDbLotMap.set(`*::${norm}::${challanNorm}`, m.lot_number.trim());
+              if (!existingDbLotMap.has(`*::${norm}::*`)) existingDbLotMap.set(`*::${norm}::*`, m.lot_number.trim());
+            }
           }
         }
       }
@@ -627,27 +678,40 @@ export class InwardService implements OnModuleInit {
     // Partition dto.lots into skippedEntries vs rowsToImport
     const skippedEntries: Array<{ lot_id: string; reason: string }> = [];
     const skippedLotSet = new Set<string>();
-    const acceptedBatchLotIds = new Set<string>();
+    const acceptedBatchLotKeys = new Set<string>();
     const rowsToImport: ImportedLotRowDto[] = [];
 
     for (let i = 0; i < dto.lots.length; i++) {
       const row = dto.lots[i];
+      const customerId = (row.customer_id || '').trim().toLowerCase();
       const lotId = (row.lot_id?.trim() || row.lot_number?.trim() || '');
       const lotIdLower = lotId.toLowerCase();
+      const challanNorm = (row.challan_number || '').trim().toLowerCase();
+      const compositeKey = `${customerId}::${lotIdLower}::${challanNorm}`;
 
-      if (lotId) {
-        if (existingDbLotIds.has(lotIdLower) || acceptedBatchLotIds.has(lotIdLower)) {
-          // Duplicate in DB or duplicate within current batch -> SKIP
-          if (!skippedLotSet.has(lotIdLower)) {
-            skippedLotSet.add(lotIdLower);
+      if (lotId && customerId) {
+        const isDuplicateInDb =
+          existingDbLotKeys.has(compositeKey) ||
+          existingDbLotKeys.has(`*::${lotIdLower}::${challanNorm}`) ||
+          existingDbLotKeys.has(`*::${lotIdLower}::*`);
+        const isDuplicateInBatch = acceptedBatchLotKeys.has(compositeKey);
+
+        if (isDuplicateInDb || isDuplicateInBatch) {
+          // Duplicate in DB for this customer+challan or duplicate within current batch -> SKIP
+          if (!skippedLotSet.has(compositeKey)) {
+            skippedLotSet.add(compositeKey);
             skippedEntries.push({
-              lot_id: existingDbLotMap.get(lotIdLower) || lotId,
+              lot_id:
+                existingDbLotMap.get(compositeKey) ||
+                existingDbLotMap.get(`*::${lotIdLower}::${challanNorm}`) ||
+                existingDbLotMap.get(`*::${lotIdLower}::*`) ||
+                lotId,
               reason: 'Already exists',
             });
           }
           continue;
         }
-        acceptedBatchLotIds.add(lotIdLower);
+        acceptedBatchLotKeys.add(compositeKey);
       }
 
       rowsToImport.push(row);
@@ -994,7 +1058,7 @@ export class InwardService implements OnModuleInit {
 
             for (let i = 1; i <= childTakas; i++) {
               const pieceNumber = i.toString();
-              const barcode = `ROLL-${finalLotId}-${pieceNumber}`;
+              const barcode = `ROLL-${childLot.id}-${pieceNumber}`;
               await tx.insert(inwardSchema.inward_pieces).values({
                 lot_id: childLot.id,
                 piece_number: pieceNumber,
@@ -1926,7 +1990,7 @@ export class InwardService implements OnModuleInit {
 
     return await this.db.transaction(async (tx) => {
       try {
-        const barcode = `ROLL-${lot.lot_id}-${createDto.piece_number.trim()}`;
+        const barcode = `ROLL-${lotId}-${createDto.piece_number.trim()}`;
 
         const piecePayload = {
           lot_id: lotId,
@@ -1996,7 +2060,7 @@ export class InwardService implements OnModuleInit {
     }
 
     const pieceNumber = updateDto.piece_number ? updateDto.piece_number.trim() : piece.piece_number;
-    const barcode = `ROLL-${lot.lot_id}-${pieceNumber}`;
+    const barcode = `ROLL-${lotId}-${pieceNumber}`;
 
     return await this.db.transaction(async (tx) => {
       try {
@@ -2103,7 +2167,7 @@ export class InwardService implements OnModuleInit {
           const t = parseFloat(p.tare_weight_kg);
           const l = parseFloat(p.measured_length_m);
           const net = g - t;
-          const barcode = `ROLL-${lot.lot_id}-${p.piece_number.trim()}`;
+          const barcode = `ROLL-${lotId}-${p.piece_number.trim()}`;
 
           const payload = {
             lot_id: lotId,

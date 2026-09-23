@@ -756,7 +756,7 @@ describe('InwardService', () => {
 
       expect(result.piece_number).toBe('ROLL-01');
       expect(result.net_weight_kg).toBe('100.000');
-      expect(result.barcode).toBe('ROLL-LOT-20260812-0001-ROLL-01');
+      expect(result.barcode).toBe('ROLL-mock-lot-uuid-ROLL-01');
       expect(mockAuditService.logTx).toHaveBeenCalledWith(
         expect.anything(),
         expect.objectContaining({
