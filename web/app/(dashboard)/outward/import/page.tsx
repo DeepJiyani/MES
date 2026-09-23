@@ -24,6 +24,10 @@ import {
 import {
   parseOutwardExcelReport,
 } from '@/lib/outward-excel-parser';
+import {
+  isLotFullyOutwarded,
+  matchInwardLot,
+} from '@/lib/outward-lot-matcher';
 
 interface ParsedOutwardRow {
   rowIndex: number;
@@ -46,81 +50,13 @@ interface ParsedOutwardRow {
   matchedLotCode?: string;
   matchStatus: 'MATCHED' | 'NOT_FOUND' | 'AMBIGUOUS' | 'PENDING';
   matchDetail?: string;
+  matchedQualityName?: string;
+  qualityDiffers?: boolean;
+  isFullyOutwarded?: boolean;
   remarks?: string;
-  status: 'VALID' | 'WARNING' | 'ERROR';
+  status: 'VALID' | 'WARNING' | 'SKIPPED' | 'ERROR';
   errors: string[];
   warnings: string[];
-}
-
-function matchInwardLot(
-  row: { lotNumber: string; partyName: string; qualityName: string },
-  inwardLotsTree: any[]
-): { status: 'MATCHED' | 'NOT_FOUND' | 'AMBIGUOUS'; lot?: any; detail?: string } {
-  const lotNumTrim = row.lotNumber.trim().toLowerCase();
-  const partyTrim = (row.partyName || '').trim().toLowerCase();
-  const rawQualityTrim = (row.qualityName || '').trim();
-  const rawQualityLower = rawQualityTrim.toLowerCase();
-  // Strip only leading "DYED" prefix for matching against Inward Quality
-  const qualityTrim = rawQualityTrim.replace(/^DYED\s+/i, '').trim().toLowerCase();
-
-  const candidates: any[] = [];
-
-  for (const parent of inwardLotsTree) {
-    const parentCustomer = (parent.customer_name || parent.customer?.company_name || parent.customer_code || '').trim().toLowerCase();
-    const children = parent.children && parent.children.length > 0 ? parent.children : [parent];
-
-    for (const child of children) {
-      const childLotId = (child.lot_id || '').trim().toLowerCase();
-      const childLotNum = (child.lot_number || '').trim().toLowerCase();
-      const parentLotId = (parent.lot_id || '').trim().toLowerCase();
-      const parentLotNum = (parent.lot_number || '').trim().toLowerCase();
-
-      const lotMatches =
-        childLotId === lotNumTrim ||
-        childLotNum === lotNumTrim ||
-        parentLotId === lotNumTrim ||
-        parentLotNum === lotNumTrim;
-
-      if (!lotMatches) continue;
-
-      // Check Customer
-      const childCustomer = (child.customer_name || child.customer?.company_name || child.customer_code || parentCustomer).trim().toLowerCase();
-      let customerMatches = true;
-      if (partyTrim && childCustomer) {
-        customerMatches =
-          childCustomer === partyTrim ||
-          childCustomer.includes(partyTrim) ||
-          partyTrim.includes(childCustomer);
-      }
-
-      // Check Quality
-      const childQuality = (child.quality_name || child.quality?.quality_name || child.quality_code || '').trim().toLowerCase();
-      let qualityMatches = true;
-      if (qualityTrim && childQuality) {
-        qualityMatches =
-          childQuality === qualityTrim ||
-          childQuality === rawQualityLower ||
-          childQuality.includes(qualityTrim) ||
-          qualityTrim.includes(childQuality);
-      }
-
-      if (customerMatches && qualityMatches) {
-        candidates.push({
-          child,
-          parent,
-          display: `${child.lot_number || child.lot_id} (${child.quality_name || 'No quality'} - ${child.customer_name || parent.customer_name || 'No customer'})`,
-        });
-      }
-    }
-  }
-
-  if (candidates.length === 1) {
-    return { status: 'MATCHED', lot: candidates[0].child, detail: candidates[0].display };
-  } else if (candidates.length > 1) {
-    return { status: 'AMBIGUOUS', detail: `Multiple matching child lots (${candidates.length}) found for Lot "${row.lotNumber}"` };
-  } else {
-    return { status: 'NOT_FOUND', detail: `Inward child lot not found for Lot "${row.lotNumber}", Customer "${row.partyName || 'N/A'}", Quality "${row.qualityName || 'N/A'}"` };
-  }
 }
 
 function OutwardExcelImportContent() {
@@ -303,9 +239,10 @@ function OutwardExcelImportContent() {
   const [fileName, setFileName] = useState('');
   const [parsedRows, setParsedRows] = useState<ParsedOutwardRow[]>([]);
   const [selectedRowIndices, setSelectedRowIndices] = useState<Set<number>>(new Set());
+  const [confirmedWarningIndices, setConfirmedWarningIndices] = useState<Set<number>>(new Set());
   const [scannedStats, setScannedStats] = useState<{ totalScanned: number; ignoredCount: number; extractedCount: number } | null>(null);
   const [isDragging, setIsDragging] = useState(false);
-  const [filterTab, setFilterTab] = useState<'ALL' | 'VALID' | 'WARNING' | 'ERROR'>('ALL');
+  const [filterTab, setFilterTab] = useState<'ALL' | 'VALID' | 'WARNING' | 'SKIPPED' | 'ERROR'>('ALL');
   const [searchQuery, setSearchQuery] = useState(targetLot);
   const [submitting, setSubmitting] = useState(false);
   const [serverError, setServerError] = useState('');
@@ -351,7 +288,9 @@ function OutwardExcelImportContent() {
       );
 
       const errors = [...r.errors];
-      let status = r.status;
+      const warnings = [...r.warnings];
+      let status: 'VALID' | 'WARNING' | 'SKIPPED' | 'ERROR' = r.status;
+      let isFullyOutwarded = false;
 
       if (match.status === 'NOT_FOUND') {
         errors.push(match.detail || 'Inward Lot not found.');
@@ -359,6 +298,21 @@ function OutwardExcelImportContent() {
       } else if (match.status === 'AMBIGUOUS') {
         errors.push(match.detail || 'Ambiguous inward lot match.');
         status = 'ERROR';
+      } else if (match.status === 'MATCHED' && match.lot) {
+        const lot = match.lot;
+        // Fully outwarded means FULLY_OUTWARDED OR remainingMeters <= 0.001; do not require receivedMeters > 0.
+        isFullyOutwarded = isLotFullyOutwarded(lot);
+
+        if (isFullyOutwarded) {
+          status = 'SKIPPED';
+          // Clear any meter overflow errors since it's being skipped
+          errors.length = 0;
+        } else if (match.qualityDiffers) {
+          status = 'WARNING';
+          warnings.push(
+            `⚠️ Quality differs: Excel Quality "${r.qualityName}" vs Inward Quality "${match.matchedQuality || 'N/A'}". Do you want to outward this lot?`
+          );
+        }
       }
 
       return {
@@ -382,13 +336,17 @@ function OutwardExcelImportContent() {
         matchedLotCode: match.lot?.lot_id,
         matchStatus: match.status,
         matchDetail: match.detail,
+        matchedQualityName: match.matchedQuality,
+        qualityDiffers: match.qualityDiffers,
+        isFullyOutwarded,
         status,
         errors,
-        warnings: r.warnings,
+        warnings,
       };
     });
 
     setParsedRows(enrichedRows);
+    setConfirmedWarningIndices(new Set());
     setScannedStats({
       totalScanned: parseResult.totalScannedRows,
       ignoredCount: parseResult.ignoredRowCount,
@@ -401,6 +359,7 @@ function OutwardExcelImportContent() {
     if (!file) return;
     setFileName(file.name);
     setSelectedRowIndices(new Set());
+    setConfirmedWarningIndices(new Set());
     setServerError('');
     setImportResult(null);
 
@@ -420,6 +379,7 @@ function OutwardExcelImportContent() {
         setServerError(`Failed to parse Excel file: ${err.message}`);
         setParsedRows([]);
         setSelectedRowIndices(new Set());
+        setConfirmedWarningIndices(new Set());
         setScannedStats(null);
       }
     };
@@ -438,6 +398,7 @@ function OutwardExcelImportContent() {
     setFileName('');
     setParsedRows([]);
     setSelectedRowIndices(new Set());
+    setConfirmedWarningIndices(new Set());
     setScannedStats(null);
     setServerError('');
     setImportResult(null);
@@ -448,19 +409,22 @@ function OutwardExcelImportContent() {
   const counts = useMemo(() => {
     let valid = 0;
     let warning = 0;
+    let skipped = 0;
     let error = 0;
     parsedRows.forEach((r) => {
       if (r.status === 'VALID') valid++;
       else if (r.status === 'WARNING') warning++;
+      else if (r.status === 'SKIPPED') skipped++;
       else if (r.status === 'ERROR') error++;
     });
-    return { all: parsedRows.length, valid, warning, error };
+    return { all: parsedRows.length, valid, warning, skipped, error };
   }, [parsedRows]);
 
   const filteredRows = useMemo(() => {
     return parsedRows.filter((r) => {
       if (filterTab === 'VALID' && r.status !== 'VALID') return false;
       if (filterTab === 'WARNING' && r.status !== 'WARNING') return false;
+      if (filterTab === 'SKIPPED' && r.status !== 'SKIPPED') return false;
       if (filterTab === 'ERROR' && r.status !== 'ERROR') return false;
 
       if (searchQuery.trim()) {
@@ -477,17 +441,46 @@ function OutwardExcelImportContent() {
     });
   }, [parsedRows, filterTab, searchQuery]);
 
-  const validRows = useMemo(() => {
-    return parsedRows.filter((r) => r.status !== 'ERROR');
-  }, [parsedRows]);
+  const handleToggleConfirmWarning = (rowIndex: number) => {
+    setConfirmedWarningIndices((prev) => {
+      const next = new Set(prev);
+      if (next.has(rowIndex)) {
+        next.delete(rowIndex);
+      } else {
+        next.add(rowIndex);
+      }
+      return next;
+    });
+  };
+
+  const handleConfirmAllWarnings = () => {
+    const warningIndices = parsedRows
+      .filter((r) => r.status === 'WARNING')
+      .map((r) => r.rowIndex);
+    setConfirmedWarningIndices(new Set(warningIndices));
+  };
+
+  const importableRows = useMemo(() => {
+    return parsedRows.filter(
+      (r) => r.status === 'VALID' || (r.status === 'WARNING' && confirmedWarningIndices.has(r.rowIndex))
+    );
+  }, [parsedRows, confirmedWarningIndices]);
+
+  const unconfirmedWarningCount = useMemo(() => {
+    return parsedRows.filter(
+      (r) => r.status === 'WARNING' && !confirmedWarningIndices.has(r.rowIndex)
+    ).length;
+  }, [parsedRows, confirmedWarningIndices]);
 
   const selectedRows = useMemo(() => {
     return parsedRows.filter((r) => selectedRowIndices.has(r.rowIndex));
   }, [parsedRows, selectedRowIndices]);
 
-  const selectedValidRows = useMemo(() => {
-    return selectedRows.filter((r) => r.status !== 'ERROR');
-  }, [selectedRows]);
+  const selectedImportableRows = useMemo(() => {
+    return selectedRows.filter(
+      (r) => r.status === 'VALID' || (r.status === 'WARNING' && confirmedWarningIndices.has(r.rowIndex))
+    );
+  }, [selectedRows, confirmedWarningIndices]);
 
   const handleToggleSelectRow = (rowIndex: number) => {
     setSelectedRowIndices((prev) => {
@@ -526,18 +519,37 @@ function OutwardExcelImportContent() {
       }
       return prev;
     });
+    setConfirmedWarningIndices((prev) => {
+      if (prev.has(rowIndex)) {
+        const next = new Set(prev);
+        next.delete(rowIndex);
+        return next;
+      }
+      return prev;
+    });
   };
 
   const handleRemoveSelected = () => {
     setParsedRows((prev) => prev.filter((r) => !selectedRowIndices.has(r.rowIndex)));
+    setConfirmedWarningIndices((prev) => {
+      const next = new Set(prev);
+      selectedRowIndices.forEach((idx) => next.delete(idx));
+      return next;
+    });
     setSelectedRowIndices(new Set());
   };
 
   const submitRows = async (rowsToImport: ParsedOutwardRow[]) => {
-    // Strictly exclude any ERROR rows from the import payload
-    const safeRows = rowsToImport.filter((r) => r.status !== 'ERROR');
+    // Strictly exclude any ERROR, SKIPPED, or unconfirmed WARNING rows from the import payload
+    const safeRows = rowsToImport.filter(
+      (r) => r.status === 'VALID' || (r.status === 'WARNING' && confirmedWarningIndices.has(r.rowIndex))
+    );
     if (safeRows.length === 0) {
-      setServerError('No valid rows to import.');
+      if (unconfirmedWarningCount > 0) {
+        setServerError(`Please confirm the ${unconfirmedWarningCount} row(s) with Quality warnings before importing.`);
+      } else {
+        setServerError('No valid rows to import.');
+      }
       return;
     }
 
@@ -562,7 +574,29 @@ function OutwardExcelImportContent() {
       };
 
       const res = await api.post('/outward/import-lots', payload);
-      setImportResult(res.data);
+
+      const clientSkippedLots = parsedRows
+        .filter((r) => r.status === 'SKIPPED')
+        .map((r) => ({
+          lot_number: r.lotNumber,
+          reason: 'Already fully outwarded',
+        }));
+
+      const backendSkipped = res.data?.skippedLots || [];
+      const combinedSkippedLots = [
+        ...backendSkipped,
+        ...clientSkippedLots.filter(
+          (cs) => !backendSkipped.some((bs: any) => String(bs.lot_number).toLowerCase() === String(cs.lot_number).toLowerCase())
+        ),
+      ];
+
+      setImportResult({
+        ...res.data,
+        importedCount: res.data?.importedCount ?? safeRows.length,
+        skippedCount: combinedSkippedLots.length,
+        skippedLots: combinedSkippedLots,
+        errorCount: res.data?.errorCount ?? 0,
+      });
     } catch (err: any) {
       setServerError(err.response?.data?.message || 'Outward import failed on the server.');
     } finally {
@@ -571,11 +605,11 @@ function OutwardExcelImportContent() {
   };
 
   const handleImportValid = () => {
-    submitRows(validRows);
+    submitRows(importableRows);
   };
 
   const handleImportSelected = () => {
-    submitRows(selectedValidRows);
+    submitRows(selectedImportableRows);
   };
 
   return (
@@ -846,40 +880,64 @@ function OutwardExcelImportContent() {
         <>
           {/* Success Notification */}
           {importResult && (
-        <div className="p-6 bg-emerald-50 border border-emerald-300 rounded-xl space-y-4">
-          <div className="flex items-center gap-3">
-            <CheckCircle2 className="w-7 h-7 text-emerald-600 shrink-0" />
-            <div>
-              <h3 className="text-lg font-bold text-emerald-950">Import Successful!</h3>
-              <p className="text-sm text-emerald-800">{importResult.message}</p>
+            <div className="p-6 bg-emerald-50 border border-emerald-300 rounded-xl space-y-4">
+              <div className="flex items-center gap-3">
+                <CheckCircle2 className="w-7 h-7 text-emerald-600 shrink-0" />
+                <div>
+                  <h3 className="text-lg font-bold text-emerald-950">Import Complete</h3>
+                  <p className="text-sm text-emerald-800">{importResult.message}</p>
+                </div>
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 pt-2">
+                <div className="bg-white p-3 rounded-lg border border-emerald-200">
+                  <span className="text-xs uppercase font-bold text-slate-500">Imported</span>
+                  <p className="text-2xl font-bold text-emerald-700 font-mono mt-0.5">{importResult.importedCount ?? 0}</p>
+                </div>
+                <div className="bg-white p-3 rounded-lg border border-purple-200">
+                  <span className="text-xs uppercase font-bold text-slate-500">Skipped</span>
+                  <p className="text-2xl font-bold text-purple-700 font-mono mt-0.5">{importResult.skippedCount ?? 0}</p>
+                </div>
+                <div className="bg-white p-3 rounded-lg border border-slate-200">
+                  <span className="text-xs uppercase font-bold text-slate-500">Errors</span>
+                  <p className="text-2xl font-bold text-slate-700 font-mono mt-0.5">{importResult.errorCount ?? 0}</p>
+                </div>
+                <div className="bg-white p-3 rounded-lg border border-emerald-200">
+                  <span className="text-xs uppercase font-bold text-slate-500">Batch ID</span>
+                  <p className="text-xs font-mono text-slate-700 mt-1 truncate">{importResult.batchId || '—'}</p>
+                </div>
+              </div>
+
+              {/* Skipped Entries List */}
+              {importResult.skippedLots && importResult.skippedLots.length > 0 && (
+                <div className="bg-white p-4 rounded-xl border border-purple-200 space-y-2">
+                  <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700">Skipped Entries</h4>
+                  <ul className="text-xs space-y-1 text-slate-700 font-mono">
+                    {importResult.skippedLots.map((s: any, idx: number) => (
+                      <li key={idx} className="flex items-center gap-2">
+                        <span className="text-purple-600 font-bold">•</span>
+                        <span>Lot <strong>{s.lot_number}</strong> — {s.reason}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              <div className="flex gap-3 pt-2">
+                <button
+                  onClick={handleReset}
+                  className="px-4 py-2 bg-emerald-600 text-white rounded-lg font-medium hover:bg-emerald-700 transition cursor-pointer"
+                >
+                  Import Another File
+                </button>
+                <Link
+                  href="/inward"
+                  className="px-4 py-2 bg-white text-slate-700 border border-slate-300 rounded-lg font-medium hover:bg-slate-50 transition"
+                >
+                  View Inward Lots
+                </Link>
+              </div>
             </div>
-          </div>
-          <div className="grid grid-cols-2 sm:grid-cols-3 gap-4 pt-2">
-            <div className="bg-white p-3 rounded-lg border border-emerald-200">
-              <span className="text-xs uppercase font-bold text-slate-500">Transactions Imported</span>
-              <p className="text-2xl font-bold text-emerald-700 font-mono mt-0.5">{importResult.importedCount}</p>
-            </div>
-            <div className="bg-white p-3 rounded-lg border border-emerald-200 col-span-2">
-              <span className="text-xs uppercase font-bold text-slate-500">Batch ID</span>
-              <p className="text-xs font-mono text-slate-700 mt-1 truncate">{importResult.batchId}</p>
-            </div>
-          </div>
-          <div className="flex gap-3 pt-2">
-            <button
-              onClick={handleReset}
-              className="px-4 py-2 bg-emerald-600 text-white rounded-lg font-medium hover:bg-emerald-700 transition"
-            >
-              Import Another File
-            </button>
-            <Link
-              href="/inward"
-              className="px-4 py-2 bg-white text-slate-700 border border-slate-300 rounded-lg font-medium hover:bg-slate-50 transition"
-            >
-              View Inward Lots
-            </Link>
-          </div>
-        </div>
-      )}
+          )}
 
       {/* Server Error Notification */}
       {serverError && (
@@ -988,6 +1046,17 @@ function OutwardExcelImportContent() {
                   <span>Remove Selected ({selectedRowIndices.size})</span>
                 </button>
               )}
+              {unconfirmedWarningCount > 0 && (
+                <button
+                  type="button"
+                  onClick={handleConfirmAllWarnings}
+                  className="text-xs font-semibold text-amber-900 bg-amber-100 hover:bg-amber-200 border border-amber-300 px-3 py-1.5 rounded-lg transition inline-flex items-center gap-1.5 shadow-2xs cursor-pointer"
+                  title="Confirm all quality differences"
+                >
+                  <Check className="w-3.5 h-3.5 text-amber-700" />
+                  <span>Confirm All Warnings ({unconfirmedWarningCount})</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={handleReset}
@@ -1023,6 +1092,16 @@ function OutwardExcelImportContent() {
                   }`}
                 >
                   Notice ({counts.warning})
+                </button>
+              )}
+              {counts.skipped > 0 && (
+                <button
+                  onClick={() => setFilterTab('SKIPPED')}
+                  className={`px-3 py-1 rounded-md transition ${
+                    filterTab === 'SKIPPED' ? 'bg-purple-600 text-white shadow-xs' : 'text-purple-700 hover:bg-purple-100/60'
+                  }`}
+                >
+                  Skipped ({counts.skipped})
                 </button>
               )}
               {counts.error > 0 && (
@@ -1104,6 +1183,8 @@ function OutwardExcelImportContent() {
                       className={
                         row.status === 'ERROR'
                           ? 'bg-red-50/50 hover:bg-red-50'
+                          : row.status === 'SKIPPED'
+                          ? 'bg-purple-50/30 hover:bg-purple-50/60'
                           : row.status === 'WARNING'
                           ? 'bg-amber-50/40 hover:bg-amber-50/70'
                           : 'hover:bg-slate-50'
@@ -1125,8 +1206,19 @@ function OutwardExcelImportContent() {
                           </span>
                         )}
                         {row.status === 'WARNING' && (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 text-amber-800 border border-amber-200">
-                            <AlertTriangle className="w-3 h-3" /> Notice
+                          confirmedWarningIndices.has(row.rowIndex) ? (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200" title="Quality mismatch confirmed">
+                              <Check className="w-3 h-3 text-emerald-600" /> Notice (Confirmed)
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 text-amber-800 border border-amber-200" title="Requires user confirmation">
+                              <AlertTriangle className="w-3 h-3 text-amber-600" /> Notice
+                            </span>
+                          )
+                        )}
+                        {row.status === 'SKIPPED' && (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-purple-100 text-purple-800 border border-purple-200">
+                            Skipped
                           </span>
                         )}
                         {row.status === 'ERROR' && (
@@ -1195,21 +1287,43 @@ function OutwardExcelImportContent() {
                         )}
                       </td>
                       <td className="px-3 py-2 text-xs">
-                        {row.errors.length > 0 && (
+                        {row.status === 'SKIPPED' && (
+                          <span className="text-purple-700 font-medium">
+                            Already fully outwarded
+                          </span>
+                        )}
+                        {row.status !== 'SKIPPED' && row.errors.length > 0 && (
                           <ul className="text-red-700 list-disc list-inside space-y-0.5">
                             {row.errors.map((e, i) => (
                               <li key={i}>{e}</li>
                             ))}
                           </ul>
                         )}
-                        {row.warnings.length > 0 && (
-                          <ul className="text-amber-800 list-disc list-inside space-y-0.5">
-                            {row.warnings.map((w, i) => (
-                              <li key={i}>{w}</li>
-                            ))}
-                          </ul>
+                        {row.status !== 'SKIPPED' && row.warnings.length > 0 && (
+                          <div className="space-y-1.5">
+                            <ul className="text-amber-800 list-disc list-inside space-y-0.5">
+                              {row.warnings.map((w, i) => (
+                                <li key={i}>{w}</li>
+                              ))}
+                            </ul>
+                            {row.qualityDiffers && (
+                              <label className="inline-flex items-center gap-1.5 px-2 py-1 bg-amber-100/80 hover:bg-amber-200/80 border border-amber-300 rounded cursor-pointer text-[11px] font-semibold text-amber-900 transition select-none">
+                                <input
+                                  type="checkbox"
+                                  checked={confirmedWarningIndices.has(row.rowIndex)}
+                                  onChange={() => handleToggleConfirmWarning(row.rowIndex)}
+                                  className="rounded border-amber-400 text-amber-600 focus:ring-amber-500 cursor-pointer"
+                                />
+                                <span>
+                                  {confirmedWarningIndices.has(row.rowIndex)
+                                    ? '✓ Confirmed: Outward anyway'
+                                    : 'Confirm & allow outward for this lot'}
+                                </span>
+                              </label>
+                            )}
+                          </div>
                         )}
-                        {row.errors.length === 0 && row.warnings.length === 0 && (
+                        {row.status !== 'SKIPPED' && row.errors.length === 0 && row.warnings.length === 0 && (
                           <span className="text-emerald-700">Ready to outward</span>
                         )}
                       </td>
@@ -1233,25 +1347,39 @@ function OutwardExcelImportContent() {
           {/* Action Bar */}
           <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 pt-4 border-t border-slate-200">
             <div className="text-xs text-slate-500 space-y-1">
-              {counts.error > 0 ? (
+              {counts.error > 0 && (
                 <span className="text-amber-700 font-medium flex items-center gap-1.5">
                   <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
                   <span>
-                    <strong className="font-semibold text-red-600">{counts.error} row(s)</strong> contain errors. You can import the valid rows or select specific rows.
+                    <strong className="font-semibold text-red-600">{counts.error} row(s)</strong> contain errors. Valid rows can still be imported.
                   </span>
                 </span>
-              ) : (
+              )}
+              {counts.skipped > 0 && (
+                <span className="text-purple-700 font-medium flex items-center gap-1.5">
+                  <span>{counts.skipped} lot(s) are already fully outwarded and will be skipped.</span>
+                </span>
+              )}
+              {unconfirmedWarningCount > 0 && (
+                <span className="text-amber-700 font-medium flex items-center gap-1.5">
+                  <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+                  <span>
+                    <strong className="font-semibold text-amber-800">{unconfirmedWarningCount} row(s)</strong> have Quality differences requiring confirmation before importing.
+                  </span>
+                </span>
+              )}
+              {counts.error === 0 && unconfirmedWarningCount === 0 && (
                 <span className="text-emerald-700 font-medium flex items-center gap-1.5">
                   <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                  All {counts.valid + counts.warning} row(s) are valid for transactional outward import.
+                  {importableRows.length} row(s) ready for outward import.
                 </span>
               )}
               {selectedRowIndices.size > 0 && (
                 <div className="text-slate-500">
                   <strong className="font-semibold text-slate-700">{selectedRowIndices.size}</strong> row(s) selected
-                  {selectedRows.length !== selectedValidRows.length && (
+                  {selectedRows.length !== selectedImportableRows.length && (
                     <span className="text-amber-600 ml-1 font-medium">
-                      ({selectedValidRows.length} valid, {selectedRows.length - selectedValidRows.length} with errors excluded)
+                      ({selectedImportableRows.length} importable, {selectedRows.length - selectedImportableRows.length} excluded)
                     </span>
                   )}
                 </div>
@@ -1263,16 +1391,16 @@ function OutwardExcelImportContent() {
                 <button
                   type="button"
                   onClick={handleImportSelected}
-                  disabled={selectedValidRows.length === 0 || submitting}
+                  disabled={selectedImportableRows.length === 0 || submitting}
                   className={`px-4 py-2 rounded-lg font-bold text-xs transition flex items-center gap-1.5 shadow-xs ${
-                    selectedValidRows.length === 0 || submitting
+                    selectedImportableRows.length === 0 || submitting
                       ? 'bg-slate-200 text-slate-400 cursor-not-allowed'
                       : 'bg-blue-600 text-white hover:bg-blue-700 cursor-pointer'
                   }`}
                   title={
-                    selectedValidRows.length === 0
-                      ? 'No valid rows selected'
-                      : `Import ${selectedValidRows.length} selected valid row(s)`
+                    selectedImportableRows.length === 0
+                      ? 'No valid/confirmed rows selected'
+                      : `Import ${selectedImportableRows.length} selected valid row(s)`
                   }
                 >
                   {submitting ? (
@@ -1283,7 +1411,7 @@ function OutwardExcelImportContent() {
                   ) : (
                     <>
                       <Check className="w-3.5 h-3.5" />
-                      <span>Import Selected ({selectedValidRows.length})</span>
+                      <span>Import Selected ({selectedImportableRows.length})</span>
                     </>
                   )}
                 </button>
@@ -1292,12 +1420,17 @@ function OutwardExcelImportContent() {
               <button
                 type="button"
                 onClick={handleImportValid}
-                disabled={validRows.length === 0 || submitting}
+                disabled={importableRows.length === 0 || submitting}
                 className={`px-5 py-2 rounded-lg font-bold text-xs transition flex items-center gap-1.5 shadow-xs ${
-                  validRows.length === 0 || submitting
+                  importableRows.length === 0 || submitting
                     ? 'bg-slate-200 text-slate-400 cursor-not-allowed'
                     : 'bg-emerald-600 text-white hover:bg-emerald-700 cursor-pointer'
                 }`}
+                title={
+                  unconfirmedWarningCount > 0 && importableRows.length === 0
+                    ? 'Please confirm quality warnings above before importing'
+                    : `Import ${importableRows.length} valid row(s)`
+                }
               >
                 {submitting ? (
                   <>
@@ -1307,7 +1440,7 @@ function OutwardExcelImportContent() {
                 ) : (
                   <>
                     <Check className="w-3.5 h-3.5" />
-                    <span>Import Valid ({validRows.length})</span>
+                    <span>Import Valid ({importableRows.length})</span>
                   </>
                 )}
               </button>

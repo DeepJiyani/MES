@@ -1103,6 +1103,7 @@ export class InwardService implements OnModuleInit {
         quality_code: mastersSchema.qualities.quality_code,
         color_name: mastersSchema.colors.color_name,
         color_code: mastersSchema.colors.color_code,
+        total_outward_meters: sql<string>`COALESCE((SELECT SUM(outward_meters) FROM lot_outward_transactions WHERE lot_id = ${inwardSchema.inward_lots.id}), 0)::text`,
       })
       .from(inwardSchema.inward_lots)
       .leftJoin(mastersSchema.qualities, eq(inwardSchema.inward_lots.quality_id, mastersSchema.qualities.id))
@@ -1113,7 +1114,17 @@ export class InwardService implements OnModuleInit {
     for (const c of allChildren) {
       if (c.parent_lot_id) {
         const arr = childrenByParent.get(c.parent_lot_id) || [];
-        arr.push(c);
+        const childReceivedM = c.total_received_meters ? parseFloat(c.total_received_meters) : 0;
+        const childOutwardM = c.total_outward_meters ? parseFloat(c.total_outward_meters) : 0;
+        const childRemM = Math.max(0, childReceivedM - childOutwardM);
+        const isChildFullyOutwarded = c.outward_status === 'FULLY_OUTWARDED' || childRemM <= 0.001;
+
+        arr.push({
+          ...c,
+          outwarded_meters: childOutwardM.toFixed(3),
+          remaining_outward_meters: childRemM.toFixed(3),
+          is_fully_outwarded: isChildFullyOutwarded,
+        });
         childrenByParent.set(c.parent_lot_id, arr);
       }
     }

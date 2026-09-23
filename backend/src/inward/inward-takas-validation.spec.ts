@@ -246,7 +246,8 @@ describe('Inward Received Takas Validation — Focused Test Matrix', () => {
             insertedRows = [];
             const result = await service.createMultipleLots(payload as any, 'user-uuid');
             expect(result).toBeDefined();
-            const childLotInsert = insertedRows.find((r) => r.lot_id === 'LOT-20260922-0001' && r.parent_lot_id);
+            const childLotInsert = insertedRows.find((r) => r.parent_lot_id && r.lot_id?.startsWith('LOT-'));
+            expect(childLotInsert).toBeDefined();
             expect(childLotInsert.received_takas).toBe(tc.expectedTakas);
             const pieces = insertedRows.filter((r) => r.barcode);
             expect(pieces).toHaveLength(tc.expectedPieces!);
@@ -285,7 +286,8 @@ describe('Inward Received Takas Validation — Focused Test Matrix', () => {
             insertedRows = [];
             const result = await service.importExcelLots(payload as any, 'user-uuid');
             expect(result).toBeDefined();
-            const childLotInsert = insertedRows.find((r) => r.lot_id === 'LOT-20260922-0001' && r.parent_lot_id);
+            const childLotInsert = insertedRows.find((r) => r.parent_lot_id && r.lot_id?.startsWith('LOT-'));
+            expect(childLotInsert).toBeDefined();
             expect(childLotInsert.received_takas).toBe(tc.expectedTakas);
             const pieces = insertedRows.filter((r) => r.barcode);
             expect(pieces).toHaveLength(tc.expectedPieces!);

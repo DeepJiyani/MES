@@ -958,7 +958,7 @@ describe('OutwardService', () => {
           from: jest.fn().mockReturnValue({
             where: jest.fn().mockReturnValue({
               for: jest.fn().mockResolvedValue([
-                { id: 'lot-dyed-1', lot_id: 'LOT-D1', parent_lot_id: 'p-1', quality_id: 'q-1' },
+                { id: 'lot-dyed-1', lot_id: 'LOT-D1', parent_lot_id: 'p-1', quality_id: 'q-1', total_received_meters: '1000.000' },
               ]),
             }),
           }),
@@ -1007,6 +1007,189 @@ describe('OutwardService', () => {
           }),
         }),
       );
+    });
+
+    it('should skip lots that are already FULLY_OUTWARDED without throwing error', async () => {
+      mockDb.select
+        .mockReturnValueOnce({
+          from: jest.fn().mockReturnValue({
+            where: jest.fn().mockReturnValue({
+              for: jest.fn().mockResolvedValue([
+                {
+                  id: 'lot-full-1',
+                  lot_id: 'LOT-FULL-1',
+                  lot_number: '10030',
+                  parent_lot_id: 'p-1',
+                  outward_status: 'FULLY_OUTWARDED',
+                  total_received_meters: '1535.000',
+                },
+              ]),
+            }),
+          }),
+        })
+        .mockReturnValueOnce({
+          from: jest.fn().mockReturnValue({
+            where: jest.fn().mockResolvedValue([{ total_takas: 10, total_meters: '1535.000' }]),
+          }),
+        });
+
+      const res = await service.importOutwardLots({
+        rows: [{
+          lot_number: '10030',
+          party_name: 'Customer A',
+          outward_meters: '500.000',
+        }],
+      }, 'user-1');
+
+      expect(res.importedCount).toBe(0);
+      expect(res.skippedCount).toBe(1);
+      expect(res.skippedLots).toEqual([
+        { lot_number: '10030', reason: 'Already fully outwarded' },
+      ]);
+      expect(res.errorCount).toBe(0);
+      // Ensure no transaction was inserted
+      expect(mockDb.insert).not.toHaveBeenCalled();
+    });
+
+    it('should skip lots where remainingMeters <= 0.001 even if outward_status is not yet FULLY_OUTWARDED', async () => {
+      mockDb.select
+        .mockReturnValueOnce({
+          from: jest.fn().mockReturnValue({
+            where: jest.fn().mockReturnValue({
+              for: jest.fn().mockResolvedValue([
+                {
+                  id: 'lot-rem-0',
+                  lot_id: 'LOT-REM-0',
+                  lot_number: '10031',
+                  parent_lot_id: 'p-1',
+                  outward_status: 'PARTIALLY_OUTWARDED',
+                  total_received_meters: '1000.000',
+                },
+              ]),
+            }),
+          }),
+        })
+        .mockReturnValueOnce({
+          from: jest.fn().mockReturnValue({
+            where: jest.fn().mockResolvedValue([{ total_takas: 5, total_meters: '1000.000' }]),
+          }),
+        });
+
+      const res = await service.importOutwardLots({
+        rows: [{
+          lot_number: '10031',
+          party_name: 'Customer B',
+          outward_meters: '200.000',
+        }],
+      }, 'user-1');
+
+      expect(res.importedCount).toBe(0);
+      expect(res.skippedCount).toBe(1);
+      expect(res.skippedLots[0]).toEqual({ lot_number: '10031', reason: 'Already fully outwarded' });
+    });
+
+    it('should match inward lot by Lot No + Customer when Quality differs', async () => {
+      mockDb.select
+        .mockReturnValueOnce({
+          from: jest.fn().mockReturnValue({
+            where: jest.fn().mockReturnValue({
+              for: jest.fn().mockResolvedValue([
+                {
+                  id: 'lot-diff-qual',
+                  lot_id: '8991',
+                  lot_number: '8991',
+                  parent_lot_id: 'p-1',
+                  quality_id: 'q-twill',
+                  total_received_meters: '1000.000',
+                },
+              ]),
+            }),
+          }),
+        })
+        .mockReturnValueOnce({
+          from: jest.fn().mockReturnValue({
+            where: jest.fn().mockResolvedValue([{ total_takas: 0, total_meters: '0' }]),
+          }),
+        });
+
+      mockDb.insert
+        .mockReturnValueOnce({
+          values: jest.fn().mockReturnValue({
+            returning: jest.fn().mockResolvedValue([{ id: 'tx-diff', outward_meters: '300.000' }]),
+          }),
+        })
+        .mockReturnValueOnce({ values: jest.fn().mockResolvedValue([{ id: 'mov-diff' }]) });
+
+      mockDb.update.mockReturnValue({
+        set: jest.fn().mockReturnValue({
+          where: jest.fn().mockResolvedValue([]),
+        }),
+      });
+
+      const res = await service.importOutwardLots({
+        rows: [{
+          lot_number: '8991',
+          party_name: 'A TEX',
+          quality_name: 'DYED TWILL BLOOMING',
+          outward_meters: '300.000',
+          balance_meters: '700',
+        }],
+      }, 'user-1');
+
+      expect(res.importedCount).toBe(1);
+      expect(res.skippedCount).toBe(0);
+    });
+
+    it('should disambiguate multiple lots for same Lot+Customer using quality', async () => {
+      mockDb.select
+        .mockReturnValueOnce({
+          from: jest.fn().mockReturnValue({
+            where: jest.fn().mockReturnValue({
+              for: jest.fn().mockResolvedValue([
+                { id: 'child-1', lot_id: '9999', lot_number: '9999', quality_id: 'q-cotton', total_received_meters: '500.000' },
+                { id: 'child-2', lot_id: '9999', lot_number: '9999', quality_id: 'q-silk', total_received_meters: '500.000' },
+              ]),
+            }),
+          }),
+        })
+        .mockReturnValueOnce({
+          from: jest.fn().mockReturnValue({
+            where: jest.fn().mockResolvedValue([
+              { id: 'q-cotton', quality_name: 'COTTON VOIL', quality_code: 'CV' },
+              { id: 'q-silk', quality_name: 'PURE SILK', quality_code: 'PS' },
+            ]),
+          }),
+        })
+        .mockReturnValueOnce({
+          from: jest.fn().mockReturnValue({
+            where: jest.fn().mockResolvedValue([{ total_takas: 0, total_meters: '0' }]),
+          }),
+        });
+
+      mockDb.insert
+        .mockReturnValueOnce({
+          values: jest.fn().mockReturnValue({
+            returning: jest.fn().mockResolvedValue([{ id: 'tx-cotton', outward_meters: '200.000' }]),
+          }),
+        })
+        .mockReturnValueOnce({ values: jest.fn().mockResolvedValue([{ id: 'mov-cotton' }]) });
+
+      mockDb.update.mockReturnValue({
+        set: jest.fn().mockReturnValue({
+          where: jest.fn().mockResolvedValue([]),
+        }),
+      });
+
+      const res = await service.importOutwardLots({
+        rows: [{
+          lot_number: '9999',
+          party_name: 'Party XYZ',
+          quality_name: 'DYED COTTON VOIL',
+          outward_meters: '200.000',
+        }],
+      }, 'user-1');
+
+      expect(res.importedCount).toBe(1);
     });
   });
 });

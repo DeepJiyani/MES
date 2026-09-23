@@ -1,7 +1,7 @@
 import { Injectable, Inject, NotFoundException, BadRequestException, UnprocessableEntityException, ConflictException } from '@nestjs/common';
 import { DRIZZLE } from '../drizzle/drizzle.module';
 import { PostgresJsDatabase } from 'drizzle-orm/postgres-js';
-import { eq, and, or, sql, asc } from 'drizzle-orm';
+import { eq, and, or, sql, asc, inArray } from 'drizzle-orm';
 import { randomUUID } from 'crypto';
 import { AuditService } from '../audit/audit.service';
 import { PlanningGateway } from '../notifications/planning.gateway';
@@ -92,6 +92,7 @@ export class OutwardService {
     // 2. Transaction execution
     return await this.db.transaction(async (tx) => {
       const results: any[] = [];
+      const skippedLots: any[] = [];
 
       for (let i = 0; i < dto.rows.length; i++) {
         const row = dto.rows[i];
@@ -112,7 +113,7 @@ export class OutwardService {
           : null;
         const billNumber = (row.bill_number || row.challan_number || '').trim() || null;
 
-        // Build lot matching conditions
+        // Build lot matching conditions (Primary match: Lot No. + Customer)
         const conditions: any[] = [
           sql`${inwardSchema.inward_lots.parent_lot_id} IS NOT NULL`,
           or(
@@ -142,15 +143,6 @@ export class OutwardService {
           );
         }
 
-        if (qualityTrim) {
-          const matchQuality = qualityTrim.replace(/^DYED\s+/i, '').trim();
-          conditions.push(
-            sql`${inwardSchema.inward_lots.quality_id} IN (
-              SELECT id FROM qualities WHERE LOWER(TRIM(quality_name)) = LOWER(${matchQuality}) OR LOWER(TRIM(quality_code)) = LOWER(${matchQuality}) OR LOWER(TRIM(quality_name)) = LOWER(${qualityTrim}) OR LOWER(TRIM(quality_code)) = LOWER(${qualityTrim})
-            )`
-          );
-        }
-
         // Lock child lot record
         let lotRows: any[];
         try {
@@ -170,9 +162,45 @@ export class OutwardService {
           const details = [
             `Lot "${lotNumTrim}"`,
             partyTrim ? `Customer "${partyTrim}"` : null,
-            qualityTrim ? `Quality "${qualityTrim}"` : null,
           ].filter(Boolean).join(', ');
           throw new NotFoundException(`Row #${rowNum}: Inward child lot not found matching ${details}.`);
+        }
+
+        // Secondary check: If multiple child lots match Lot No. + Customer, disambiguate using quality
+        if (lotRows.length > 1 && qualityTrim) {
+          const qualityIds = lotRows.map((l) => l.quality_id).filter(Boolean);
+          if (qualityIds.length > 0) {
+            const qualities = await tx
+              .select({
+                id: mastersSchema.qualities.id,
+                name: mastersSchema.qualities.quality_name,
+                code: mastersSchema.qualities.quality_code,
+              })
+              .from(mastersSchema.qualities)
+              .where(inArray(mastersSchema.qualities.id, qualityIds));
+            const qualMap = new Map(qualities.map((q) => [q.id, q]));
+
+            const norm = (s: string) =>
+              s.toLowerCase().replace(/^dyed\s+/i, '').replace(/\s+/g, ' ').trim();
+            const targetQ = norm(qualityTrim);
+
+            const matches = lotRows.filter((l) => {
+              const q = qualMap.get(l.quality_id);
+              if (!q) return false;
+              const qName = norm(q.name || (q as any).quality_name || '');
+              const qCode = norm(q.code || (q as any).quality_code || '');
+              return (
+                qName === targetQ ||
+                qCode === targetQ ||
+                qName.includes(targetQ) ||
+                targetQ.includes(qName)
+              );
+            });
+
+            if (matches.length === 1) {
+              lotRows = matches;
+            }
+          }
         }
 
         if (lotRows.length > 1) {
@@ -203,6 +231,17 @@ export class OutwardService {
 
         const remainingTakas = Math.max(0, receivedTakas - currentOutwardTakas);
         const remainingMeters = Math.max(0, receivedMeters - currentOutwardMeters);
+
+        // Check if lot is already fully outwarded:
+        // Fully outwarded means FULLY_OUTWARDED OR remainingMeters <= 0.001; do not require receivedMeters > 0.
+        const isAlreadyFullyOutwarded = lot.outward_status === 'FULLY_OUTWARDED' || remainingMeters <= 0.001;
+        if (isAlreadyFullyOutwarded) {
+          skippedLots.push({
+            lot_number: lot.lot_number || lot.lot_id,
+            reason: 'Already fully outwarded',
+          });
+          continue;
+        }
 
         // Validations for manual outward flow: meters cannot exceed remaining
         if (row.balance_meters === undefined && meters > remainingMeters + 0.001) {
@@ -307,8 +346,11 @@ export class OutwardService {
 
       return {
         success: true,
-        message: `Successfully imported ${results.length} outward transaction(s).`,
+        message: `Successfully imported ${results.length} outward transaction(s).${skippedLots.length > 0 ? ` (${skippedLots.length} lot(s) skipped — already fully outwarded)` : ''}`,
         importedCount: results.length,
+        skippedCount: skippedLots.length,
+        skippedLots,
+        errorCount: 0,
         batchId,
         transactions: results,
       };
