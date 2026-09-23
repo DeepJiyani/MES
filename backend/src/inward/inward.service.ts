@@ -903,23 +903,18 @@ export class InwardService implements OnModuleInit {
       }
     }
 
-    // 2. Group rows by Challan Number (each unique Challan Number creates a separate Inward Lot entry)
-    const groups = new Map<string, { challan_number: string | null; customer_id: string; weaver_id: string | null; rows: ImportedLotRowDto[] }>();
+    // 2. Each valid Excel row represents ONE independent inward lot (no grouping by Challan Number)
+    const groups: Array<{ challan_number: string | null; customer_id: string; weaver_id: string | null; rows: ImportedLotRowDto[] }> = [];
 
     for (let i = 0; i < rowsToImport.length; i++) {
       const row = rowsToImport[i];
       const challanTrim = (row.challan_number || '').trim();
-      // Group strictly by Challan Number (case-insensitive). If challan is empty/missing, assign unique fallback key per row.
-      const groupKey = challanTrim ? challanTrim.toLowerCase() : `__NO_CHALLAN__ROW_${i}`;
-      if (!groups.has(groupKey)) {
-        groups.set(groupKey, {
-          challan_number: challanTrim || null,
-          customer_id: row.customer_id,
-          weaver_id: row.weaver_id || null,
-          rows: [],
-        });
-      }
-      groups.get(groupKey)!.rows.push(row);
+      groups.push({
+        challan_number: challanTrim || null,
+        customer_id: row.customer_id,
+        weaver_id: row.weaver_id || null,
+        rows: [row],
+      });
     }
 
     // 5. Execute single all-or-nothing database transaction
@@ -928,7 +923,7 @@ export class InwardService implements OnModuleInit {
       let totalCreatedLots = 0;
       let totalCreatedPieces = 0;
 
-      for (const [, group] of groups.entries()) {
+      for (const group of groups) {
         // Group totals
         let sumTakas = 0;
         let hasAnyTakas = false;

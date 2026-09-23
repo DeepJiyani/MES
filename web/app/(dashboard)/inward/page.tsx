@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 "use client";
 
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useMemo } from 'react';
 import { api } from '@/lib/api';
 import Link from 'next/link';
 import { useAuth } from '@/lib/auth/AuthContext';
@@ -16,6 +16,9 @@ export default function InwardPage() {
   const [totalPages, setTotalPages] = useState(1);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(25);
+
+  // Sorting State
+  const [sortOrder, setSortOrder] = useState<'recent' | 'oldest'>('recent');
 
   // Filter States
   const [statusFilter, setStatusFilter] = useState('ALL');
@@ -88,9 +91,40 @@ export default function InwardPage() {
     fetchItems();
   }, [page, pageSize, debouncedSearch, statusFilter, outwardStatusFilter, debouncedCustomer, debouncedWeaver, debouncedQuality]);
 
+  // Helper to format date as DD/MM/YYYY
+  const formatDate = (dateVal: string | Date | null | undefined) => {
+    if (!dateVal) return '—';
+    if (typeof dateVal === 'string') {
+      const match = dateVal.match(/^(\d{4})-(\d{2})-(\d{2})/);
+      if (match) {
+        return `${match[3]}/${match[2]}/${match[1]}`;
+      }
+    }
+    try {
+      const d = new Date(dateVal);
+      if (isNaN(d.getTime())) return String(dateVal);
+      const day = String(d.getDate()).padStart(2, '0');
+      const month = String(d.getMonth() + 1).padStart(2, '0');
+      const year = d.getFullYear();
+      return `${day}/${month}/${year}`;
+    } catch {
+      return String(dateVal);
+    }
+  };
+
+  // Sort by actual import / creation date from backend data
+  const sortedData = useMemo(() => {
+    return [...data].sort((a, b) => {
+      const timeA = new Date(a.created_at || a.inward_date || 0).getTime();
+      const timeB = new Date(b.created_at || b.inward_date || 0).getTime();
+      return sortOrder === 'oldest' ? timeA - timeB : timeB - timeA;
+    });
+  }, [data, sortOrder]);
+
   const hasActiveFilters =
     statusFilter !== 'ALL' ||
     outwardStatusFilter !== 'ALL' ||
+    sortOrder !== 'recent' ||
     customerSearch.trim().length > 0 ||
     weaverSearch.trim().length > 0 ||
     qualitySearch.trim().length > 0 ||
@@ -99,6 +133,7 @@ export default function InwardPage() {
   const handleClearFilters = () => {
     setStatusFilter('ALL');
     setOutwardStatusFilter('ALL');
+    setSortOrder('recent');
     setCustomerSearch('');
     setWeaverSearch('');
     setQualitySearch('');
@@ -196,6 +231,17 @@ export default function InwardPage() {
                 <option value="AVAILABLE">AVAILABLE</option>
                 <option value="PARTIALLY_OUTWARDED">PARTIALLY_OUTWARDED</option>
                 <option value="FULLY_OUTWARDED">FULLY_OUTWARDED</option>
+              </select>
+            </div>
+            <div className="flex items-center gap-1.5 pl-2 border-l border-slate-300">
+              <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Sort:</span>
+              <select
+                value={sortOrder}
+                onChange={(e) => setSortOrder(e.target.value as 'recent' | 'oldest')}
+                className="bg-white border border-slate-300 text-slate-800 text-xs rounded-lg px-2.5 py-1 focus:ring-2 focus:ring-blue-500 focus:border-blue-500 font-medium cursor-pointer"
+              >
+                <option value="recent">Most Recent First</option>
+                <option value="oldest">Oldest First</option>
               </select>
             </div>
           </div>
@@ -310,6 +356,7 @@ export default function InwardPage() {
           <thead className="bg-slate-100">
             <tr>
               <th className="px-5 py-3 text-left text-xs font-semibold text-slate-700 uppercase tracking-wider">Lot ID</th>
+              <th className="px-5 py-3 text-left text-xs font-semibold text-slate-700 uppercase tracking-wider">Import Date</th>
               <th className="px-5 py-3 text-left text-xs font-semibold text-slate-700 uppercase tracking-wider">Challan Number</th>
               <th className="px-5 py-3 text-left text-xs font-semibold text-slate-700 uppercase tracking-wider">Customer</th>
               <th className="px-5 py-3 text-left text-xs font-semibold text-slate-700 uppercase tracking-wider">Weaver</th>
@@ -328,6 +375,7 @@ export default function InwardPage() {
                 <tr key={i} className="animate-pulse">
                   <td className="px-5 py-4"><div className="h-5 bg-slate-200 rounded w-28"></div></td>
                   <td className="px-5 py-4"><div className="h-5 bg-slate-200 rounded w-24"></div></td>
+                  <td className="px-5 py-4"><div className="h-5 bg-slate-200 rounded w-24"></div></td>
                   <td className="px-5 py-4"><div className="h-5 bg-slate-200 rounded w-32"></div></td>
                   <td className="px-5 py-4"><div className="h-5 bg-slate-200 rounded w-28"></div></td>
                   <td className="px-5 py-4"><div className="h-5 bg-slate-200 rounded w-32"></div></td>
@@ -341,7 +389,7 @@ export default function InwardPage() {
               ))
             ) : data.length === 0 ? (
               <tr>
-                <td colSpan={11} className="px-6 py-12 text-center text-slate-500">
+                <td colSpan={12} className="px-6 py-12 text-center text-slate-500">
                   <div className="text-base font-semibold text-slate-700 mb-1">No inward lots match the selected filters.</div>
                   <p className="text-xs text-slate-400 mb-3">Try adjusting or clearing your active search and filters.</p>
                   {hasActiveFilters && (
@@ -355,7 +403,7 @@ export default function InwardPage() {
                 </td>
               </tr>
             ) : (
-              data.map((item: any) => {
+              sortedData.map((item: any) => {
                 const isFullyOutwarded = item.outward_status === 'FULLY_OUTWARDED';
                 return (
                   <tr
@@ -376,6 +424,11 @@ export default function InwardPage() {
                           {item.quality_lots_count} Quality Lots
                         </div>
                       )}
+                    </td>
+
+                    {/* Import Date */}
+                    <td className="px-5 py-4 whitespace-nowrap text-sm font-medium text-slate-700">
+                      {formatDate(item.created_at || item.inward_date)}
                     </td>
 
                     {/* Challan Number */}

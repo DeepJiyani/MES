@@ -4,7 +4,7 @@ import { InwardService } from './inward.service';
 describe('Inward Excel Import — Skip Existing Lot IDs', () => {
   let service: InwardService;
   let mockDb: any;
-  let existingLotsInDb: Array<{ lot_id: string; lot_number: string }>;
+  let existingLotsInDb: Array<{ customer_id?: string; lot_id: string; lot_number: string; challan_number?: string | null }>;
   let insertedRows: any[];
 
   let mockTxExistingLots: any[] = [];
@@ -65,6 +65,7 @@ describe('Inward Excel Import — Skip Existing Lot IDs', () => {
             return Promise.resolve([
               { id: 'cust-1', company_name: 'Customer 1' },
               { id: 'cust-2', company_name: 'Customer 2' },
+              { id: 'cust-3', company_name: 'Customer 3' },
               { id: 'qual-1', quality_name: 'Quality 1', customer_scope: 'GLOBAL', is_active: true },
             ]);
           }),
@@ -571,6 +572,113 @@ describe('Inward Excel Import — Skip Existing Lot IDs', () => {
         expect(result.skippedCount).toBe(1);
         expect(result.skippedEntries).toEqual([
           { lot_id: '5060', reason: 'Already exists' },
+        ]);
+      });
+
+      it('One Excel row = one lot: 4 valid rows with the same Challan Number but different lot/customer combinations create 4 independent inward lot records', async () => {
+        existingLotsInDb = [];
+
+        // Example from spec:
+        // Row 1 → Lot 9701 → Challan 119 → Customer A (cust-1)
+        // Row 2 → Lot 8837 → Challan 119 → Customer B (cust-2)
+        // Row 3 → Lot 9549 → Challan 119 → Customer A (cust-1)
+        // Row 4 → Lot 7948 → Challan 119 → Customer C (cust-3)
+        const payload = {
+          lots: [
+            {
+              customer_id: 'cust-1',
+              quality_id: 'qual-1',
+              lot_number: '9701',
+              challan_number: '119',
+              total_received_meters: '100.000',
+              received_takas: 2,
+            },
+            {
+              customer_id: 'cust-2',
+              quality_id: 'qual-1',
+              lot_number: '8837',
+              challan_number: '119',
+              total_received_meters: '200.000',
+              received_takas: 3,
+            },
+            {
+              customer_id: 'cust-1',
+              quality_id: 'qual-1',
+              lot_number: '9549',
+              challan_number: '119',
+              total_received_meters: '300.000',
+              received_takas: 4,
+            },
+            {
+              customer_id: 'cust-3',
+              quality_id: 'qual-1',
+              lot_number: '7948',
+              challan_number: '119',
+              total_received_meters: '400.000',
+              received_takas: 5,
+            },
+          ],
+        };
+
+        const result = await service.importExcelLots(payload as any, 'user-uuid');
+
+        expect(result.success).toBe(true);
+        expect(result.importedLotsCount).toBe(4);
+        expect(result.receiptsCount).toBe(4);
+        expect(result.skippedCount).toBe(0);
+        expect(result.parentReceipts).toHaveLength(4);
+
+        // Verify 4 independent child lot records created
+        const childLots = insertedRows.filter((r) => r.parent_lot_id);
+        expect(childLots).toHaveLength(4);
+        expect(childLots.map((c) => ({ lot: c.lot_number, cust: c.customer_id, challan: c.challan_number }))).toEqual([
+          { lot: '9701', cust: 'cust-1', challan: '119' },
+          { lot: '8837', cust: 'cust-2', challan: '119' },
+          { lot: '9549', cust: 'cust-1', challan: '119' },
+          { lot: '7948', cust: 'cust-3', challan: '119' },
+        ]);
+
+        // Verify 4 independent parent receipt records created, each matching its row's customer and lot
+        const parentLots = insertedRows.filter((r) => r.parent_lot_id === null && r.lot_id?.startsWith('INW-'));
+        expect(parentLots).toHaveLength(4);
+        expect(parentLots.map((p) => ({ lot: p.lot_number, cust: p.customer_id, challan: p.challan_number }))).toEqual([
+          { lot: '9701', cust: 'cust-1', challan: '119' },
+          { lot: '8837', cust: 'cust-2', challan: '119' },
+          { lot: '9549', cust: 'cust-1', challan: '119' },
+          { lot: '7948', cust: 'cust-3', challan: '119' },
+        ]);
+      });
+
+      it('Same Customer + same Lot + same Challan still follows existing duplicate behavior', async () => {
+        existingLotsInDb = [];
+
+        const payload = {
+          lots: [
+            {
+              customer_id: 'cust-1',
+              quality_id: 'qual-1',
+              lot_number: '9701',
+              challan_number: '119',
+              total_received_meters: '100.000',
+            },
+            {
+              customer_id: 'cust-1',
+              quality_id: 'qual-1',
+              lot_number: '9701',
+              challan_number: '119',
+              total_received_meters: '100.000',
+            },
+          ],
+        };
+
+        const result = await service.importExcelLots(payload as any, 'user-uuid');
+
+        expect(result.success).toBe(true);
+        expect(result.importedLotsCount).toBe(1);
+        expect(result.receiptsCount).toBe(1);
+        expect(result.skippedCount).toBe(1);
+        expect(result.skippedEntries).toEqual([
+          { lot_id: '9701', reason: 'Already exists' },
         ]);
       });
     });
