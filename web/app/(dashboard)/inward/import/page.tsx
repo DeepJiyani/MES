@@ -269,7 +269,7 @@ export default function InwardExcelImportPage() {
       const rawQuality = String(findColumnValue(row, ['Quality', 'Fabric Quality', 'Quality Name', 'Quality Code', 'Item', 'Fabric']) || '').trim();
       const rawGsm = String(findColumnValue(row, ['GSM', 'G.S.M.', 'Weight GSM', 'Gsm']) || '').trim();
       const rawGlm = String(findColumnValue(row, ['GLM', 'G.L.M.', 'Weight GLM', 'Glm']) || '').trim();
-      const rawChallan = String(findColumnValue(row, ['Challan Number', 'Challan No', 'Challan', 'Challan #', 'Delivery Challan', 'DC No']) || '').trim();
+      const rawChallan = String(findColumnValue(row, ['Challan Number', 'challan_number', 'Challan No.', 'Challan No', 'Challan', 'Challan #', 'Delivery Challan', 'DC No', 'DC Number', 'P.C.No.', 'P.C. No.']) || '').trim();
       const rawLotNumber = String(findColumnValue(row, ['Lot Number', 'Lot No', 'Lot', 'Lot #', 'Lot ID', 'LotID', 'Lot_Id', 'Lot_Number', 'Lot No.', 'LotId', 'Batch Number', 'Batch No']) || '').trim();
       const rawMeters = String(findColumnValue(row, ['Received Meters', 'Meters', 'Total Meters', 'Length', 'Mtrs', 'Qty (Mtrs)']) || '').trim();
       const rawKg = String(findColumnValue(row, ['Received KGs', 'Received Kg', 'KGs', 'Weight', 'Weight (kg)', 'Kg', 'Gross Kg', 'Net Kg']) || '').trim();
@@ -536,19 +536,19 @@ export default function InwardExcelImportPage() {
         setSelectedSheet(sheetName);
 
         const worksheet = workbook.Sheets[sheetName];
-        const jsonRows: any[] = XLSX.utils.sheet_to_json(worksheet, { defval: '' });
-
-        if (!jsonRows || jsonRows.length === 0) {
-          setServerError('The uploaded Excel file contains no data rows.');
+        const { headers, sampleValues: samples, headerRowIndex } = readExcelSheetHeadersAndSamples(worksheet);
+        if (!headers || headers.length === 0) {
+          setServerError('The uploaded Excel file contains no header row.');
           setRawRows([]);
           setRawJsonRows([]);
           setParsedRows([]);
           return;
         }
 
-        const { headers, sampleValues: samples } = readExcelSheetHeadersAndSamples(worksheet);
-        if (!headers || headers.length === 0) {
-          setServerError('The uploaded Excel file contains no header row.');
+        const jsonRows: any[] = XLSX.utils.sheet_to_json(worksheet, { range: headerRowIndex, defval: '' });
+
+        if (!jsonRows || jsonRows.length === 0) {
+          setServerError('The uploaded Excel file contains no data rows.');
           setRawRows([]);
           setRawJsonRows([]);
           setParsedRows([]);
@@ -574,8 +574,8 @@ export default function InwardExcelImportPage() {
     if (!loadedWorkbook) return;
     const worksheet = loadedWorkbook.Sheets[newSheet];
     if (!worksheet) return;
-    const jsonRows: any[] = XLSX.utils.sheet_to_json(worksheet, { defval: '' });
-    const { headers, sampleValues: samples } = readExcelSheetHeadersAndSamples(worksheet);
+    const { headers, sampleValues: samples, headerRowIndex } = readExcelSheetHeadersAndSamples(worksheet);
+    const jsonRows: any[] = XLSX.utils.sheet_to_json(worksheet, { range: headerRowIndex, defval: '' });
     setRawJsonRows(jsonRows);
     setDetectedHeaders(headers);
     setSampleValues(samples);

@@ -285,11 +285,25 @@ export function applyColumnMapping(
     for (const [excelCol, fieldKey] of Object.entries(mapping)) {
       if (fieldKey && fieldLookup.has(fieldKey)) {
         const field = fieldLookup.get(fieldKey)!;
-        const val = rawRow[excelCol];
+        let val = rawRow[excelCol];
 
-        // Assign to field label and key
+        if (val === undefined || val === null || val === '') {
+          const normExcelCol = excelCol.trim().toLowerCase();
+          for (const [k, v] of Object.entries(rawRow)) {
+            if (k.trim().toLowerCase() === normExcelCol) {
+              val = v;
+              break;
+            }
+          }
+        }
+
+        // Assign to field label and key, plus canonical lowercase/snake_case variations
         normalizedRow[field.label] = val;
         normalizedRow[field.key] = val;
+        normalizedRow[field.key.toLowerCase()] = val;
+        normalizedRow[field.key.toLowerCase().replace(/\s+/g, '_')] = val;
+        normalizedRow[field.label.toLowerCase()] = val;
+        normalizedRow[field.label.toLowerCase().replace(/\s+/g, '_')] = val;
       }
     }
 
@@ -303,7 +317,7 @@ export function applyColumnMapping(
 export function readExcelSheetHeadersAndSamples(
   worksheet: XLSX.WorkSheet,
   maxSampleRows = 5
-): { headers: string[]; sampleValues: Record<string, any[]> } {
+): { headers: string[]; sampleValues: Record<string, any[]>; headerRowIndex: number } {
   // Read first (maxSampleRows + 1) rows using array of arrays to safely get true header row
   const matrix: any[][] = XLSX.utils.sheet_to_json(worksheet, {
     header: 1,
@@ -312,7 +326,7 @@ export function readExcelSheetHeadersAndSamples(
   });
 
   if (!matrix || matrix.length === 0) {
-    return { headers: [], sampleValues: {} };
+    return { headers: [], sampleValues: {}, headerRowIndex: 0 };
   }
 
   // Find header row (first non-empty array)
@@ -322,7 +336,7 @@ export function readExcelSheetHeadersAndSamples(
   }
 
   if (headerRowIndex >= matrix.length) {
-    return { headers: [], sampleValues: {} };
+    return { headers: [], sampleValues: {}, headerRowIndex: 0 };
   }
 
   const rawHeaderRow = matrix[headerRowIndex] || [];
@@ -350,7 +364,7 @@ export function readExcelSheetHeadersAndSamples(
     });
   }
 
-  return { headers, sampleValues };
+  return { headers, sampleValues, headerRowIndex };
 }
 
 // ==========================================

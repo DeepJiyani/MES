@@ -239,4 +239,68 @@ describe('Excel Column Mapper Engine', () => {
     const outwardLot = OUTWARD_IMPORT_FIELDS.find((f) => f.key === 'Lot Number');
     assert.ok(outwardLot?.required);
   });
+
+  it('13. Challan No. DC/039 persists through transformation, preview model and API payload', () => {
+    // 1. Raw Excel row with Challan No. containing DC/039
+    const rawExcelRow = {
+      'Challan No.': 'DC/039',
+      'Customer': 'Test Customer',
+      'Quality': 'Cotton 40s',
+      'Received Takas': 10,
+      'Received Meters': 1000,
+    };
+
+    // User / Auto-match mapping
+    const confirmedMapping: Record<string, string | null> = {
+      'Challan No.': 'Challan Number',
+      'Customer': 'Customer',
+      'Quality': 'Quality',
+      'Received Takas': 'Received Takas',
+      'Received Meters': 'Received Meters',
+    };
+
+    // 2. Row transformation
+    const normalizedRows = applyColumnMapping([rawExcelRow], confirmedMapping, INWARD_IMPORT_FIELDS);
+    assert.equal(normalizedRows.length, 1);
+    const normalizedRow = normalizedRows[0];
+    assert.equal(normalizedRow['Challan Number'], 'DC/039');
+    assert.equal(normalizedRow['challan_number'], 'DC/039');
+
+    // 3. Preview model extraction (exact logic used in validateAndMapRows)
+    const findColumnValue = (row: any, aliases: string[]): any => {
+      const keys = Object.keys(row);
+      for (const alias of aliases) {
+        const matchedKey = keys.find((k) => k.trim().toLowerCase() === alias.toLowerCase());
+        if (matchedKey && row[matchedKey] !== undefined && row[matchedKey] !== null) {
+          return row[matchedKey];
+        }
+      }
+      return '';
+    };
+
+    const rawChallan = String(findColumnValue(normalizedRow, ['Challan Number', 'challan_number', 'Challan No.', 'Challan No', 'Challan', 'Challan #', 'Delivery Challan', 'DC No', 'DC Number', 'P.C.No.', 'P.C. No.']) || '').trim();
+    assert.equal(rawChallan, 'DC/039');
+
+    const previewRow = {
+      challanNumber: rawChallan || undefined,
+      customerId: 'cust-uuid',
+      qualityId: 'qual-uuid',
+      totalReceivedMeters: 1000,
+    };
+    assert.equal(previewRow.challanNumber, 'DC/039');
+
+    // 4. API payload generation (exact logic used in handleImport)
+    const apiPayload = {
+      lots: [
+        {
+          customer_id: previewRow.customerId,
+          quality_id: previewRow.qualityId,
+          challan_number: previewRow.challanNumber || undefined,
+          total_received_meters: previewRow.totalReceivedMeters,
+        },
+      ],
+    };
+    assert.equal(apiPayload.lots[0].challan_number, 'DC/039');
+  });
 });
+

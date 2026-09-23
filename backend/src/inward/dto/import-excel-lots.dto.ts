@@ -28,6 +28,7 @@ export class ImportedLotRowDto {
   group_code?: string;
 
   @IsOptional()
+  @Transform(({ value }) => (value === null || value === undefined ? undefined : String(value).trim()))
   @IsString()
   challan_number?: string;
 

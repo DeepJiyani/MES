@@ -1029,7 +1029,7 @@ export class InwardService implements OnModuleInit {
             sample_id: generatedSampleId,
             inward_type: 'MATERIAL_TRANSFER',
             voucher_number: null,
-            challan_number: row.challan_number?.trim() || null,
+            challan_number: row.challan_number?.trim() || group.challan_number || null,
             lot_number: userLotNumber || finalLotId,
             group_code: childGroupCode,
             inward_date: childDate,
