@@ -312,13 +312,368 @@ export function applyColumnMapping(
 }
 
 /**
- * Extracts headers and sample preview values from an Excel sheet without extracting all rows.
+ * Checks if a row is completely empty or blank.
+ */
+export function isBlankRow(rowValues: any[]): boolean {
+  if (!rowValues || !Array.isArray(rowValues)) return true;
+  return rowValues.every(
+    (cell) => cell === null || cell === undefined || String(cell).trim() === ''
+  );
+}
+
+/**
+ * Checks if a row is a total / summary row (e.g. Total, Grand Total, Sub Total).
+ */
+export function isTotalRow(rowValues: any[]): boolean {
+  if (!rowValues || !Array.isArray(rowValues)) return false;
+  const nonBlank = rowValues
+    .map((v) => (v !== null && v !== undefined ? String(v).trim() : ''))
+    .filter((s) => s.length > 0);
+
+  if (nonBlank.length === 0) return false;
+
+  for (const cell of nonBlank) {
+    const lower = cell.toLowerCase();
+    const norm = normalizeHeader(cell);
+    if (
+      lower.startsWith('total') ||
+      lower.startsWith('grand total') ||
+      lower.startsWith('sub total') ||
+      lower.startsWith('subtotal') ||
+      lower.startsWith('summary') ||
+      norm === 'total' ||
+      norm === 'grandtotal' ||
+      norm === 'subtotal' ||
+      norm === 'sub_total' ||
+      norm === 'totalqty' ||
+      norm === 'totals'
+    ) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+/**
+ * Checks if a row is a footer, print timestamp, or system generation row.
+ */
+export function isFooterOrSystemRow(rowValues: any[]): boolean {
+  if (!rowValues || !Array.isArray(rowValues)) return false;
+  const nonBlank = rowValues
+    .map((v) => (v !== null && v !== undefined ? String(v).trim() : ''))
+    .filter((s) => s.length > 0);
+
+  if (nonBlank.length === 0) return false;
+
+  for (const cell of nonBlank) {
+    const lower = cell.toLowerCase();
+    if (
+      /^page\s*\d+(\s*of\s*\d+)?$/i.test(lower) ||
+      /^printed\s*on/i.test(lower) ||
+      /^generated\s*(by|at)/i.test(lower) ||
+      /^report\s*id/i.test(lower) ||
+      /^run\s*date/i.test(lower) ||
+      /^user\s*:/i.test(lower) ||
+      /^end\s*of\s*report/i.test(lower) ||
+      /^\*{3,}$/.test(cell)
+    ) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+/**
+ * Checks if a row is a report title, date range info, or repeated metadata block.
+ */
+export function isReportTitleOrMetadataRow(rowValues: any[]): boolean {
+  if (!rowValues || !Array.isArray(rowValues)) return false;
+  const nonBlank = rowValues
+    .map((v) => (v !== null && v !== undefined ? String(v).trim() : ''))
+    .filter((s) => s.length > 0);
+
+  if (nonBlank.length === 0) return false;
+
+  for (const cell of nonBlank) {
+    const lower = cell.toLowerCase();
+    if (
+      /^period\s*:/i.test(lower) ||
+      /^date\s*range\s*:/i.test(lower) ||
+      /^report\s*(title|name)?\s*:/i.test(lower) ||
+      /^inward\s*(report|register|book|summary)/i.test(lower) ||
+      /^daily\s*inward/i.test(lower) ||
+      /^summary\s*report/i.test(lower) ||
+      /^as\s*on\s*:/i.test(lower) ||
+      /^company\s*:/i.test(lower) ||
+      /^branch\s*:/i.test(lower) ||
+      /\d{1,2}[\/-]\d{1,2}[\/-]\d{2,4}\s+to\s+\d{1,2}[\/-]\d{1,2}[\/-]\d{2,4}/i.test(lower)
+    ) {
+      return true;
+    }
+  }
+
+  // If a row has only 1 or 2 non-blank cells, check if it contains typical title keywords
+  if (nonBlank.length <= 2) {
+    const joined = nonBlank.join(' ').toLowerCase();
+    if (
+      joined.includes('report') ||
+      joined.includes('register') ||
+      joined.includes('period') ||
+      joined.includes('pvt') ||
+      joined.includes('ltd') ||
+      joined.includes('limited') ||
+      joined.includes('mills') ||
+      joined.includes('textiles') ||
+      joined.includes('statement')
+    ) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+/**
+ * Dynamically detects whether a row represents a header row based on recognizable header names.
+ */
+export function detectHeaderRow(
+  rowValues: any[],
+  systemFields: ImportFieldDefinition[] = INWARD_IMPORT_FIELDS
+): { isHeader: boolean; matchedCount: number; mapping: Record<string, string | null> } {
+  if (!rowValues || !Array.isArray(rowValues)) {
+    return { isHeader: false, matchedCount: 0, mapping: {} };
+  }
+
+  const rawStrings = rowValues.map((v) => (v !== null && v !== undefined ? String(v).trim() : ''));
+  const nonBlankCells = rawStrings.filter((s) => s.length > 0);
+
+  if (nonBlankCells.length < 2) {
+    return { isHeader: false, matchedCount: 0, mapping: {} };
+  }
+
+  // Quick exclusion for total / summary / footer / date-range rows
+  const joinedLower = nonBlankCells.join(' ').toLowerCase();
+  if (
+    /^(total|grand\s*total|sub\s*total|subtotal|summary)/i.test(nonBlankCells[0]) ||
+    /^(page\s*\d+|printed\s*on|generated\s*(by|at)|end\s*of\s*report)/i.test(nonBlankCells[0]) ||
+    /^(period|date\s*range|from\s*:?|as\s*on\s*:?)/i.test(nonBlankCells[0]) ||
+    joinedLower.includes('date range') ||
+    joinedLower.includes('end of report')
+  ) {
+    return { isHeader: false, matchedCount: 0, mapping: {} };
+  }
+
+  // Run autoMatchColumns on all non-blank cells
+  const autoMatch = autoMatchColumns(nonBlankCells, systemFields);
+  const matchedFieldKeys = new Set(
+    Object.values(autoMatch.mapping).filter((k): k is string => Boolean(k))
+  );
+
+  const matchedCount = matchedFieldKeys.size;
+  const hasKeyField =
+    matchedFieldKeys.has('Customer') ||
+    matchedFieldKeys.has('Quality') ||
+    matchedFieldKeys.has('Received Meters') ||
+    matchedFieldKeys.has('Lot Number') ||
+    matchedFieldKeys.has('Challan Number');
+
+  // A row is considered a header if at least 3 recognizable fields match,
+  // or at least 2 match including a core key field.
+  const isHeader = matchedCount >= 3 || (matchedCount >= 2 && hasKeyField);
+
+  return {
+    isHeader,
+    matchedCount,
+    mapping: autoMatch.mapping,
+  };
+}
+
+export interface DynamicInwardParseResult {
+  rows: Record<string, any>[];
+  headers: string[];
+  sampleValues: Record<string, any[]>;
+  detectedHeaderRows: number[]; // 1-based row indices of detected header rows
+}
+
+/**
+ * Scans an entire Excel sheet dynamically to detect header rows (which may appear at row 5,
+ * row 62, or any arbitrary rows, possibly repeated multiple times).
+ * Establishes column mappings per header block, extracts valid data rows, and ignores
+ * pre-header/title rows, blank rows, metadata, totals, and footers.
+ */
+export function parseDynamicInwardSheet(
+  worksheet: XLSX.WorkSheet,
+  userMapping?: Record<string, string | null>,
+  systemFields: ImportFieldDefinition[] = INWARD_IMPORT_FIELDS
+): DynamicInwardParseResult {
+  const matrix: any[][] = XLSX.utils.sheet_to_json(worksheet, {
+    header: 1,
+    defval: '',
+    blankrows: false,
+  });
+
+  if (!matrix || matrix.length === 0) {
+    return { rows: [], headers: [], sampleValues: {}, detectedHeaderRows: [] };
+  }
+
+  const detectedHeaderRows: number[] = [];
+  const primaryHeaders: string[] = [];
+  const sampleValues: Record<string, any[]> = {};
+
+  let currentHeaderNames: string[] = [];
+  let currentColToField = new Map<number, ImportFieldDefinition>();
+  let currentActiveMapping: Record<string, string | null> = {};
+
+  const parsedRows: Record<string, any>[] = [];
+
+  const fieldLookup = new Map<string, ImportFieldDefinition>();
+  for (const f of systemFields) {
+    fieldLookup.set(f.key, f);
+  }
+
+  for (let r = 0; r < matrix.length; r++) {
+    const row = matrix[r];
+    if (!row || !Array.isArray(row)) continue;
+
+    // 1. Skip completely blank rows
+    if (isBlankRow(row)) continue;
+
+    // 2. Check if this is a header row
+    const headerDetection = detectHeaderRow(row, systemFields);
+    if (headerDetection.isHeader) {
+      detectedHeaderRows.push(r + 1); // 1-based index
+
+      // Establish new column mapping for this block
+      currentHeaderNames = row.map((c) => String(c ?? '').trim());
+      currentActiveMapping = { ...headerDetection.mapping };
+
+      // If userMapping was provided, apply it to matching column names
+      if (userMapping) {
+        for (const [colName, targetField] of Object.entries(userMapping)) {
+          if (targetField !== undefined) {
+            currentActiveMapping[colName] = targetField;
+          }
+        }
+      }
+
+      currentColToField = new Map();
+      for (let c = 0; c < currentHeaderNames.length; c++) {
+        const colName = currentHeaderNames[c];
+        if (!colName) continue;
+        const mappedKey = currentActiveMapping[colName] ?? headerDetection.mapping[colName];
+        if (mappedKey && fieldLookup.has(mappedKey)) {
+          currentColToField.set(c, fieldLookup.get(mappedKey)!);
+        }
+      }
+
+      // If this is the first header row, store primaryHeaders & initialize sampleValues
+      if (primaryHeaders.length === 0) {
+        for (const h of currentHeaderNames) {
+          if (h && !primaryHeaders.includes(h)) {
+            primaryHeaders.push(h);
+            sampleValues[h] = [];
+          }
+        }
+      }
+      continue; // Header row itself is not a data row
+    }
+
+    // 3. If no header row has been detected yet, this row is pre-header report/title info -> IGNORE
+    if (detectedHeaderRows.length === 0) {
+      continue;
+    }
+
+    // 4. Ignore total/summary rows
+    if (isTotalRow(row)) {
+      continue;
+    }
+
+    // 5. Ignore footer/system rows
+    if (isFooterOrSystemRow(row)) {
+      continue;
+    }
+
+    // 6. Ignore report title or repeated metadata rows
+    if (isReportTitleOrMetadataRow(row)) {
+      continue;
+    }
+
+    // 7. Extract data row according to current active block mapping
+    const rowObj: Record<string, any> = {
+      __sourceRowIndex: r + 1,
+    };
+    let hasMappedContent = false;
+    let filledColCount = 0;
+
+    for (let c = 0; c < row.length; c++) {
+      const val = row[c];
+      const strVal = val !== null && val !== undefined ? String(val).trim() : '';
+      if (strVal.length > 0) filledColCount++;
+
+      const headerName = currentHeaderNames[c];
+      if (headerName) {
+        rowObj[headerName] = val;
+        if (sampleValues[headerName] && strVal.length > 0 && sampleValues[headerName].length < 5) {
+          sampleValues[headerName].push(val);
+        }
+      }
+
+      if (currentColToField.has(c)) {
+        const field = currentColToField.get(c)!;
+        if (strVal.length > 0) {
+          hasMappedContent = true;
+        }
+        rowObj[field.label] = val;
+        rowObj[field.key] = val;
+        rowObj[field.key.toLowerCase()] = val;
+        rowObj[field.key.toLowerCase().replace(/\s+/g, '_')] = val;
+        rowObj[field.label.toLowerCase()] = val;
+        rowObj[field.label.toLowerCase().replace(/\s+/g, '_')] = val;
+      }
+    }
+
+    // If row had no content in any mapped columns, ignore as stray/empty row
+    if (!hasMappedContent) {
+      continue;
+    }
+
+    // If row has very few filled columns and lacks key fields, it's intermediate metadata
+    if (filledColCount <= 2 && (!rowObj['Customer'] || !rowObj['Quality'])) {
+      continue;
+    }
+
+    parsedRows.push(rowObj);
+  }
+
+  return {
+    rows: parsedRows,
+    headers: primaryHeaders,
+    sampleValues,
+    detectedHeaderRows,
+  };
+}
+
+/**
+ * Extracts headers and sample preview values from an Excel sheet.
+ * Uses dynamic header detection to find the actual header row and sample values.
  */
 export function readExcelSheetHeadersAndSamples(
   worksheet: XLSX.WorkSheet,
-  maxSampleRows = 5
+  maxSampleRows = 5,
+  systemFields: ImportFieldDefinition[] = INWARD_IMPORT_FIELDS
 ): { headers: string[]; sampleValues: Record<string, any[]>; headerRowIndex: number } {
-  // Read first (maxSampleRows + 1) rows using array of arrays to safely get true header row
+  const dynamicResult = parseDynamicInwardSheet(worksheet, undefined, systemFields);
+  if (dynamicResult.headers.length > 0 && dynamicResult.detectedHeaderRows.length > 0) {
+    return {
+      headers: dynamicResult.headers,
+      sampleValues: dynamicResult.sampleValues,
+      headerRowIndex: dynamicResult.detectedHeaderRows[0] - 1, // 0-based
+    };
+  }
+
+  // Fallback to legacy first-row detection if no recognizable headers found
   const matrix: any[][] = XLSX.utils.sheet_to_json(worksheet, {
     header: 1,
     defval: '',
@@ -329,7 +684,6 @@ export function readExcelSheetHeadersAndSamples(
     return { headers: [], sampleValues: {}, headerRowIndex: 0 };
   }
 
-  // Find header row (first non-empty array)
   let headerRowIndex = 0;
   while (headerRowIndex < matrix.length && (!matrix[headerRowIndex] || matrix[headerRowIndex].length === 0)) {
     headerRowIndex++;
@@ -349,7 +703,6 @@ export function readExcelSheetHeadersAndSamples(
     sampleValues[h] = [];
   }
 
-  // Extract sample values from subsequent rows
   for (let r = headerRowIndex + 1; r < Math.min(matrix.length, headerRowIndex + 1 + maxSampleRows); r++) {
     const row = matrix[r];
     if (!row) continue;
@@ -387,6 +740,7 @@ export const INWARD_IMPORT_FIELDS: ImportFieldDefinition[] = [
       'Buyer',
       'Company Name',
       'Company',
+      'Name',
     ],
     description: 'Customer or party name/code. Must exist in Customer Master.',
   },
@@ -441,6 +795,13 @@ export const INWARD_IMPORT_FIELDS: ImportFieldDefinition[] = [
       'Qty',
       'Meter',
       'Fabric Meters',
+      'G.Mts',
+      'G. Mts',
+      'GMts',
+      'gMts',
+      'G Mts',
+      'Grey Meters',
+      'Grey Mts',
     ],
     description: 'Total received fabric length in meters (positive decimal).',
   },
@@ -482,6 +843,8 @@ export const INWARD_IMPORT_FIELDS: ImportFieldDefinition[] = [
       'Lot_Number',
       'Lot No.',
       'LotId',
+      'LotNo.',
+      'LotNo',
       'Batch Number',
       'Batch No',
       'Batch',
@@ -514,7 +877,7 @@ export const INWARD_IMPORT_FIELDS: ImportFieldDefinition[] = [
     key: 'Weaver',
     label: 'Weaver',
     required: false,
-    aliases: ['Weaver Name', 'Weaver Code', 'Mill', 'Loom', 'Supplier', 'Vendor', 'Weaving Mill'],
+    aliases: ['Weaver Name', 'Weaver Code', 'Mill', 'Loom', 'Supplier', 'Vendor', 'Weaving Mill', 'Weaver'],
     description: 'Weaver name or code. Must exist in Weaver Master if provided.',
   },
   {

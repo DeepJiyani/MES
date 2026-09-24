@@ -1,10 +1,17 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import * as XLSX from 'xlsx';
 import {
   autoMatchColumns,
   validateColumnMapping,
   applyColumnMapping,
   normalizeHeader,
+  detectHeaderRow,
+  parseDynamicInwardSheet,
+  isTotalRow,
+  isFooterOrSystemRow,
+  isReportTitleOrMetadataRow,
+  isBlankRow,
   INWARD_IMPORT_FIELDS,
   OUTWARD_IMPORT_FIELDS,
   type ImportFieldDefinition,
@@ -302,5 +309,201 @@ describe('Excel Column Mapper Engine', () => {
     };
     assert.equal(apiPayload.lots[0].challan_number, 'DC/039');
   });
+
+  it('14. Dynamic Header Detection: detects header on row 5 and ignores pre-header title/metadata rows', () => {
+    // Rows 1-4: Report title, date range, blank row
+    // Row 5: Column headers
+    // Rows 6-7: Data
+    const sheetData = [
+      ['SHREE GANESH FABRICS PVT LTD'],
+      ['DAILY INWARD REGISTER - GREY RECEIPT'],
+      ['Date Range: 01-09-2026 to 15-09-2026'],
+      ['', '', '', '', '', '', ''],
+      ['Date', 'LotNo.', 'P.C.No.', 'Name', 'Item Name', 'Pcs', 'G.Mts'],
+      ['01/09/2026', 'LOT-101', 'PC-001', 'Shree Ram Fabrics', 'Cotton Twill 40s', 10, 1050.25],
+      ['02/09/2026', 'LOT-102', 'PC-002', 'Shree Ram Fabrics', 'Cotton Twill 40s', 12, 1260.5],
+    ];
+
+    const worksheet = XLSX.utils.aoa_to_sheet(sheetData);
+    const result = parseDynamicInwardSheet(worksheet);
+
+    // 1. Verify header on row 5 (1-based) is detected
+    assert.deepEqual(result.detectedHeaderRows, [5]);
+    assert.deepEqual(result.headers, ['Date', 'LotNo.', 'P.C.No.', 'Name', 'Item Name', 'Pcs', 'G.Mts']);
+
+    // 2. Pre-header title and date-range rows are ignored
+    assert.equal(result.rows.length, 2);
+
+    // 3. Data is correctly parsed
+    const r1 = result.rows[0];
+    assert.equal(r1['Lot Number'], 'LOT-101');
+    assert.equal(r1['Challan Number'], 'PC-001');
+    assert.equal(r1['Customer'], 'Shree Ram Fabrics');
+    assert.equal(r1['Quality'], 'Cotton Twill 40s');
+    assert.equal(r1['Received Takas'], 10);
+    assert.equal(r1['Received Meters'], 1050.25);
+    assert.equal(r1['Lot Import Date'], '01/09/2026');
+  });
+
+  it('15. Dynamic Header Detection: detects repeated header on a later arbitrary row and imports data before/after correctly', () => {
+    // Rows 1-4: Report title / metadata
+    // Row 5: Header row
+    // Rows 6-7: Data before repeated header (block 1)
+    // Rows 8-11: Repeated report title, metadata, blank rows
+    // Row 12: Repeated header row
+    // Rows 13-14: Data after repeated header (block 2)
+    // Row 15: Total row
+    // Row 16: System footer row
+    const sheetData = [
+      ['SHREE GANESH FABRICS PVT LTD'],
+      ['DAILY INWARD REGISTER'],
+      ['Period: 01/09/2026 to 15/09/2026'],
+      [''],
+      ['Date', 'LotNo.', 'P.C.No.', 'Name', 'Item Name', 'Pcs', 'G.Mts'],
+      ['01/09/2026', 'LOT-101', 'PC-001', 'Shree Ram Fabrics', 'Poly Twill 60', 10, 1000.5],
+      ['02/09/2026', 'LOT-102', 'PC-002', 'Shree Ram Fabrics', 'Poly Twill 60', 12, 1200.0],
+      ['SHREE GANESH FABRICS PVT LTD'],
+      ['Page 2 of 5'],
+      ['Period: 01/09/2026 to 15/09/2026'],
+      [''],
+      ['Date', 'LotNo.', 'P.C.No.', 'Name', 'Item Name', 'Pcs', 'G.Mts'],
+      ['03/09/2026', 'LOT-103', 'PC-003', 'Shree Ram Fabrics', 'Poly Twill 60', 15, 1500.0],
+      ['04/09/2026', 'LOT-104', 'PC-004', 'Shree Ram Fabrics', 'Poly Twill 60', 20, 2000.0],
+      ['Total:', '', '', '', '', 57, 5700.5],
+      ['Printed on: 24/09/2026 12:00:00 by Admin'],
+    ];
+
+    const worksheet = XLSX.utils.aoa_to_sheet(sheetData);
+    const result = parseDynamicInwardSheet(worksheet);
+
+    // 1. Both header rows are detected (row 5 and arbitrary row 12)
+    assert.deepEqual(result.detectedHeaderRows, [5, 12]);
+
+    // 2. Data before (2 rows) and after (2 rows) repeated headers are all imported: total 4 rows
+    assert.equal(result.rows.length, 4);
+
+    // Verify data before repeated header
+    assert.equal(result.rows[0]['Lot Number'], 'LOT-101');
+    assert.equal(result.rows[0]['Challan Number'], 'PC-001');
+    assert.equal(result.rows[0]['Received Meters'], 1000.5);
+
+    assert.equal(result.rows[1]['Lot Number'], 'LOT-102');
+    assert.equal(result.rows[1]['Challan Number'], 'PC-002');
+    assert.equal(result.rows[1]['Received Meters'], 1200.0);
+
+    // Verify data after repeated header
+    assert.equal(result.rows[2]['Lot Number'], 'LOT-103');
+    assert.equal(result.rows[2]['Challan Number'], 'PC-003');
+    assert.equal(result.rows[2]['Received Meters'], 1500.0);
+
+    assert.equal(result.rows[3]['Lot Number'], 'LOT-104');
+    assert.equal(result.rows[3]['Challan Number'], 'PC-004');
+    assert.equal(result.rows[3]['Received Meters'], 2000.0);
+
+    // Verify metadata, total row, and footer row were all ignored
+    const allLots = result.rows.map((r) => r['Lot Number']);
+    assert.ok(!allLots.includes('Total:'));
+    assert.ok(!allLots.includes('SHREE GANESH FABRICS PVT LTD'));
+  });
+
+  it('16. Auto-mapping: "Name" automatically maps to Customer, and textile headers map to inward fields', () => {
+    const rawHeaders = ['Date', 'LotNo.', 'P.C.No.', 'Name', 'Item Name', 'Pcs', 'G.Mts'];
+    const autoMatch = autoMatchColumns(rawHeaders, INWARD_IMPORT_FIELDS);
+
+    // Requirement:
+    // Date -> Inward Date (Lot Import Date)
+    // LotNo. -> Lot Number
+    // P.C.No. -> Challan Number
+    // Name -> CUSTOMER
+    // Item Name -> Fabric Quality (Quality)
+    // Pcs -> Received Takas
+    // G.Mts -> Received Meters
+    assert.equal(autoMatch.mapping['Name'], 'Customer');
+    assert.equal(autoMatch.mapping['Date'], 'Lot Import Date');
+    assert.equal(autoMatch.mapping['LotNo.'], 'Lot Number');
+    assert.equal(autoMatch.mapping['P.C.No.'], 'Challan Number');
+    assert.equal(autoMatch.mapping['Item Name'], 'Quality');
+    assert.equal(autoMatch.mapping['Pcs'], 'Received Takas');
+    assert.equal(autoMatch.mapping['G.Mts'], 'Received Meters');
+
+    // Also verify when sheet is parsed with these headers
+    const sheetData = [
+      ['Date', 'LotNo.', 'P.C.No.', 'Name', 'Item Name', 'Pcs', 'G.Mts'],
+      ['10/09/2026', 'LT-555', 'CH-888', 'Alpha Corp', 'Rayon Twill', 8, 850.5],
+    ];
+    const worksheet = XLSX.utils.aoa_to_sheet(sheetData);
+    const parsed = parseDynamicInwardSheet(worksheet);
+
+    assert.equal(parsed.rows.length, 1);
+    const row = parsed.rows[0];
+    assert.equal(row['Customer'], 'Alpha Corp');
+    assert.equal(row['customer'], 'Alpha Corp');
+    assert.equal(row['Name'], 'Alpha Corp');
+    assert.equal(row['Quality'], 'Rayon Twill');
+    assert.equal(row['Received Meters'], 850.5);
+    assert.equal(row['Received Takas'], 8);
+    assert.equal(row['Lot Number'], 'LT-555');
+    assert.equal(row['Challan Number'], 'CH-888');
+  });
+
+  it('17. No fixed row number required: arbitrary row positions (e.g. row 8 and row 25) with dynamic re-mapping', () => {
+    // In this test:
+    // Header 1 is at Row 8 (not row 5, not row 62)
+    // Header 2 is at Row 15
+    // Header 2 also includes an optional 'Weaver' column
+    const sheetData = [
+      ['COMPANY ABC'],
+      ['Report subtitle'],
+      ['From 01-08-2026 to 31-08-2026'],
+      [''],
+      ['Some system notes'],
+      ['Branch: Surat'],
+      [''],
+      // Row 8: Header block 1
+      ['P.C.No.', 'Name', 'LotNo.', 'Item Name', 'G.Mts', 'Pcs', 'Date'],
+      ['PC-01', 'Customer 1', 'LOT-01', 'Cotton', 500.0, 5, '01/08/2026'],
+      ['PC-02', 'Customer 1', 'LOT-02', 'Cotton', 600.0, 6, '02/08/2026'],
+      // Rows 11-14: Mid-report page break / metadata
+      ['COMPANY ABC'],
+      ['Page 2'],
+      ['From 01-08-2026 to 31-08-2026'],
+      [''],
+      // Row 15: Header block 2 (includes Weaver column, columns in different order)
+      ['Name', 'Weaver', 'Item Name', 'G.Mts', 'Pcs', 'LotNo.', 'P.C.No.', 'Date'],
+      ['Customer 2', 'Weaver A', 'Satin', 700.0, 7, 'LOT-03', 'PC-03', '03/08/2026'],
+      ['Customer 2', 'Weaver B', 'Satin', 800.0, 8, 'LOT-04', 'PC-04', '04/08/2026'],
+      // Total & Footer
+      ['Grand Total:', '', '', 2600.0, 26],
+      ['*** END OF REPORT ***'],
+    ];
+
+    const worksheet = XLSX.utils.aoa_to_sheet(sheetData);
+    const parsed = parseDynamicInwardSheet(worksheet);
+
+    // 1. Verifies no fixed row number: detected rows are [8, 15]
+    assert.deepEqual(parsed.detectedHeaderRows, [8, 15]);
+
+    // 2. Verifies 4 data rows extracted
+    assert.equal(parsed.rows.length, 4);
+
+    // 3. Block 1 data parsed correctly with block 1 column order
+    assert.equal(parsed.rows[0]['Customer'], 'Customer 1');
+    assert.equal(parsed.rows[0]['Challan Number'], 'PC-01');
+    assert.equal(parsed.rows[0]['Lot Number'], 'LOT-01');
+    assert.equal(parsed.rows[0]['Received Meters'], 500.0);
+
+    // 4. Block 2 data parsed correctly with block 2 column order AND Weaver mapping
+    assert.equal(parsed.rows[2]['Customer'], 'Customer 2');
+    assert.equal(parsed.rows[2]['Weaver'], 'Weaver A');
+    assert.equal(parsed.rows[2]['Quality'], 'Satin');
+    assert.equal(parsed.rows[2]['Lot Number'], 'LOT-03');
+    assert.equal(parsed.rows[2]['Challan Number'], 'PC-03');
+    assert.equal(parsed.rows[2]['Received Meters'], 700.0);
+
+    assert.equal(parsed.rows[3]['Customer'], 'Customer 2');
+    assert.equal(parsed.rows[3]['Weaver'], 'Weaver B');
+    assert.equal(parsed.rows[3]['Received Meters'], 800.0);
+  });
 });
+
 

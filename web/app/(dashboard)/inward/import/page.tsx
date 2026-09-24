@@ -29,6 +29,7 @@ import {
   INWARD_IMPORT_FIELDS,
   readExcelSheetHeadersAndSamples,
   applyColumnMapping,
+  parseDynamicInwardSheet,
 } from '@/lib/excel-column-mapper';
 import { ExcelColumnMappingStep } from '@/components/excel/ExcelColumnMappingStep';
 
@@ -264,17 +265,17 @@ export default function InwardExcelImportPage() {
     rows.forEach((row, idx) => {
       const rawImportDateVal = findColumnValue(row, ['Lot Import Date', 'Import Date', 'Inward Date', 'Lot Date', 'Received Date', 'Date']);
       const rawGroupCode = String(findColumnValue(row, ['Group Code', 'Group', 'Grp Code', 'GroupCode']) || '').trim();
-      const rawCustomer = String(findColumnValue(row, ['Customer', 'Customer Name', 'Customer Code', 'Cust', 'Party', 'Client']) || '').trim();
-      const rawWeaver = String(findColumnValue(row, ['Weaver', 'Weaver Name', 'Weaver Code', 'Mill', 'Loom']) || '').trim();
-      const rawQuality = String(findColumnValue(row, ['Quality', 'Fabric Quality', 'Quality Name', 'Quality Code', 'Item', 'Fabric']) || '').trim();
+      const rawCustomer = String(findColumnValue(row, ['Customer', 'Customer Name', 'Customer Code', 'Cust', 'Party', 'Party Name', 'PartyName', 'Client', 'Name', 'Company Name', 'Company']) || '').trim();
+      const rawWeaver = String(findColumnValue(row, ['Weaver', 'Weaver Name', 'Weaver Code', 'Mill', 'Loom', 'Weaving Mill']) || '').trim();
+      const rawQuality = String(findColumnValue(row, ['Quality', 'Fabric Quality', 'Quality Name', 'Quality Code', 'Item', 'Fabric', 'Item Name', 'Sort Name']) || '').trim();
       const rawGsm = String(findColumnValue(row, ['GSM', 'G.S.M.', 'Weight GSM', 'Gsm']) || '').trim();
       const rawGlm = String(findColumnValue(row, ['GLM', 'G.L.M.', 'Weight GLM', 'Glm']) || '').trim();
-      const rawChallan = String(findColumnValue(row, ['Challan Number', 'challan_number', 'Challan No.', 'Challan No', 'Challan', 'Challan #', 'Delivery Challan', 'DC No', 'DC Number', 'P.C.No.', 'P.C. No.']) || '').trim();
-      const rawLotNumber = String(findColumnValue(row, ['Lot Number', 'Lot No', 'Lot', 'Lot #', 'Lot ID', 'LotID', 'Lot_Id', 'Lot_Number', 'Lot No.', 'LotId', 'Batch Number', 'Batch No']) || '').trim();
-      const rawMeters = String(findColumnValue(row, ['Received Meters', 'Meters', 'Total Meters', 'Length', 'Mtrs', 'Qty (Mtrs)']) || '').trim();
+      const rawChallan = String(findColumnValue(row, ['Challan Number', 'challan_number', 'Challan No.', 'Challan No', 'Challan', 'Challan #', 'Delivery Challan', 'DC No', 'DC Number', 'P.C.No.', 'P.C. No.', 'P.C.No', 'PC No', 'PC Number', 'PC.No.', 'PC.No']) || '').trim();
+      const rawLotNumber = String(findColumnValue(row, ['Lot Number', 'Lot No', 'Lot', 'Lot #', 'Lot ID', 'LotID', 'Lot_Id', 'Lot_Number', 'Lot No.', 'LotId', 'LotNo.', 'LotNo', 'Batch Number', 'Batch No', 'Batch']) || '').trim();
+      const rawMeters = String(findColumnValue(row, ['Received Meters', 'Meters', 'Total Meters', 'Length', 'Mtrs', 'Qty (Mtrs)', 'G.Mts', 'G. Mts', 'GMts', 'gMts', 'Grey Meters', 'Grey Mts']) || '').trim();
       const rawKg = String(findColumnValue(row, ['Received KGs', 'Received Kg', 'KGs', 'Weight', 'Weight (kg)', 'Kg', 'Gross Kg', 'Net Kg']) || '').trim();
-      const rawTakas = String(findColumnValue(row, ['Received Takas', 'Takas', 'Rolls', 'No of Rolls', 'No. of Takas', 'Total Rolls', 'Pcs', 'Pieces']) || '').trim();
-      const rawDescription = String(findColumnValue(row, ['Description', 'Remarks', 'Notes', 'Comment', 'Comments']) || '').trim();
+      const rawTakas = String(findColumnValue(row, ['Received Takas', 'Takas', 'Rolls', 'No of Rolls', 'No. of Takas', 'Total Rolls', 'Pcs', 'Pieces', 'Taka', 'Total Takas']) || '').trim();
+      const rawDescription = String(findColumnValue(row, ['Description', 'Remarks', 'Notes', 'Comment', 'Comments', 'Remark']) || '').trim();
 
       // Skip totally blank rows
       if (
@@ -536,18 +537,16 @@ export default function InwardExcelImportPage() {
         setSelectedSheet(sheetName);
 
         const worksheet = workbook.Sheets[sheetName];
-        const { headers, sampleValues: samples, headerRowIndex } = readExcelSheetHeadersAndSamples(worksheet);
-        if (!headers || headers.length === 0) {
-          setServerError('The uploaded Excel file contains no header row.');
+        const dynamicResult = parseDynamicInwardSheet(worksheet);
+        if (!dynamicResult.headers || dynamicResult.headers.length === 0) {
+          setServerError('The uploaded Excel file contains no recognizable header row.');
           setRawRows([]);
           setRawJsonRows([]);
           setParsedRows([]);
           return;
         }
 
-        const jsonRows: any[] = XLSX.utils.sheet_to_json(worksheet, { range: headerRowIndex, defval: '' });
-
-        if (!jsonRows || jsonRows.length === 0) {
+        if (!dynamicResult.rows || dynamicResult.rows.length === 0) {
           setServerError('The uploaded Excel file contains no data rows.');
           setRawRows([]);
           setRawJsonRows([]);
@@ -555,9 +554,9 @@ export default function InwardExcelImportPage() {
           return;
         }
 
-        setRawJsonRows(jsonRows);
-        setDetectedHeaders(headers);
-        setSampleValues(samples);
+        setRawJsonRows(dynamicResult.rows);
+        setDetectedHeaders(dynamicResult.headers);
+        setSampleValues(dynamicResult.sampleValues);
         setStep('MAPPING');
       } catch (err: any) {
         setServerError(`Failed to parse Excel file: ${err.message || 'Unknown error'}`);
@@ -574,16 +573,21 @@ export default function InwardExcelImportPage() {
     if (!loadedWorkbook) return;
     const worksheet = loadedWorkbook.Sheets[newSheet];
     if (!worksheet) return;
-    const { headers, sampleValues: samples, headerRowIndex } = readExcelSheetHeadersAndSamples(worksheet);
-    const jsonRows: any[] = XLSX.utils.sheet_to_json(worksheet, { range: headerRowIndex, defval: '' });
-    setRawJsonRows(jsonRows);
-    setDetectedHeaders(headers);
-    setSampleValues(samples);
+    const dynamicResult = parseDynamicInwardSheet(worksheet);
+    setRawJsonRows(dynamicResult.rows);
+    setDetectedHeaders(dynamicResult.headers);
+    setSampleValues(dynamicResult.sampleValues);
   };
 
   const handleConfirmMapping = (confirmedMapping: Record<string, string | null>) => {
     setActiveMapping(confirmedMapping);
-    const normalizedRows = applyColumnMapping(rawJsonRows, confirmedMapping, INWARD_IMPORT_FIELDS);
+    let normalizedRows: Record<string, any>[] = [];
+    if (loadedWorkbook && selectedSheet && loadedWorkbook.Sheets[selectedSheet]) {
+      const dynamicResult = parseDynamicInwardSheet(loadedWorkbook.Sheets[selectedSheet], confirmedMapping);
+      normalizedRows = dynamicResult.rows;
+    } else {
+      normalizedRows = applyColumnMapping(rawJsonRows, confirmedMapping, INWARD_IMPORT_FIELDS);
+    }
     setRawRows(normalizedRows);
     setParsedRows(validateAndMapRows(normalizedRows));
     setStep('PREVIEW');
