@@ -177,69 +177,79 @@ export default function InwardExcelImportPage() {
   const parseFrontendImportDate = (val: any): { formatted: string; isValid: boolean; isDefaulted: boolean; rawDisplay: string } => {
     const today = new Date();
     const todayStr = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+    const todayDisplay = `${String(today.getDate()).padStart(2, '0')}/${String(today.getMonth() + 1).padStart(2, '0')}/${today.getFullYear()}`;
 
     if (val === undefined || val === null || (typeof val === 'string' && val.trim() === '')) {
-      return { formatted: todayStr, isValid: true, isDefaulted: true, rawDisplay: '' };
+      return { formatted: todayStr, isValid: true, isDefaulted: true, rawDisplay: todayDisplay };
     }
 
-    // If val is JS Date (e.g. from XLSX cellDates: true)
+    // If val is JS Date (preserve exact calendar date without timezone shift)
     if (val instanceof Date && !isNaN(val.getTime())) {
-      const y = val.getFullYear();
-      const m = String(val.getMonth() + 1).padStart(2, '0');
-      const d = String(val.getDate()).padStart(2, '0');
+      const dObj = new Date(val.getTime() + 12 * 3600 * 1000);
+      const y = dObj.getUTCFullYear();
+      const m = String(dObj.getUTCMonth() + 1).padStart(2, '0');
+      const d = String(dObj.getUTCDate()).padStart(2, '0');
       return { formatted: `${y}-${m}-${d}`, isValid: true, isDefaulted: false, rawDisplay: `${d}/${m}/${y}` };
     }
 
     // If val is a number (Excel serial date number)
     if (typeof val === 'number') {
-      const jsDate = new Date(Math.round((val - 25569) * 86400 * 1000));
-      if (!isNaN(jsDate.getTime())) {
-        const y = jsDate.getUTCFullYear();
-        const m = String(jsDate.getUTCMonth() + 1).padStart(2, '0');
-        const d = String(jsDate.getUTCDate()).padStart(2, '0');
+      if (typeof XLSX !== 'undefined' && XLSX.SSF && typeof XLSX.SSF.parse_date_code === 'function') {
+        const p = XLSX.SSF.parse_date_code(val);
+        if (p && p.y && p.m && p.d) {
+          const y = p.y;
+          const m = String(p.m).padStart(2, '0');
+          const d = String(p.d).padStart(2, '0');
+          return { formatted: `${y}-${m}-${d}`, isValid: true, isDefaulted: false, rawDisplay: `${d}/${m}/${y}` };
+        }
+      }
+      const intVal = Math.floor(val);
+      const adjusted = intVal > 60 ? intVal - 1 : intVal;
+      const dObj = new Date(Date.UTC(1900, 0, adjusted));
+      if (!isNaN(dObj.getTime())) {
+        const y = dObj.getUTCFullYear();
+        const m = String(dObj.getUTCMonth() + 1).padStart(2, '0');
+        const d = String(dObj.getUTCDate()).padStart(2, '0');
         return { formatted: `${y}-${m}-${d}`, isValid: true, isDefaulted: false, rawDisplay: `${d}/${m}/${y}` };
       }
     }
 
     const str = String(val).trim();
 
-    // Check YYYY-MM-DD or YYYY/MM/DD
-    const isoMatch = str.match(/^(\d{4})[-\/](\d{1,2})[-\/](\d{1,2})(?:T.*)?$/);
-    if (isoMatch) {
-      const y = parseInt(isoMatch[1], 10);
-      const m = parseInt(isoMatch[2], 10);
-      const d = parseInt(isoMatch[3], 10);
-      if (m >= 1 && m <= 12 && d >= 1 && d <= 31) {
-        const dt = new Date(y, m - 1, d);
-        if (dt.getFullYear() === y && dt.getMonth() === m - 1 && dt.getDate() === d) {
-          const formatted = `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
-          return { formatted, isValid: true, isDefaulted: false, rawDisplay: str };
-        }
-      }
-    }
-
-    // Check DD/MM/YYYY or DD-MM-YYYY
-    const dmyMatch = str.match(/^(\d{1,2})[-\/](\d{1,2})[-\/](\d{4})$/);
+    // Check DD/MM/YYYY or DD-MM-YYYY (e.g. 23-09-2026 -> 23/09/2026)
+    const dmyMatch = str.match(/^(\d{1,2})[-\/.](\d{1,2})[-\/.](\d{4})$/);
     if (dmyMatch) {
       const d = parseInt(dmyMatch[1], 10);
       const m = parseInt(dmyMatch[2], 10);
       const y = parseInt(dmyMatch[3], 10);
-      if (m >= 1 && m <= 12 && d >= 1 && d <= 31) {
-        const dt = new Date(y, m - 1, d);
-        if (dt.getFullYear() === y && dt.getMonth() === m - 1 && dt.getDate() === d) {
-          const formatted = `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
-          return { formatted, isValid: true, isDefaulted: false, rawDisplay: str };
-        }
+      if (m >= 1 && m <= 12 && d >= 1 && d <= 31 && y >= 1900 && y <= 2100) {
+        const formatted = `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+        const rawDisplay = `${String(d).padStart(2, '0')}/${String(m).padStart(2, '0')}/${y}`;
+        return { formatted, isValid: true, isDefaulted: false, rawDisplay };
+      }
+    }
+
+    // Check YYYY-MM-DD or YYYY/MM/DD
+    const isoMatch = str.match(/^(\d{4})[-\/.](\d{1,2})[-\/.](\d{1,2})(?:T.*)?$/);
+    if (isoMatch) {
+      const y = parseInt(isoMatch[1], 10);
+      const m = parseInt(isoMatch[2], 10);
+      const d = parseInt(isoMatch[3], 10);
+      if (m >= 1 && m <= 12 && d >= 1 && d <= 31 && y >= 1900 && y <= 2100) {
+        const formatted = `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+        const rawDisplay = `${String(d).padStart(2, '0')}/${String(m).padStart(2, '0')}/${y}`;
+        return { formatted, isValid: true, isDefaulted: false, rawDisplay };
       }
     }
 
     // Fallback Date.parse
     const parsed = new Date(str);
     if (!isNaN(parsed.getTime())) {
-      const y = parsed.getFullYear();
-      const m = String(parsed.getMonth() + 1).padStart(2, '0');
-      const d = String(parsed.getDate()).padStart(2, '0');
-      return { formatted: `${y}-${m}-${d}`, isValid: true, isDefaulted: false, rawDisplay: str };
+      const dObj = new Date(parsed.getTime() + 12 * 3600 * 1000);
+      const y = dObj.getUTCFullYear();
+      const m = String(dObj.getUTCMonth() + 1).padStart(2, '0');
+      const d = String(dObj.getUTCDate()).padStart(2, '0');
+      return { formatted: `${y}-${m}-${d}`, isValid: true, isDefaulted: false, rawDisplay: `${d}/${m}/${y}` };
     }
 
     return { formatted: '', isValid: false, isDefaulted: false, rawDisplay: str };
@@ -263,8 +273,8 @@ export default function InwardExcelImportPage() {
     const intraFileKeys = new Map<string, number>();
 
     rows.forEach((row, idx) => {
-      const rawImportDateVal = findColumnValue(row, ['Lot Import Date', 'Import Date', 'Inward Date', 'Lot Date', 'Received Date', 'Date']);
-      const rawGroupCode = String(findColumnValue(row, ['Group Code', 'Group', 'Grp Code', 'GroupCode']) || '').trim();
+      const rawImportDateVal = findColumnValue(row, ['Lot Import Date', 'Import Date', 'Inward Date', 'Lot Date', 'Received Date', 'Date', '__sectionDateFormatted']);
+      const rawGroupCode = String(findColumnValue(row, ['Group Code', 'Group', 'Grp Code', 'GroupCode', 'Grp', 'GrpCd', 'Grp Cd']) || '').trim();
       const rawCustomer = String(findColumnValue(row, ['Customer', 'Customer Name', 'Customer Code', 'Cust', 'Party', 'Party Name', 'PartyName', 'Client', 'Name', 'Company Name', 'Company']) || '').trim();
       const rawWeaver = String(findColumnValue(row, ['Weaver', 'Weaver Name', 'Weaver Code', 'Mill', 'Loom', 'Weaving Mill']) || '').trim();
       const rawQuality = String(findColumnValue(row, ['Quality', 'Fabric Quality', 'Quality Name', 'Quality Code', 'Item', 'Fabric', 'Item Name', 'Sort Name']) || '').trim();
@@ -524,7 +534,7 @@ export default function InwardExcelImportPage() {
     reader.onload = (e) => {
       try {
         const data = new Uint8Array(e.target?.result as ArrayBuffer);
-        const workbook = XLSX.read(data, { type: 'array', cellDates: true });
+        const workbook = XLSX.read(data, { type: 'array', cellDates: false });
         setLoadedWorkbook(workbook);
 
         const sheetNames = workbook.SheetNames;
@@ -1054,7 +1064,7 @@ export default function InwardExcelImportPage() {
   };
 
   return (
-    <div className="p-6 max-w-7xl mx-auto space-y-6">
+    <div className="p-4 sm:p-6 max-w-7xl mx-auto space-y-6">
       {/* Top Header */}
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
         <div>
@@ -1067,18 +1077,18 @@ export default function InwardExcelImportPage() {
           </p>
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3 w-full sm:w-auto">
           <button
             type="button"
             onClick={generateInwardExcelTemplate}
-            className="px-3.5 py-2 bg-white text-slate-700 border border-slate-300 rounded-lg hover:bg-slate-50 transition text-sm font-semibold inline-flex items-center gap-2 shadow-xs cursor-pointer"
+            className="px-3.5 py-2 bg-white text-slate-700 border border-slate-300 rounded-lg hover:bg-slate-50 transition text-sm font-semibold inline-flex items-center justify-center gap-2 shadow-xs cursor-pointer w-full sm:w-auto"
           >
             <Download className="w-4 h-4 text-slate-600" />
             Download Excel Template
           </button>
           <Link
             href="/inward"
-            className="px-3.5 py-2 bg-white text-slate-700 border border-slate-300 rounded-lg hover:bg-slate-50 transition text-sm font-semibold inline-flex items-center gap-2 shadow-xs"
+            className="px-3.5 py-2 bg-white text-slate-700 border border-slate-300 rounded-lg hover:bg-slate-50 transition text-sm font-semibold inline-flex items-center justify-center gap-2 shadow-xs w-full sm:w-auto text-center"
           >
             <ArrowLeft className="w-4 h-4 text-slate-600" />
             Back to Inward Lots

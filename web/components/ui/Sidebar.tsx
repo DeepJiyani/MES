@@ -24,6 +24,7 @@ import {
   AlertTriangle,
   ChevronDown,
   LucideIcon,
+  X,
 } from 'lucide-react';
 
 interface SubMenuItem {
@@ -133,7 +134,12 @@ const ROUTE_PERMISSIONS: Record<string, string[]> = {
   '/users': ['users:read', 'users:manage'],
 };
 
-export default function Sidebar() {
+export interface SidebarProps {
+  isOpen?: boolean;
+  onClose?: () => void;
+}
+
+export default function Sidebar({ isOpen = false, onClose }: SidebarProps) {
   const pathname = usePathname();
   const { user, logout } = useAuth();
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({});
@@ -193,44 +199,71 @@ export default function Sidebar() {
   };
 
   return (
-    <aside aria-label="Sidebar Navigation" className="w-64 bg-gray-900 text-white min-h-screen flex flex-col flex-shrink-0 select-none">
-      {/* Header */}
-      <div className="p-4 border-b border-gray-800 flex-shrink-0">
-        <h1 className="text-xl font-bold tracking-tight text-white">Mill Master MES</h1>
-        {user && (
-          <p className="text-xs text-gray-400 mt-1 flex items-center gap-1.5">
-            <span>Role:</span>
-            <span className="px-1.5 py-0.5 rounded bg-gray-800 text-blue-400 font-semibold uppercase tracking-wider text-[10px]">
-              {user.role}
-            </span>
-          </p>
-        )}
-      </div>
+    <>
+      {/* Mobile Backdrop Overlay */}
+      {isOpen && (
+        <div
+          onClick={onClose}
+          className="fixed inset-0 bg-black/60 backdrop-blur-xs z-40 md:hidden transition-opacity"
+          aria-hidden="true"
+        />
+      )}
 
-      {/* Navigation */}
-      <nav className="flex-1 p-3 space-y-1 overflow-y-auto overflow-x-hidden">
-        {NAVIGATION_ITEMS.map(group => {
-          // Direct top-level navigation item
-          if (group.href) {
-            if (!isItemPermitted(group)) return null;
-            const Icon = group.icon;
-            const active = isRouteActive(group.href);
+      <aside
+        aria-label="Sidebar Navigation"
+        className={`fixed inset-y-0 left-0 z-50 w-64 bg-gray-900 text-white min-h-screen flex flex-col flex-shrink-0 select-none transform transition-transform duration-300 ease-in-out md:static md:translate-x-0 md:z-auto ${
+          isOpen ? 'translate-x-0 shadow-2xl' : '-translate-x-full md:translate-x-0'
+        }`}
+      >
+        {/* Header */}
+        <div className="p-4 border-b border-gray-800 flex-shrink-0 flex items-center justify-between">
+          <div>
+            <h1 className="text-xl font-bold tracking-tight text-white">Mill Master MES</h1>
+            {user && (
+              <p className="text-xs text-gray-400 mt-1 flex items-center gap-1.5">
+                <span>Role:</span>
+                <span className="px-1.5 py-0.5 rounded bg-gray-800 text-blue-400 font-semibold uppercase tracking-wider text-[10px]">
+                  {user.role}
+                </span>
+              </p>
+            )}
+          </div>
+          {/* Mobile Close Button */}
+          <button
+            type="button"
+            onClick={onClose}
+            className="md:hidden p-1.5 text-gray-400 hover:text-white rounded-md hover:bg-gray-800 transition focus:outline-none"
+            aria-label="Close sidebar"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </div>
 
-            return (
-              <Link
-                key={group.href}
-                href={group.href}
-                className={`flex items-center px-3 py-2 text-sm rounded-md transition-colors ${
-                  active
-                    ? 'bg-blue-600 text-white font-semibold shadow-xs'
-                    : 'text-gray-300 hover:bg-gray-800 hover:text-white'
-                }`}
-              >
-                <Icon className="w-4 h-4 mr-3 flex-shrink-0" />
-                <span className="truncate">{group.label}</span>
-              </Link>
-            );
-          }
+        {/* Navigation */}
+        <nav className="flex-1 p-3 space-y-1 overflow-y-auto overflow-x-hidden">
+          {NAVIGATION_ITEMS.map(group => {
+            // Direct top-level navigation item
+            if (group.href) {
+              if (!isItemPermitted(group)) return null;
+              const Icon = group.icon;
+              const active = isRouteActive(group.href);
+
+              return (
+                <Link
+                  key={group.href}
+                  href={group.href}
+                  onClick={() => onClose?.()}
+                  className={`flex items-center px-3 py-2 text-sm rounded-md transition-colors ${
+                    active
+                      ? 'bg-blue-600 text-white font-semibold shadow-xs'
+                      : 'text-gray-300 hover:bg-gray-800 hover:text-white'
+                  }`}
+                >
+                  <Icon className="w-4 h-4 mr-3 flex-shrink-0" />
+                  <span className="truncate">{group.label}</span>
+                </Link>
+              );
+            }
 
           // Expandable Submenu group
           if (group.children) {
@@ -284,6 +317,7 @@ export default function Sidebar() {
                       <Link
                         key={child.href}
                         href={child.href}
+                        onClick={() => onClose?.()}
                         className={`flex items-center px-3 py-1.5 text-xs rounded-md transition-colors ${
                           active
                             ? 'bg-blue-600 text-white font-semibold shadow-xs'
@@ -308,7 +342,10 @@ export default function Sidebar() {
       <div className="p-3 border-t border-gray-800 flex-shrink-0">
         <button
           type="button"
-          onClick={logout}
+          onClick={() => {
+            onClose?.();
+            logout();
+          }}
           className="flex items-center w-full px-3 py-2 text-sm text-gray-300 hover:bg-gray-800 hover:text-red-400 rounded-md transition-colors font-medium"
         >
           <LogOut className="w-4 h-4 mr-3 flex-shrink-0" />
@@ -316,5 +353,6 @@ export default function Sidebar() {
         </button>
       </div>
     </aside>
+    </>
   );
 }

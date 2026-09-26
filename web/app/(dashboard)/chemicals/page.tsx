@@ -118,7 +118,7 @@ export default function ChemicalsPage() {
   };
 
   return (
-    <div className="p-6">
+    <div className="p-4 sm:p-6">
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-6">
         <h1 className="text-2xl font-bold text-slate-900">Chemicals</h1>
         <div className="flex flex-wrap items-center gap-3 w-full sm:w-auto">
@@ -142,13 +142,13 @@ export default function ChemicalsPage() {
             <button
               type="button"
               onClick={() => setIsImportOpen(true)}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-emerald-600 text-white rounded hover:bg-emerald-700 transition font-medium text-sm whitespace-nowrap shadow-sm"
+              className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 bg-emerald-600 text-white rounded hover:bg-emerald-700 transition font-medium text-sm whitespace-nowrap shadow-sm w-full sm:w-auto"
             >
               <FileSpreadsheet className="w-4 h-4" />
               Import from Excel
             </button>
           )}
-          <Link href="/chemicals/new" className="px-4 py-2 bg-blue-600 text-white rounded hover:bg-blue-700 transition font-medium whitespace-nowrap shadow-sm">
+          <Link href="/chemicals/new" className="inline-flex items-center justify-center px-4 py-2 bg-blue-600 text-white rounded hover:bg-blue-700 transition font-medium whitespace-nowrap shadow-sm w-full sm:w-auto text-center">
             Add Chemical
           </Link>
         </div>

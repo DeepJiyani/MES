@@ -498,6 +498,94 @@ export interface DynamicInwardParseResult {
 }
 
 /**
+ * Timezone-safe extraction of calendar date from row cells or text.
+ * Correctly extracts DD-MM-YYYY (e.g. 23-09-2026 -> 23/09/2026), DD/MM/YYYY, YYYY-MM-DD,
+ * Excel serial date numbers, and Date objects.
+ */
+export function extractReportDate(rowValues: any[]): { formatted: string; display: string } | null {
+  if (!rowValues || !Array.isArray(rowValues)) return null;
+
+  for (const cell of rowValues) {
+    if (cell === null || cell === undefined || cell === '') continue;
+
+    // 1. Date object (preserve exact calendar date without timezone shift)
+    if (cell instanceof Date && !isNaN(cell.getTime())) {
+      const dObj = new Date(cell.getTime() + 12 * 3600 * 1000);
+      const y = dObj.getUTCFullYear();
+      const m = dObj.getUTCMonth() + 1;
+      const d = dObj.getUTCDate();
+      return {
+        formatted: `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`,
+        display: `${String(d).padStart(2, '0')}/${String(m).padStart(2, '0')}/${y}`,
+      };
+    }
+
+    // 2. Excel serial number (30000 - 60000 covers 1982 to 2064)
+    if (typeof cell === 'number' && cell >= 30000 && cell <= 60000) {
+      if (typeof XLSX !== 'undefined' && XLSX.SSF && typeof XLSX.SSF.parse_date_code === 'function') {
+        const p = XLSX.SSF.parse_date_code(cell);
+        if (p && p.y && p.m && p.d) {
+          return {
+            formatted: `${p.y}-${String(p.m).padStart(2, '0')}-${String(p.d).padStart(2, '0')}`,
+            display: `${String(p.d).padStart(2, '0')}/${String(p.m).padStart(2, '0')}/${p.y}`,
+          };
+        }
+      }
+      const intVal = Math.floor(cell);
+      const adjusted = intVal > 60 ? intVal - 1 : intVal;
+      const dObj = new Date(Date.UTC(1900, 0, adjusted));
+      if (!isNaN(dObj.getTime())) {
+        const y = dObj.getUTCFullYear();
+        const m = dObj.getUTCMonth() + 1;
+        const d = dObj.getUTCDate();
+        return {
+          formatted: `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`,
+          display: `${String(d).padStart(2, '0')}/${String(m).padStart(2, '0')}/${y}`,
+        };
+      }
+    }
+
+    // 3. String representation
+    const str = String(cell).trim();
+    if (!str) continue;
+
+    // Check for explicit date label prefix e.g. "Date: 23-09-2026" or "Date : 23/09/2026"
+    const prefixMatch = str.match(/(?:date|dated|dt\.?|period|as\s*on|report\s*date)\s*[:=-]?\s*(\d{1,2}[-\/.]\d{1,2}[-\/.]\d{4}|\d{4}[-\/.]\d{1,2}[-\/.]\d{1,2})/i);
+    const candidateStr = prefixMatch ? prefixMatch[1] : str;
+
+    // Match DD-MM-YYYY or DD/MM/YYYY
+    const dmyMatch = candidateStr.match(/\b(\d{1,2})[-\/.](\d{1,2})[-\/.](\d{4})\b/);
+    if (dmyMatch) {
+      const d = parseInt(dmyMatch[1], 10);
+      const m = parseInt(dmyMatch[2], 10);
+      const y = parseInt(dmyMatch[3], 10);
+      if (m >= 1 && m <= 12 && d >= 1 && d <= 31 && y >= 1900 && y <= 2100) {
+        return {
+          formatted: `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`,
+          display: `${String(d).padStart(2, '0')}/${String(m).padStart(2, '0')}/${y}`,
+        };
+      }
+    }
+
+    // Match YYYY-MM-DD or YYYY/MM/DD
+    const ymdMatch = candidateStr.match(/\b(\d{4})[-\/.](\d{1,2})[-\/.](\d{1,2})\b/);
+    if (ymdMatch) {
+      const y = parseInt(ymdMatch[1], 10);
+      const m = parseInt(ymdMatch[2], 10);
+      const d = parseInt(ymdMatch[3], 10);
+      if (m >= 1 && m <= 12 && d >= 1 && d <= 31 && y >= 1900 && y <= 2100) {
+        return {
+          formatted: `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`,
+          display: `${String(d).padStart(2, '0')}/${String(m).padStart(2, '0')}/${y}`,
+        };
+      }
+    }
+  }
+
+  return null;
+}
+
+/**
  * Scans an entire Excel sheet dynamically to detect header rows (which may appear at row 5,
  * row 62, or any arbitrary rows, possibly repeated multiple times).
  * Establishes column mappings per header block, extracts valid data rows, and ignores
@@ -525,6 +613,7 @@ export function parseDynamicInwardSheet(
   let currentHeaderNames: string[] = [];
   let currentColToField = new Map<number, ImportFieldDefinition>();
   let currentActiveMapping: Record<string, string | null> = {};
+  let currentSectionDate: { formatted: string; display: string } | null = null;
 
   const parsedRows: Record<string, any>[] = [];
 
@@ -539,6 +628,12 @@ export function parseDynamicInwardSheet(
 
     // 1. Skip completely blank rows
     if (isBlankRow(row)) continue;
+
+    // Check if this row (title, metadata, or header) declares an actual report date
+    const rowReportDate = extractReportDate(row);
+    if (rowReportDate) {
+      currentSectionDate = rowReportDate;
+    }
 
     // 2. Check if this is a header row
     const headerDetection = detectHeaderRow(row, systemFields);
@@ -642,6 +737,25 @@ export function parseDynamicInwardSheet(
     // If row has very few filled columns and lacks key fields, it's intermediate metadata
     if (filledColCount <= 2 && (!rowObj['Customer'] || !rowObj['Quality'])) {
       continue;
+    }
+
+    // Resolve date: prioritize row's own mapped date if present, else fallback to current section date
+    const rawRowDateVal = rowObj['Lot Import Date'] || rowObj['Date'];
+    if (rawRowDateVal !== undefined && rawRowDateVal !== null && String(rawRowDateVal).trim() !== '') {
+      const parsedRowDate = extractReportDate([rawRowDateVal]);
+      if (parsedRowDate) {
+        rowObj['Lot Import Date'] = parsedRowDate.display;
+        rowObj['Date'] = parsedRowDate.display;
+        rowObj['date'] = parsedRowDate.display;
+        rowObj['lot_import_date'] = parsedRowDate.display;
+        rowObj['__sectionDateFormatted'] = parsedRowDate.formatted;
+      }
+    } else if (currentSectionDate) {
+      rowObj['Lot Import Date'] = currentSectionDate.display;
+      rowObj['Date'] = currentSectionDate.display;
+      rowObj['date'] = currentSectionDate.display;
+      rowObj['lot_import_date'] = currentSectionDate.display;
+      rowObj['__sectionDateFormatted'] = currentSectionDate.formatted;
     }
 
     parsedRows.push(rowObj);
@@ -870,7 +984,7 @@ export const INWARD_IMPORT_FIELDS: ImportFieldDefinition[] = [
     key: 'Group Code',
     label: 'Group Code',
     required: false,
-    aliases: ['Group', 'Grp Code', 'GroupCode', 'Grp', 'Customer Group'],
+    aliases: ['Group', 'Grp Code', 'GroupCode', 'Grp', 'Customer Group', 'GrpCd', 'Grp Cd'],
     description: 'Short customer/group identifier from Inward Book (e.g. ARH, VJS).',
   },
   {

@@ -34,8 +34,8 @@ export class OutwardService {
       const m = parseInt(isoMatch[2], 10);
       const d = parseInt(isoMatch[3], 10);
       if (m >= 1 && m <= 12 && d >= 1 && d <= 31) {
-        const dt = new Date(y, m - 1, d);
-        if (dt.getFullYear() === y && dt.getMonth() === m - 1 && dt.getDate() === d) {
+        const dt = new Date(Date.UTC(y, m - 1, d, 0, 0, 0));
+        if (dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d) {
           return dt;
         }
       }
@@ -47,8 +47,8 @@ export class OutwardService {
       const m = parseInt(dmyMatch[2], 10);
       const y = parseInt(dmyMatch[3], 10);
       if (m >= 1 && m <= 12 && d >= 1 && d <= 31) {
-        const dt = new Date(y, m - 1, d);
-        if (dt.getFullYear() === y && dt.getMonth() === m - 1 && dt.getDate() === d) {
+        const dt = new Date(Date.UTC(y, m - 1, d, 0, 0, 0));
+        if (dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d) {
           return dt;
         }
       }

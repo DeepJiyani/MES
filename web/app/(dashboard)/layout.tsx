@@ -2,18 +2,26 @@
 
 import Sidebar from '@/components/ui/Sidebar';
 import { useAuth } from '@/lib/auth/AuthContext';
-import { useEffect } from 'react';
-import { useRouter } from 'next/navigation';
+import { useEffect, useState } from 'react';
+import { useRouter, usePathname } from 'next/navigation';
+import { Menu } from 'lucide-react';
 
 export default function DashboardLayout({ children }: { children: React.ReactNode }) {
   const { user, loading } = useAuth();
   const router = useRouter();
+  const pathname = usePathname();
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   useEffect(() => {
     if (!loading && !user) {
       router.push('/login');
     }
   }, [user, loading, router]);
+
+  // Close mobile drawer whenever route changes
+  useEffect(() => {
+    setMobileMenuOpen(false);
+  }, [pathname]);
 
   if (loading) {
     return (
@@ -26,9 +34,35 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   if (!user) return null;
 
   return (
-    <div className="flex min-h-screen bg-gray-50">
-      <Sidebar />
-      <main className="flex-1 overflow-auto">
+    <div className="min-h-screen bg-gray-50 flex flex-col md:flex-row">
+      {/* Mobile Top Navigation Header */}
+      <header className="md:hidden flex items-center justify-between bg-gray-900 text-white px-4 py-3 border-b border-gray-800 sticky top-0 z-30 flex-shrink-0">
+        <div className="flex items-center gap-3">
+          <button
+            type="button"
+            onClick={() => setMobileMenuOpen((prev) => !prev)}
+            className="p-1.5 rounded-md text-gray-300 hover:text-white hover:bg-gray-800 focus:outline-none focus:ring-2 focus:ring-inset focus:ring-blue-500 cursor-pointer"
+            aria-label="Toggle navigation menu"
+          >
+            <Menu className="w-5 h-5" />
+          </button>
+          <span className="font-bold tracking-tight text-white text-base">Mill Master MES</span>
+        </div>
+        {user && (
+          <span className="px-2 py-0.5 rounded bg-gray-800 text-blue-400 font-semibold uppercase tracking-wider text-[10px]">
+            {user.role}
+          </span>
+        )}
+      </header>
+
+      {/* Responsive Sidebar */}
+      <Sidebar
+        isOpen={mobileMenuOpen}
+        onClose={() => setMobileMenuOpen(false)}
+      />
+
+      {/* Main Content Viewport */}
+      <main className="flex-1 min-w-0 overflow-x-hidden overflow-y-auto">
         {children}
       </main>
     </div>

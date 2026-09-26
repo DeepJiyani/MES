@@ -108,6 +108,10 @@ export default function PlanningKanbanPage() {
     program: any;
     process: any;
     machine: any;
+    lot?: any;
+    customer?: any;
+    weaver?: any;
+    quality?: any;
   } | null>(null);
 
   const [finishForm, setFinishForm] = useState({
@@ -126,6 +130,10 @@ export default function PlanningKanbanPage() {
     program: any;
     process: any;
     step: any;
+    lot?: any;
+    customer?: any;
+    weaver?: any;
+    quality?: any;
   } | null>(null);
 
   const [issueForm, setIssueForm] = useState({
@@ -453,6 +461,10 @@ export default function PlanningKanbanPage() {
       program: activeExec.program,
       process: activeExec.process,
       machine: machine,
+      lot: activeExec.lot,
+      customer: activeExec.customer,
+      weaver: activeExec.weaver,
+      quality: activeExec.quality,
     });
   };
 
@@ -521,6 +533,10 @@ export default function PlanningKanbanPage() {
       program: activeExec.program,
       process: activeExec.process,
       step: activeExec.step,
+      lot: activeExec.lot,
+      customer: activeExec.customer,
+      weaver: activeExec.weaver,
+      quality: activeExec.quality,
     });
   };
 
@@ -874,40 +890,30 @@ export default function PlanningKanbanPage() {
                                     : 'border-slate-200 hover:border-blue-400 hover:shadow-sm cursor-grab active:cursor-grabbing'
                                 }`}
                               >
-                                <div className="flex items-center justify-between">
-                                  <span className="font-bold text-xs text-slate-900">{item.program.program_id}</span>
-                                  <span className="text-[10px] px-1.5 py-0.5 rounded font-semibold bg-amber-100 text-amber-800">
-                                    Priority: {item.program.priority ?? 0}
-                                  </span>
-                                </div>
-
-                                <div className="space-y-0.5 text-[11px] text-slate-600">
-                                  <div className="flex items-center gap-1 text-blue-700 font-semibold">
-                                    <Layers className="w-3.5 h-3.5 shrink-0" />
-                                    <span>{item.process?.process_name || item.step?.step_name || 'Process Step'}</span>
+                                <div className="flex items-start justify-between gap-1">
+                                  <div className="font-bold text-xs text-slate-900 leading-tight">
+                                    Program {item.program.program_id} · <span className="text-blue-700">{item.process?.process_name || item.step?.step_name || 'Process'}</span>
                                     {item.step?.step_number && (
-                                      <span className="text-[10px] text-slate-500 font-normal">
+                                      <span className="text-[10px] text-slate-400 font-normal ml-1">
                                         (Step {item.step.step_number})
                                       </span>
                                     )}
                                   </div>
-                                  <div>
-                                    <span className="font-semibold text-slate-700">Customer:</span>{' '}
-                                    {item.customer?.company_name || 'N/A'}
+                                  <span className="text-[10px] px-1.5 py-0.5 rounded font-semibold bg-amber-100 text-amber-800 shrink-0">
+                                    P{item.program.priority ?? 0}
+                                  </span>
+                                </div>
+
+                                <div className="space-y-0.5 text-[11px] text-slate-600">
+                                  <div className="font-medium text-slate-800">
+                                    Lot {item.lot?.lot_number || item.lot?.lot_id || 'N/A'} · {item.customer?.company_name || 'N/A'}{item.weaver?.weaver_name ? ` · ${item.weaver.weaver_name}` : (item.lot?.weaver_name ? ` · ${item.lot.weaver_name}` : '')}
                                   </div>
-                                  <div>
-                                    <span className="font-semibold text-slate-700">Fabric Quality:</span>{' '}
+                                  <div className="font-semibold text-slate-700">
                                     {item.quality?.quality_name || item.lot?.quality_name || 'N/A'}
                                   </div>
-                                  <div>
-                                    <span className="font-semibold text-slate-700">Shade:</span>{' '}
-                                    {item.shadeSplit?.shade_code || item.color?.color_name || 'N/A'}
-                                  </div>
-                                  <div>
-                                    <span className="font-semibold text-slate-700">Recipe:</span>{' '}
-                                    <span className="font-mono text-purple-700 font-medium">
-                                      {item.recipe?.recipe_id || 'N/A'}
-                                    </span>
+                                  <div className="flex items-center justify-between text-[10px] text-slate-500 pt-1">
+                                    <span>Shade: <strong className="text-slate-700 font-medium">{item.shadeSplit?.shade_code || item.color?.color_name || 'N/A'}</strong></span>
+                                    <span>Recipe: <strong className="font-mono text-purple-700">{item.recipe?.recipe_id || 'N/A'}</strong></span>
                                   </div>
                                 </div>
 
@@ -1049,12 +1055,12 @@ export default function PlanningKanbanPage() {
                                           : 'bg-emerald-50/60 border-emerald-200'
                                       }`}
                                     >
-                                      <div className="flex items-center justify-between">
-                                        <span className="text-xs font-bold text-slate-900">
-                                          {m.activeExecution.program?.program_id}
-                                        </span>
+                                      <div className="flex items-start justify-between gap-1">
+                                        <div className="text-xs font-bold text-slate-900 leading-tight">
+                                          Program {m.activeExecution.program?.program_id} · <span className="text-blue-700">{m.activeExecution.process?.process_name || m.activeExecution.step?.step_name || 'Process'}</span>
+                                        </div>
                                         <span
-                                          className={`text-[9px] uppercase font-bold px-1.5 py-0.5 rounded ${
+                                          className={`text-[9px] uppercase font-bold px-1.5 py-0.5 rounded shrink-0 ${
                                             m.activeExecution.execution.status === 'IN_PROGRESS'
                                               ? 'bg-blue-200 text-blue-900'
                                               : isBreakdownActive
@@ -1069,9 +1075,11 @@ export default function PlanningKanbanPage() {
                                       </div>
 
                                       <div className="space-y-0.5 text-[11px] text-slate-600">
-                                        <div>
-                                          <span className="font-semibold text-slate-700">Customer:</span>{' '}
-                                          {m.activeExecution.customer?.company_name || 'N/A'}
+                                        <div className="font-medium text-slate-800">
+                                          Lot {m.activeExecution.lot?.lot_number || m.activeExecution.lot?.lot_id || 'N/A'} · {m.activeExecution.customer?.company_name || 'N/A'}{m.activeExecution.weaver?.weaver_name ? ` · ${m.activeExecution.weaver.weaver_name}` : (m.activeExecution.lot?.weaver_name ? ` · ${m.activeExecution.lot.weaver_name}` : '')}
+                                        </div>
+                                        <div className="font-semibold text-slate-700">
+                                          {m.activeExecution.quality?.quality_name || m.activeExecution.lot?.quality_name || 'N/A'}
                                         </div>
                                         <div>
                                           <span className="font-semibold text-slate-700">Shade:</span>{' '}
@@ -1279,8 +1287,8 @@ export default function PlanningKanbanPage() {
       {/* COMPANY BRANDING CONFIGURATION MODAL (Part 5) */}
       {/* ========================================================================= */}
       {isBrandingModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4 animate-in fade-in duration-150">
-          <div className="bg-white rounded-xl shadow-2xl max-w-md w-full p-6 space-y-5 border border-slate-200 animate-in zoom-in-95 duration-150">
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-3 sm:p-4 animate-in fade-in duration-150">
+          <div className="bg-white rounded-xl shadow-2xl max-w-md w-full p-4 sm:p-6 space-y-4 sm:space-y-5 border border-slate-200 animate-in zoom-in-95 duration-150 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between border-b pb-3">
               <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
                 <Building2 className="w-5 h-5 text-blue-600" />
@@ -1387,18 +1395,20 @@ export default function PlanningKanbanPage() {
       {/* FINISH TASK MODAL */}
       {/* ========================================================================= */}
       {finishModal && (
-        <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4 animate-in fade-in duration-150">
-          <div className="bg-white rounded-xl shadow-2xl max-w-lg w-full p-6 space-y-4 border border-slate-200 animate-in zoom-in-95 duration-150">
+        <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-3 sm:p-4 animate-in fade-in duration-150">
+          <div className="bg-white rounded-xl shadow-2xl max-w-lg w-full p-4 sm:p-6 space-y-4 border border-slate-200 animate-in zoom-in-95 duration-150 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between border-b pb-3">
               <div>
-                <h3 className="text-lg font-bold text-slate-900 flex items-center gap-2">
-                  <Check className="w-5 h-5 text-emerald-600" />
-                  <span>Finish Task — {finishModal.program.program_id}</span>
+                <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
+                  <Check className="w-5 h-5 text-emerald-600 shrink-0" />
+                  <span>Program {finishModal.program?.program_id} · <span className="text-blue-700">{finishModal.process?.process_name || 'Process'}</span></span>
                 </h3>
-                <p className="text-xs text-slate-500">
-                  Process: <span className="font-semibold text-slate-700">{finishModal.process.process_name}</span> |
-                  Machine: <span className="font-semibold text-slate-700">{finishModal.machine.machine_name}</span>
-                </p>
+                <div className="text-xs text-slate-700 font-medium mt-1">
+                  Lot {finishModal.lot?.lot_number || finishModal.lot?.lot_id || 'N/A'} · {finishModal.customer?.company_name || 'N/A'}{finishModal.weaver?.weaver_name ? ` · ${finishModal.weaver.weaver_name}` : (finishModal.lot?.weaver_name ? ` · ${finishModal.lot.weaver_name}` : '')}
+                </div>
+                <div className="text-xs text-slate-500">
+                  <span className="font-semibold text-slate-700">{finishModal.quality?.quality_name || finishModal.lot?.quality_name || 'N/A'}</span> | Machine: <span className="font-semibold text-slate-700">{finishModal.machine?.machine_name}</span>
+                </div>
               </div>
               <button
                 type="button"
@@ -1504,8 +1514,8 @@ export default function PlanningKanbanPage() {
       {/* RAISE ISSUE / MACHINE BREAKDOWN MODAL */}
       {/* ========================================================================= */}
       {issueModal && (
-        <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4 animate-in fade-in duration-150">
-          <div className="bg-white rounded-xl shadow-2xl max-w-md w-full p-6 space-y-4 border border-slate-200 animate-in zoom-in-95 duration-150">
+        <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-3 sm:p-4 animate-in fade-in duration-150">
+          <div className="bg-white rounded-xl shadow-2xl max-w-md w-full p-4 sm:p-6 space-y-4 border border-slate-200 animate-in zoom-in-95 duration-150 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between border-b pb-3">
               <div>
                 <h3 className="text-lg font-bold text-slate-900 flex items-center gap-2">
@@ -1528,13 +1538,16 @@ export default function PlanningKanbanPage() {
 
             <form onSubmit={handleIssueSubmit} className="space-y-4 text-xs">
               <div className="bg-amber-50 border border-amber-200 rounded-lg p-2.5 text-amber-900 space-y-1">
-                <div>
-                  <span className="font-semibold">Program:</span> {issueModal.program?.program_id}
+                <div className="font-bold text-xs">
+                  Program {issueModal.program?.program_id} · {issueModal.process?.process_name || 'Current Process'}
                 </div>
-                <div>
-                  <span className="font-semibold">Step:</span> {issueModal.process?.process_name || 'Current Process'}
+                <div className="text-xs text-amber-950 font-medium">
+                  Lot {issueModal.lot?.lot_number || issueModal.lot?.lot_id || 'N/A'} · {issueModal.customer?.company_name || 'N/A'}{issueModal.weaver?.weaver_name ? ` · ${issueModal.weaver.weaver_name}` : (issueModal.lot?.weaver_name ? ` · ${issueModal.lot.weaver_name}` : '')}
                 </div>
-                <div className="text-[11px] text-amber-700 mt-1">
+                <div className="text-xs text-amber-800">
+                  {issueModal.quality?.quality_name || issueModal.lot?.quality_name || 'N/A'}
+                </div>
+                <div className="text-[11px] text-amber-700 mt-1 pt-1 border-t border-amber-200/60">
                   Reporting a breakdown will immediately pause this execution and mark the workstation as{' '}
                   <strong>MAINTENANCE</strong>.
                 </div>

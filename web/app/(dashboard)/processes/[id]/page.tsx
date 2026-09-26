@@ -240,7 +240,7 @@ export default function EditProcessPage() {
   }
 
   return (
-    <div className="p-6 max-w-3xl mx-auto">
+    <div className="p-4 sm:p-6 max-w-3xl mx-auto">
       <div className="flex justify-between items-center mb-6">
         <div>
           <h1 className="text-2xl font-bold text-slate-900">Edit Process</h1>
@@ -258,7 +258,7 @@ export default function EditProcessPage() {
         </div>
       )}
 
-      <form onSubmit={handleSubmit} className="bg-white p-6 rounded-lg shadow border border-slate-200 space-y-6">
+      <form onSubmit={handleSubmit} className="bg-white p-4 sm:p-6 rounded-lg shadow border border-slate-200 space-y-6">
         {codeValue && (
           <div className="bg-slate-50 p-3 rounded border border-slate-200 flex justify-between items-center">
             <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider">Process Code</span>
@@ -422,7 +422,13 @@ export default function EditProcessPage() {
           </div>
         </div>
 
-        <div className="pt-4 flex gap-4">
+        <div className="pt-4 flex flex-col-reverse sm:flex-row gap-3 sm:gap-4">
+          <Link
+            href="/processes"
+            className="px-4 py-2 bg-slate-100 text-slate-700 font-medium rounded hover:bg-slate-200 text-center w-full transition border border-slate-300"
+          >
+            Cancel
+          </Link>
           <button
             type="submit"
             disabled={submitting}
@@ -430,19 +436,13 @@ export default function EditProcessPage() {
           >
             {submitting ? 'Saving Changes...' : 'Update Process'}
           </button>
-          <Link
-            href="/processes"
-            className="px-4 py-2 bg-slate-100 text-slate-700 font-medium rounded hover:bg-slate-200 text-center w-full transition border border-slate-300"
-          >
-            Cancel
-          </Link>
         </div>
       </form>
 
       {/* Add New Parameter Modal */}
       {showAddParamModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-4 animate-in fade-in duration-150">
-          <div className="bg-white rounded-xl shadow-2xl border border-slate-200 max-w-md w-full p-6 animate-in zoom-in-95 duration-150">
+          <div className="bg-white rounded-xl shadow-2xl border border-slate-200 max-w-md w-full p-6 animate-in zoom-in-95 duration-150 max-h-[90vh] overflow-y-auto">
             <div className="flex justify-between items-center mb-4">
               <h2 className="text-lg font-bold text-slate-900">New Technical Parameter</h2>
               <button
@@ -547,7 +547,7 @@ export default function EditProcessPage() {
       {/* Add New Machine Class Modal */}
       {showAddClassModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-4 animate-in fade-in duration-150">
-          <div className="bg-white rounded-xl shadow-2xl border border-slate-200 max-w-md w-full p-6 animate-in zoom-in-95 duration-150">
+          <div className="bg-white rounded-xl shadow-2xl border border-slate-200 max-w-md w-full p-6 animate-in zoom-in-95 duration-150 max-h-[90vh] overflow-y-auto">
             <div className="flex justify-between items-center mb-4">
               <h2 className="text-lg font-bold text-slate-900">New Machine Class</h2>
               <button

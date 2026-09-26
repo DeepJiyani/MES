@@ -50,7 +50,7 @@ export default function MasterRecipeDetailPage() {
   }
 
   return (
-    <div className="p-6 max-w-7xl mx-auto space-y-6">
+    <div className="p-4 sm:p-6 max-w-7xl mx-auto space-y-6">
       {/* Header */}
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
         <div>
@@ -66,11 +66,11 @@ export default function MasterRecipeDetailPage() {
           <p className="text-sm text-slate-500 mt-1">Approved Master Dyeing Recipe</p>
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3 w-full sm:w-auto">
           <button
             type="button"
             onClick={() => setShowPrintModal(true)}
-            className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-sm font-semibold border border-slate-300 transition flex items-center gap-1.5 shadow-xs cursor-pointer"
+            className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-sm font-semibold border border-slate-300 transition flex items-center justify-center gap-1.5 shadow-xs cursor-pointer flex-1 sm:flex-none"
             title="Print Master Recipe Card"
           >
             <Printer className="w-4 h-4 text-slate-600" />
@@ -79,20 +79,20 @@ export default function MasterRecipeDetailPage() {
           {canDuplicate && (
             <Link
               href={`/lab/new?duplicateRecipeId=${recipe.id}`}
-              className="px-4 py-2 bg-purple-600 text-white rounded-lg text-sm font-semibold hover:bg-purple-700 transition flex items-center gap-1.5 shadow-sm"
+              className="px-4 py-2 bg-purple-600 text-white rounded-lg text-sm font-semibold hover:bg-purple-700 transition flex items-center justify-center gap-1.5 shadow-sm flex-1 sm:flex-none"
             >
               <Copy className="w-4 h-4" />
               Duplicate Recipe
             </Link>
           )}
-          <Link href="/recipes" className="text-sm text-slate-600 hover:text-slate-900 font-medium">
+          <Link href="/recipes" className="text-sm text-slate-600 hover:text-slate-900 font-medium w-full sm:w-auto text-center py-1 sm:py-0">
             ← Back to Master Recipes
           </Link>
         </div>
       </div>
 
       {/* Recipe Header Overview Card */}
-      <div className="bg-white rounded-lg shadow border border-slate-200 p-6 space-y-4">
+      <div className="bg-white rounded-lg shadow border border-slate-200 p-4 sm:p-6 space-y-4">
         <h2 className="text-xs uppercase font-bold text-slate-400 tracking-wider">Master Recipe Configuration</h2>
         <div className="grid grid-cols-2 md:grid-cols-4 gap-6">
           <div>
@@ -144,7 +144,7 @@ export default function MasterRecipeDetailPage() {
       </div>
 
       {/* Cloned Process Steps & Chemicals List */}
-      <div className="bg-white rounded-lg shadow border border-slate-200 p-6 space-y-6">
+      <div className="bg-white rounded-lg shadow border border-slate-200 p-4 sm:p-6 space-y-6">
         <div className="border-b pb-4">
           <div className="flex items-center justify-between">
             <div>
@@ -346,7 +346,7 @@ export default function MasterRecipeDetailPage() {
                         </table>
                       </div>
                     ) : (
-                      <div className="grid grid-cols-3 gap-4 text-xs bg-white p-3 rounded border border-slate-200 text-slate-700">
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4 text-xs bg-white p-3 rounded border border-slate-200 text-slate-700">
                         <div>Temp Target: <span className="font-semibold text-slate-900">{step.temperature_target ? `${step.temperature_target} °C` : 'N/A'}</span></div>
                         <div>Ramp Rate: <span className="font-semibold text-slate-900">{step.ramp_rate ? `${step.ramp_rate} °C/min` : 'N/A'}</span></div>
                         <div>Dwell Time: <span className="font-semibold text-slate-900">{step.dwell_time ? `${step.dwell_time} min` : 'N/A'}</span></div>

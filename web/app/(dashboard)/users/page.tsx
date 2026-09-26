@@ -92,7 +92,7 @@ export default function UsersPage() {
   };
 
   return (
-    <div className="p-6">
+    <div className="p-4 sm:p-6">
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-6">
         <h1 className="text-2xl font-bold text-slate-900">User Management</h1>
         <div className="flex flex-wrap items-center gap-3 w-full sm:w-auto">
@@ -114,7 +114,7 @@ export default function UsersPage() {
           />
           <Link
             href="/users/new"
-            className="px-4 py-2 bg-blue-600 text-white rounded hover:bg-blue-700 transition font-medium shadow-sm"
+            className="px-4 py-2 bg-blue-600 text-white rounded hover:bg-blue-700 transition font-medium shadow-sm whitespace-nowrap text-center"
           >
             Add User
           </Link>
@@ -142,7 +142,7 @@ export default function UsersPage() {
           No users found for the selected status/search.
         </div>
       ) : (
-        <div className="bg-white rounded-lg shadow overflow-hidden border border-slate-200">
+        <div className="bg-white rounded-lg shadow overflow-x-auto border border-slate-200">
           <table className="min-w-full divide-y divide-slate-200">
             <thead className="bg-slate-100">
               <tr>

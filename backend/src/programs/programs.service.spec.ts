@@ -310,16 +310,42 @@ describe('ProgramsService', () => {
 
   describe('findAll and findOne', () => {
     it('findAll should return programs list', async () => {
+      const mockPrograms = [
+        {
+          program: { id: 'prog-1', lot_id: 'lot-1' },
+          lot: { id: 'lot-1', customer_id: 'cust-1' },
+          customer: { id: 'cust-1', company_name: 'Customer A' },
+          weaver: null,
+          quality: null,
+        },
+      ];
       mockDb.select.mockReturnValue({
         from: jest.fn().mockReturnValue({
-          where: jest.fn().mockReturnValue({
-            orderBy: jest.fn().mockResolvedValue([{ id: 'prog-1' }]),
+          leftJoin: jest.fn().mockReturnValue({
+            leftJoin: jest.fn().mockReturnValue({
+              leftJoin: jest.fn().mockReturnValue({
+                leftJoin: jest.fn().mockReturnValue({
+                  where: jest.fn().mockReturnValue({
+                    orderBy: jest.fn().mockResolvedValue(mockPrograms),
+                  }),
+                }),
+              }),
+            }),
           }),
         }),
       });
 
       const res = await service.findAll({ status: 'PENDING_ALLOTMENT' });
-      expect(res).toEqual([{ id: 'prog-1' }]);
+      expect(res).toEqual([
+        {
+          id: 'prog-1',
+          lot_id: 'lot-1',
+          lot: { id: 'lot-1', customer_id: 'cust-1' },
+          customer: { id: 'cust-1', company_name: 'Customer A' },
+          weaver: null,
+          quality: null,
+        },
+      ]);
     });
 
     it('findOne should return program with steps or throw NotFoundException', async () => {
@@ -581,10 +607,13 @@ describe('ProgramsService', () => {
       ).rejects.toThrow(ConflictException);
     });
 
-    it('TEST F: INSUFFICIENT ROLLS - rejects with ConflictException when requested rolls > available', async () => {
+    it('TEST F: INSUFFICIENT ROLLS - dynamically generates additional pieces when requested rolls > available', async () => {
+      const insertedPieces: any[] = [];
+      const insertedProgramRolls: any[] = [];
       mockDb.transaction.mockImplementation(async (callback: any) => {
         let selectCall = 0;
         const mockTx = {
+          execute: jest.fn().mockResolvedValue([{ code: 'PRG-20260831-0005' }]),
           select: jest.fn().mockImplementation(() => {
             selectCall++;
             return {
@@ -618,13 +647,13 @@ describe('ProgramsService', () => {
                   };
                 }
                 if (selectCall === 5) {
-                  // Only 2 pieces in lot
+                  // Only 2 pieces in lot initially
                   return {
                     where: jest.fn().mockReturnValue({
                       orderBy: jest.fn().mockReturnValue({
                         for: jest.fn().mockResolvedValue([
-                          { id: 'p-1', piece_number: 1 },
-                          { id: 'p-2', piece_number: 2 },
+                          { id: 'p-1', piece_number: '1' },
+                          { id: 'p-2', piece_number: '2' },
                         ]),
                       }),
                     }),
@@ -641,13 +670,50 @@ describe('ProgramsService', () => {
               }),
             };
           }),
+          insert: jest.fn().mockImplementation((table) => ({
+            values: jest.fn().mockImplementation((val) => {
+              if (val?.piece_number) {
+                const piece = { id: `p-new-${val.piece_number}`, ...val };
+                insertedPieces.push(piece);
+                return {
+                  returning: jest.fn().mockResolvedValue([piece]),
+                };
+              }
+              if (Array.isArray(val)) {
+                for (const item of val) {
+                  if (item?.piece_id) insertedProgramRolls.push(item);
+                }
+              } else if (val?.piece_id) {
+                insertedProgramRolls.push(val);
+              }
+              return {
+                returning: jest.fn().mockResolvedValue([
+                  {
+                    id: 'prog-uuid-new',
+                    program_id: 'PRG-20260831-0005',
+                    lot_id: directDto.lot_id,
+                    number_of_rolls: 4,
+                    status: 'PENDING_ALLOTMENT',
+                  },
+                ]),
+              };
+            }),
+          })),
+          update: jest.fn().mockReturnValue({
+            set: jest.fn().mockReturnValue({
+              where: jest.fn().mockResolvedValue([]),
+            }),
+          }),
         };
         return callback(mockTx);
       });
 
-      await expect(
-        service.createProgramDirect(directDto, 'user-1') // requests 4 rolls, only 2 available
-      ).rejects.toThrow(ConflictException);
+      const res = await service.createProgramDirect(directDto, 'user-1'); // requests 4 rolls, 2 exist, 2 generated
+      expect(res.program_id).toBe('PRG-20260831-0005');
+      expect(insertedPieces.length).toBe(2);
+      expect(insertedPieces[0].piece_number).toBe('3');
+      expect(insertedPieces[1].piece_number).toBe('4');
+      expect(insertedProgramRolls.length).toBe(4);
     });
 
     it('TEST G: DOUBLE ALLOCATION PREVENTION - excludes already assigned rolls from FIFO allocation', async () => {

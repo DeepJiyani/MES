@@ -41,8 +41,8 @@ export default function LoginPage() {
   };
 
   return (
-    <div className="flex items-center justify-center min-h-screen bg-slate-100">
-      <div className="p-8 bg-white shadow-xl rounded-xl w-full max-w-md border border-slate-200">
+    <div className="flex items-center justify-center min-h-screen bg-slate-100 p-4">
+      <div className="p-6 sm:p-8 bg-white shadow-xl rounded-xl w-full max-w-md border border-slate-200">
         <h1 className="text-2xl font-bold text-center mb-6 text-slate-900">Mill Master MES</h1>
         <form onSubmit={handleSubmit} className="space-y-4" autoComplete="off">
           <div>

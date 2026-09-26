@@ -117,7 +117,7 @@ export default function InwardSamplePage() {
   };
 
   return (
-    <div className="p-6 space-y-6">
+    <div className="p-4 sm:p-6 space-y-6">
       {/* Page Header */}
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
         <div>
@@ -125,10 +125,10 @@ export default function InwardSamplePage() {
           <p className="text-sm text-slate-500 mt-1">Manage incoming sample grey fabric consignments, laboratory testing, and sample lots</p>
         </div>
         {canCreate && (
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
             <Link
               href="/inward/sample/new"
-              className="px-4 py-2 bg-amber-600 text-white rounded-lg hover:bg-amber-700 transition font-semibold whitespace-nowrap shadow-sm inline-flex items-center gap-2"
+              className="px-4 py-2 bg-amber-600 text-white rounded-lg hover:bg-amber-700 transition font-semibold whitespace-nowrap shadow-sm inline-flex items-center justify-center gap-2 w-full sm:w-auto text-center"
             >
               <FlaskConical className="w-4 h-4" />
               + Add Sample Inward

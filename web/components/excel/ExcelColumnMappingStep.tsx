@@ -270,7 +270,7 @@ export function ExcelColumnMappingStep({
       {/* Mapping Table */}
       <div className="bg-white border border-slate-200 rounded-xl overflow-hidden shadow-xs">
         <div className="overflow-x-auto">
-          <table className="w-full text-left text-sm">
+          <table className="w-full min-w-[550px] text-left text-sm">
             <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 uppercase text-[11px] font-bold tracking-wider">
               <tr>
                 <th className="py-3 px-4 w-[38%]">Excel Column & Sample Value</th>

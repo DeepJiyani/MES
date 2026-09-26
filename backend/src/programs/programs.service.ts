@@ -538,12 +538,45 @@ export class ProgramsService implements OnModuleInit {
       const allocatedIds = new Set(allocatedRows.map((r: any) => r.piece_id));
       const availablePieces = allPieces.filter((p) => !allocatedIds.has(p.id));
 
-      if (availablePieces.length < requestedRolls) {
-        throw new ConflictException(`Insufficient available rolls. Requested ${requestedRolls}, but only ${availablePieces.length} available.`);
-      }
+      let assignedPieces: any[] = [];
+      if (availablePieces.length >= requestedRolls) {
+        // Select oldest eligible available rolls (FIFO)
+        assignedPieces = availablePieces.slice(0, requestedRolls);
+      } else {
+        // Assign all currently available pieces
+        assignedPieces = [...availablePieces];
+        const additionalNeeded = requestedRolls - availablePieces.length;
 
-      // Select oldest eligible available rolls (FIFO)
-      const assignedPieces = availablePieces.slice(0, requestedRolls);
+        // Find highest existing piece number to continue the sequence
+        let maxPieceNum = 0;
+        for (const p of allPieces) {
+          const num = parseInt(p.piece_number, 10);
+          if (!isNaN(num) && num > maxPieceNum) {
+            maxPieceNum = num;
+          }
+        }
+
+        // Generate additional pieces to satisfy requested rolls without altering inward_lots.received_takas
+        for (let i = 1; i <= additionalNeeded; i++) {
+          const pieceNumber = (maxPieceNum + i).toString();
+          const barcode = `ROLL-${inwardLot.id}-${pieceNumber}`;
+          const [newPiece] = await tx
+            .insert(inwardSchema.inward_pieces)
+            .values({
+              lot_id: inwardLot.id,
+              piece_number: pieceNumber,
+              gross_weight_kg: null,
+              tare_weight_kg: '0.000',
+              net_weight_kg: null,
+              measured_length_m: null,
+              barcode,
+              status: 'ACTIVE',
+              lineage_status: 'ACTIVE',
+            } as any)
+            .returning();
+          assignedPieces.push(newPiece);
+        }
+      }
 
       // 7. Generate program_id
       const now = new Date();
@@ -640,7 +673,29 @@ export class ProgramsService implements OnModuleInit {
       if (filters?.lot_id) conditions.push(eq(programsSchema.programs.lot_id, filters.lot_id));
       if (filters?.shade_split_id) conditions.push(eq(programsSchema.programs.shade_split_id, filters.shade_split_id));
       const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
-      return this.db.select().from(programsSchema.programs).where(whereClause).orderBy(desc(programsSchema.programs.created_at));
+      const rows = await this.db
+        .select({
+          program: programsSchema.programs,
+          lot: inwardSchema.inward_lots,
+          customer: mastersSchema.customers,
+          weaver: mastersSchema.weavers,
+          quality: mastersSchema.qualities,
+        })
+        .from(programsSchema.programs)
+        .leftJoin(inwardSchema.inward_lots, eq(programsSchema.programs.lot_id, inwardSchema.inward_lots.id))
+        .leftJoin(mastersSchema.customers, eq(inwardSchema.inward_lots.customer_id, mastersSchema.customers.id))
+        .leftJoin(mastersSchema.weavers, eq(inwardSchema.inward_lots.weaver_id, mastersSchema.weavers.id))
+        .leftJoin(mastersSchema.qualities, eq(inwardSchema.inward_lots.quality_id, mastersSchema.qualities.id))
+        .where(whereClause)
+        .orderBy(desc(programsSchema.programs.created_at));
+
+      return rows.map((r) => ({
+        ...r.program,
+        lot: r.lot,
+        customer: r.customer,
+        weaver: r.weaver,
+        quality: r.quality,
+      }));
     }
 
     const { page, pageSize, offset } = getPaginationParams(filters);
@@ -670,14 +725,32 @@ export class ProgramsService implements OnModuleInit {
     const total = Number(countRes?.count || 0);
 
     const rows = await this.db
-      .select()
+      .select({
+        program: programsSchema.programs,
+        lot: inwardSchema.inward_lots,
+        customer: mastersSchema.customers,
+        weaver: mastersSchema.weavers,
+        quality: mastersSchema.qualities,
+      })
       .from(programsSchema.programs)
+      .leftJoin(inwardSchema.inward_lots, eq(programsSchema.programs.lot_id, inwardSchema.inward_lots.id))
+      .leftJoin(mastersSchema.customers, eq(inwardSchema.inward_lots.customer_id, mastersSchema.customers.id))
+      .leftJoin(mastersSchema.weavers, eq(inwardSchema.inward_lots.weaver_id, mastersSchema.weavers.id))
+      .leftJoin(mastersSchema.qualities, eq(inwardSchema.inward_lots.quality_id, mastersSchema.qualities.id))
       .where(whereClause)
       .orderBy(desc(programsSchema.programs.created_at), desc(programsSchema.programs.id))
       .limit(pageSize)
       .offset(offset);
 
-    return buildPaginatedResult(rows, total, page, pageSize);
+    const flattened = rows.map((r) => ({
+      ...r.program,
+      lot: r.lot,
+      customer: r.customer,
+      weaver: r.weaver,
+      quality: r.quality,
+    }));
+
+    return buildPaginatedResult(flattened, total, page, pageSize);
   }
 
   async findOne(id: string) {

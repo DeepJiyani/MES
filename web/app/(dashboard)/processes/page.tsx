@@ -112,7 +112,7 @@ export default function ProcessesPage() {
   };
 
   return (
-    <div className="p-6">
+    <div className="p-4 sm:p-6">
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-6">
         <h1 className="text-2xl font-bold text-slate-900">Processes</h1>
         <div className="flex flex-wrap items-center gap-3 w-full sm:w-auto">
@@ -132,7 +132,7 @@ export default function ProcessesPage() {
             onChange={(e) => setSearchQuery(e.target.value)}
             className="border border-slate-300 text-slate-900 bg-white rounded px-3 py-1.5 text-sm w-full sm:w-64 focus:ring-blue-500 focus:border-blue-500 shadow-sm"
           />
-          <Link href="/processes/new" className="px-4 py-2 bg-blue-600 text-white rounded hover:bg-blue-700 transition font-medium whitespace-nowrap shadow-sm">
+          <Link href="/processes/new" className="inline-flex items-center justify-center px-4 py-2 bg-blue-600 text-white rounded hover:bg-blue-700 transition font-medium whitespace-nowrap shadow-sm w-full sm:w-auto text-center">
             Add Process
           </Link>
         </div>

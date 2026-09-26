@@ -168,7 +168,7 @@ export default function EditChemicalPage() {
   }
 
   return (
-    <div className="p-6 max-w-2xl mx-auto">
+    <div className="p-4 sm:p-6 max-w-2xl mx-auto">
       <div className="flex justify-between items-center mb-6">
         <h1 className="text-2xl font-bold text-slate-900">Edit Chemical</h1>
         <Link href="/chemicals" className="text-blue-600 hover:underline font-medium">Back to Chemicals</Link>
@@ -181,7 +181,7 @@ export default function EditChemicalPage() {
         </div>
       )}
 
-      <form onSubmit={handleSubmit} className="bg-white p-6 rounded-xl shadow-xs border border-slate-200 space-y-4">
+      <form onSubmit={handleSubmit} className="bg-white p-4 sm:p-6 rounded-xl shadow-xs border border-slate-200 space-y-4">
         {/* 1. Chemical Code */}
         <div>
           <label className="block text-sm font-medium text-slate-700 mb-1">Chemical Code</label>
@@ -308,7 +308,13 @@ export default function EditChemicalPage() {
           </select>
         </div>
 
-        <div className="pt-4 flex gap-4">
+        <div className="pt-4 flex flex-col-reverse sm:flex-row gap-3 sm:gap-4">
+          <Link
+            href="/chemicals"
+            className="px-5 py-2.5 bg-white hover:bg-slate-50 text-slate-700 font-semibold rounded-lg border border-slate-300 shadow-2xs text-center w-full transition"
+          >
+            Cancel
+          </Link>
           <button
             type="submit"
             disabled={submitting}
@@ -316,19 +322,13 @@ export default function EditChemicalPage() {
           >
             {submitting ? 'Saving Changes...' : 'Update Chemical'}
           </button>
-          <Link
-            href="/chemicals"
-            className="px-5 py-2.5 bg-white hover:bg-slate-50 text-slate-700 font-semibold rounded-lg border border-slate-300 shadow-2xs text-center w-full transition"
-          >
-            Cancel
-          </Link>
         </div>
       </form>
 
       {/* Modal: Add New Unit */}
       {showAddUnitModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-4 animate-in fade-in duration-150">
-          <div className="bg-white rounded-xl shadow-2xl border border-slate-200 max-w-md w-full p-6 animate-in zoom-in-95 duration-150">
+          <div className="bg-white rounded-xl shadow-2xl border border-slate-200 max-w-md w-full p-6 animate-in zoom-in-95 duration-150 max-h-[90vh] overflow-y-auto">
             <div className="flex justify-between items-center mb-4 border-b pb-3">
               <h2 className="text-lg font-bold text-slate-900">New Unit</h2>
               <button

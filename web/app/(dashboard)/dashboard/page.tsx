@@ -19,9 +19,9 @@ export default function DashboardPage() {
   ];
 
   return (
-    <div className="p-8">
-      <div className="mb-8">
-        <h1 className="text-3xl font-bold text-gray-900">Welcome to Mill Master MES</h1>
+    <div className="p-4 sm:p-6 md:p-8">
+      <div className="mb-6 sm:mb-8">
+        <h1 className="text-2xl sm:text-3xl font-bold text-gray-900">Welcome to Mill Master MES</h1>
         {user && (
           <p className="text-gray-600 mt-2">
             Logged in as <span className="font-semibold text-blue-600">{user.username}</span> ({user.role})
@@ -29,7 +29,7 @@ export default function DashboardPage() {
         )}
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-6">
         {cards
           .filter((card) => user && card.roles.includes(user.role))
           .map((card) => {
@@ -38,7 +38,7 @@ export default function DashboardPage() {
               <Link
                 key={card.href}
                 href={card.href}
-                className="p-6 bg-white rounded-xl shadow-sm border border-gray-100 hover:shadow-md transition-shadow group"
+                className="p-5 sm:p-6 bg-white rounded-xl shadow-sm border border-gray-100 hover:shadow-md transition-shadow group"
               >
                 <div className="flex items-center justify-between mb-4">
                   <div className="p-3 bg-blue-50 text-blue-600 rounded-lg group-hover:bg-blue-600 group-hover:text-white transition-colors">

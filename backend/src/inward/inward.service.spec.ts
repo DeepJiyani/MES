@@ -1890,7 +1890,7 @@ describe('InwardService', () => {
 
       expect(result.success).toBe(true);
       expect(result.importedLotsCount).toBe(2);
-      expect(result.receiptsCount).toBe(1);
+      expect(result.receiptsCount).toBe(2);
       expect(result.rollsCount).toBe(7); // 5 + 2 rolls
       expect(mockAuditService.logTx).toHaveBeenCalled();
     });

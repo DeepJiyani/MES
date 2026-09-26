@@ -227,7 +227,7 @@ export default function EditWeaverPage() {
   }
 
   return (
-    <div className="p-6 max-w-2xl mx-auto">
+    <div className="p-4 sm:p-6 max-w-2xl mx-auto">
       <div className="flex justify-between items-center mb-6">
         <h1 className="text-2xl font-bold text-slate-900">Edit Weaver</h1>
         <Link href="/weavers" className="text-blue-600 hover:underline font-medium">Back to Weavers</Link>
@@ -240,7 +240,7 @@ export default function EditWeaverPage() {
         </div>
       )}
 
-      <form onSubmit={handleSubmit} className="bg-white p-6 rounded-xl shadow-xs border border-slate-200 space-y-4">
+      <form onSubmit={handleSubmit} className="bg-white p-4 sm:p-6 rounded-xl shadow-xs border border-slate-200 space-y-4">
         <div>
           <label className="block text-sm font-medium text-slate-700 mb-1 capitalize">weaver code (Read-Only)</label>
           <input
@@ -359,7 +359,13 @@ export default function EditWeaverPage() {
           />
         </div>
 
-        <div className="pt-4 flex gap-4">
+        <div className="pt-4 flex flex-col-reverse sm:flex-row gap-3 sm:gap-4">
+          <Link
+            href="/weavers"
+            className="px-5 py-2.5 bg-white hover:bg-slate-50 text-slate-700 font-semibold rounded-lg border border-slate-300 shadow-2xs text-center w-full transition"
+          >
+            Cancel
+          </Link>
           <button
             type="submit"
             disabled={submitting}
@@ -367,19 +373,13 @@ export default function EditWeaverPage() {
           >
             {submitting ? 'Saving Changes...' : 'Update Weaver'}
           </button>
-          <Link
-            href="/weavers"
-            className="px-5 py-2.5 bg-white hover:bg-slate-50 text-slate-700 font-semibold rounded-lg border border-slate-300 shadow-2xs text-center w-full transition"
-          >
-            Cancel
-          </Link>
         </div>
       </form>
 
       {/* Modal: Add New Loom Type */}
       {showAddLoomTypeModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-4 animate-in fade-in duration-150">
-          <div className="bg-white rounded-xl shadow-2xl border border-slate-200 max-w-md w-full p-6 animate-in zoom-in-95 duration-150">
+          <div className="bg-white rounded-xl shadow-2xl border border-slate-200 max-w-md w-full p-6 animate-in zoom-in-95 duration-150 max-h-[90vh] overflow-y-auto">
             <div className="flex justify-between items-center mb-4 border-b pb-3">
               <h2 className="text-lg font-bold text-slate-900">New Loom Type</h2>
               <button
@@ -451,7 +451,7 @@ export default function EditWeaverPage() {
       {/* Modal: Add New Quality Rating */}
       {showAddQualityRatingModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-4 animate-in fade-in duration-150">
-          <div className="bg-white rounded-xl shadow-2xl border border-slate-200 max-w-md w-full p-6 animate-in zoom-in-95 duration-150">
+          <div className="bg-white rounded-xl shadow-2xl border border-slate-200 max-w-md w-full p-6 animate-in zoom-in-95 duration-150 max-h-[90vh] overflow-y-auto">
             <div className="flex justify-between items-center mb-4 border-b pb-3">
               <h2 className="text-lg font-bold text-slate-900">New Quality Rating</h2>
               <button

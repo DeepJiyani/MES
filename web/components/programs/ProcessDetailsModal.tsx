@@ -459,10 +459,16 @@ export function ProcessDetailsModal({
                   </span>
                 )}
               </div>
-              <h2 className="text-lg font-bold text-slate-900 flex items-center gap-2">
-                <span>Program: {selectedDetailStep.program?.program_id || selectedDetailStep.program_id}</span>
+              <h2 className="text-base font-bold text-slate-900">
+                Program {selectedDetailStep.program?.program_id || selectedDetailStep.program_id} · <span className="text-blue-700">{selectedDetailStep.process?.process_name || selectedDetailStep.step?.step_name || 'Process'}</span>
               </h2>
-              <p className="text-xs text-slate-500">
+              <div className="text-xs text-slate-700 font-medium">
+                Lot {selectedDetailStep.lot?.lot_number || selectedDetailStep.lot?.lot_id || 'N/A'} · {selectedDetailStep.customer?.company_name || 'N/A'}{(selectedDetailStep.weaver?.weaver_name || selectedDetailStep.lot?.weaver_name) ? ` · ${selectedDetailStep.weaver?.weaver_name || selectedDetailStep.lot?.weaver_name}` : ''}
+              </div>
+              <div className="text-xs text-slate-600 font-semibold">
+                {selectedDetailStep.quality?.quality_name || selectedDetailStep.lot?.quality_name || 'N/A'}
+              </div>
+              <p className="text-xs text-slate-500 pt-0.5">
                 Required Machine Class:{' '}
                 <strong className="text-blue-700 font-mono">
                   {matchedV2Process?.required_machine_class ||

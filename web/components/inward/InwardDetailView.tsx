@@ -115,15 +115,15 @@ export function InwardDetailView({ id, expectedType }: InwardDetailViewProps) {
   const childLots: any[] = isParent ? (lot.children || []) : [lot];
 
   return (
-    <div className="p-6 max-w-7xl mx-auto space-y-6">
+    <div className="p-4 sm:p-6 max-w-7xl mx-auto space-y-4 sm:space-y-6">
       {/* Top Breadcrumb & Header */}
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
         <div>
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-2 sm:gap-3">
             <span className={`px-2.5 py-1 rounded font-mono font-bold text-sm ${isSampleContext ? 'bg-amber-100 text-amber-900 border border-amber-200' : 'bg-blue-100 text-blue-900 border border-blue-200'}`}>
               {isSampleContext ? 'INWARD SAMPLE' : 'INWARD LOT'}
             </span>
-            <h1 className="text-2xl font-bold text-slate-900 font-mono">
+            <h1 className="text-xl sm:text-2xl font-bold text-slate-900 font-mono">
               {isSampleContext ? (lot.sample_id || lot.lot_id) : lot.lot_id}
             </h1>
             <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800 border border-emerald-200">
@@ -145,7 +145,7 @@ export function InwardDetailView({ id, expectedType }: InwardDetailViewProps) {
             Customer: <strong className="text-slate-800">{lot.customer_name || 'N/A'}</strong> | Weaver: <strong className="text-slate-800">{lot.weaver_name || 'Not Assigned'}</strong>
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={() => setShowLotPrintModal(true)}
@@ -182,8 +182,8 @@ export function InwardDetailView({ id, expectedType }: InwardDetailViewProps) {
       </div>
 
       {/* Main Stock Arrival Summary Banner */}
-      <div className="bg-white rounded-lg shadow-sm border border-slate-200 p-6 space-y-4">
-        <div className="grid grid-cols-2 md:grid-cols-6 gap-6">
+      <div className="bg-white rounded-lg shadow-sm border border-slate-200 p-4 sm:p-6 space-y-4">
+        <div className="grid grid-cols-2 md:grid-cols-6 gap-3 sm:gap-6">
           <div>
             <span className="text-xs uppercase font-semibold text-slate-400 block">Stream Type</span>
             <p className="text-sm font-semibold text-slate-900 mt-1">
@@ -404,8 +404,8 @@ export function InwardDetailView({ id, expectedType }: InwardDetailViewProps) {
 
                 {/* Expanded Details: Physical Takas & Meters Balance Summary */}
                 {isExpanded && (
-                  <div className="p-6 bg-white">
-                    <div className="border border-slate-200 rounded-xl p-5 bg-slate-50/50 space-y-4">
+                  <div className="p-4 sm:p-6 bg-white">
+                    <div className="border border-slate-200 rounded-xl p-3 sm:p-5 bg-slate-50/50 space-y-4">
                       <div className="flex items-center justify-between pb-3 border-b border-slate-200">
                         <div className="flex items-center gap-2">
                           <Package className="w-5 h-5 text-blue-600" />

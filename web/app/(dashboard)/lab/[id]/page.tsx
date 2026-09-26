@@ -963,7 +963,7 @@ function LabTrialDetailContent() {
   const qualityDisplay = qualityObj ? `${qualityObj.quality_name} (${qualityObj.quality_code})` : '—';
 
   return (
-    <div className="p-6 max-w-7xl mx-auto space-y-6">
+    <div className="p-4 sm:p-6 max-w-7xl mx-auto space-y-6">
       {/* Header */}
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
         <div>
@@ -978,7 +978,7 @@ function LabTrialDetailContent() {
           </p>
           <p className="text-sm text-slate-500 mt-1">Target Shade: <span className="font-bold text-slate-800">{trial.target_color || '—'}</span></p>
         </div>
-        <div className="flex flex-wrap items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3 w-full sm:w-auto">
           {/* Quick actions in header */}
           {isDraft && isLabAssistant && (
             <button
@@ -2532,7 +2532,7 @@ function LabTrialDetailContent() {
       {/* Modal: Add Chemical */}
       {!isV2 && showChemicalModal && (
         <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
-          <div className="bg-white rounded-lg p-6 max-w-md w-full space-y-4">
+          <div className="bg-white rounded-lg p-6 max-w-md w-full space-y-4 max-h-[90vh] overflow-y-auto">
             <div className="flex justify-between items-center border-b pb-3">
               <h3 className="text-lg font-bold text-slate-900 flex items-center gap-2">
                 <FlaskConical className="w-5 h-5 text-purple-600" />
@@ -2647,7 +2647,7 @@ function LabTrialDetailContent() {
       {/* Modal: Add New Chemical Unit */}
       {showAddUnitModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-4 animate-in fade-in duration-150">
-          <div className="bg-white rounded-xl shadow-2xl border border-slate-200 max-w-md w-full p-6 animate-in zoom-in-95 duration-150">
+          <div className="bg-white rounded-xl shadow-2xl border border-slate-200 max-w-md w-full p-6 animate-in zoom-in-95 duration-150 max-h-[90vh] overflow-y-auto">
             <div className="flex justify-between items-center mb-4">
               <h2 className="text-lg font-bold text-slate-900">New Chemical Dosing Unit</h2>
               <button
@@ -2734,7 +2734,7 @@ function LabTrialDetailContent() {
       {/* Modal: Add New Master Sub-Process */}
       {showAddSubProcessModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-4 animate-in fade-in duration-150">
-          <div className="bg-white rounded-xl shadow-2xl border border-slate-200 max-w-md w-full p-6 animate-in zoom-in-95 duration-150">
+          <div className="bg-white rounded-xl shadow-2xl border border-slate-200 max-w-md w-full p-6 animate-in zoom-in-95 duration-150 max-h-[90vh] overflow-y-auto">
             <div className="flex justify-between items-center mb-4 border-b pb-3">
               <h2 className="text-lg font-bold text-slate-900">New Sub-Process Master</h2>
               <button
@@ -2820,7 +2820,7 @@ function LabTrialDetailContent() {
       {/* Modal: Mill Master Reject Trial */}
       {showRejectModal && (
         <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
-          <div className="bg-white rounded-lg p-6 max-w-md w-full space-y-4">
+          <div className="bg-white rounded-lg p-6 max-w-md w-full space-y-4 max-h-[90vh] overflow-y-auto">
             <h3 className="text-lg font-bold text-red-900">Reject Lab Process Trial</h3>
             <p className="text-xs text-slate-600">
               Please specify the technical rationale for rejecting this trial.

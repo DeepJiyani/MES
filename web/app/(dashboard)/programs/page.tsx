@@ -85,13 +85,13 @@ export default function ProgramsPage() {
   };
 
   return (
-    <div className="p-6 max-w-6xl mx-auto space-y-6">
+    <div className="p-4 sm:p-6 max-w-6xl mx-auto space-y-4 sm:space-y-6">
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold text-slate-900">Production Programs</h1>
           <p className="text-sm text-slate-500 mt-1">Track fabric production programs, allocated takas/meters, and step routes</p>
         </div>
-        <div className="flex items-center gap-3 shrink-0 flex-wrap sm:flex-nowrap">
+        <div className="flex items-center gap-3 shrink-0 flex-wrap w-full sm:w-auto">
           {canManage && (
             <Link
               href="/programs/new"
@@ -119,7 +119,7 @@ export default function ProgramsPage() {
             placeholder="Search program ID..."
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            className="border border-slate-300 text-slate-900 bg-white rounded px-3 py-1.5 text-sm w-48 sm:w-52 lg:w-60 focus:ring-blue-500 focus:border-blue-500 shadow-sm"
+            className="border border-slate-300 text-slate-900 bg-white rounded px-3 py-1.5 text-sm w-full sm:w-52 lg:w-60 focus:ring-blue-500 focus:border-blue-500 shadow-sm"
           />
         </div>
       </div>
@@ -138,7 +138,7 @@ export default function ProgramsPage() {
         </div>
       )}
 
-      <div className="bg-white rounded-lg shadow overflow-hidden border border-slate-200">
+      <div className="bg-white rounded-lg shadow overflow-x-auto border border-slate-200">
         <table className="w-full text-left border-collapse">
           <thead>
             <tr className="bg-slate-100 border-b">
@@ -169,8 +169,20 @@ export default function ProgramsPage() {
                 const canDeleteThis = canManage && (program.status === 'PENDING_ALLOTMENT' || program.status === 'PENDING_RECIPE_APPROVAL');
                 return (
                   <tr key={program.id} className="hover:bg-slate-50">
-                    <td className="p-4 font-medium">
-                      <span className="font-mono text-blue-700 font-bold">{program.program_id}</span>
+                    <td className="p-4">
+                      <div className="flex flex-col gap-0.5">
+                        <span className="font-mono text-blue-700 font-bold">{program.program_id}</span>
+                        {(program.lot || program.customer) && (
+                          <span className="text-xs text-slate-700 font-medium">
+                            Lot {program.lot?.lot_number || program.lot?.lot_id || 'N/A'} · {program.customer?.company_name || 'N/A'}{(program.weaver?.weaver_name || program.lot?.weaver_name) ? ` · ${program.weaver?.weaver_name || program.lot?.weaver_name}` : ''}
+                          </span>
+                        )}
+                        {(program.quality?.quality_name || program.lot?.quality_name) && (
+                          <span className="text-xs text-slate-500 font-semibold">
+                            {program.quality?.quality_name || program.lot?.quality_name}
+                          </span>
+                        )}
+                      </div>
                     </td>
                     <td className="p-4 font-semibold text-slate-900">
                       <div className="flex flex-col">

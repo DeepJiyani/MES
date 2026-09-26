@@ -1,4 +1,5 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
+import * as XLSX from 'xlsx';
 /**
  * Outward Excel Parser — Structure-Based Parsing with Fixed Column Positions.
  *
@@ -107,62 +108,80 @@ export function parseExcelDate(val: any): { formatted: string; isValid: boolean;
     const y = today.getFullYear();
     const m = String(today.getMonth() + 1).padStart(2, '0');
     const d = String(today.getDate()).padStart(2, '0');
-    return { formatted: `${y}-${m}-${d}`, isValid: true, isDefaulted: true, rawDisplay: '' };
+    return { formatted: `${y}-${m}-${d}`, isValid: true, isDefaulted: true, rawDisplay: `${d}/${m}/${y}` };
   }
 
-  // Handle JavaScript Date object
+  // Handle JavaScript Date object (preserve exact calendar date without timezone shift)
   if (val instanceof Date && !isNaN(val.getTime())) {
-    const y = val.getFullYear();
-    const m = String(val.getMonth() + 1).padStart(2, '0');
-    const d = String(val.getDate()).padStart(2, '0');
-    return { formatted: `${y}-${m}-${d}`, isValid: true, isDefaulted: false, rawDisplay: val.toLocaleDateString() };
+    const dObj = new Date(val.getTime() + 12 * 3600 * 1000);
+    const y = dObj.getUTCFullYear();
+    const m = String(dObj.getUTCMonth() + 1).padStart(2, '0');
+    const d = String(dObj.getUTCDate()).padStart(2, '0');
+    return { formatted: `${y}-${m}-${d}`, isValid: true, isDefaulted: false, rawDisplay: `${d}/${m}/${y}` };
   }
 
   // Handle Excel serial date number
   if (typeof val === 'number') {
-    // Excel base date offset
-    const excelEpoch = new Date(Math.round((val - 25569) * 86400 * 1000));
+    if (typeof XLSX !== 'undefined' && XLSX.SSF && typeof XLSX.SSF.parse_date_code === 'function') {
+      const p = XLSX.SSF.parse_date_code(val);
+      if (p && p.y && p.m && p.d) {
+        const y = p.y;
+        const m = String(p.m).padStart(2, '0');
+        const d = String(p.d).padStart(2, '0');
+        return { formatted: `${y}-${m}-${d}`, isValid: true, isDefaulted: false, rawDisplay: `${d}/${m}/${y}` };
+      }
+    }
+    const intVal = Math.floor(val);
+    const adjusted = intVal > 60 ? intVal - 1 : intVal;
+    const excelEpoch = new Date(Date.UTC(1900, 0, adjusted));
     if (!isNaN(excelEpoch.getTime())) {
-      const y = excelEpoch.getFullYear();
-      const m = String(excelEpoch.getMonth() + 1).padStart(2, '0');
-      const d = String(excelEpoch.getDate()).padStart(2, '0');
-      return { formatted: `${y}-${m}-${d}`, isValid: true, isDefaulted: false, rawDisplay: String(val) };
+      const y = excelEpoch.getUTCFullYear();
+      const m = String(excelEpoch.getUTCMonth() + 1).padStart(2, '0');
+      const d = String(excelEpoch.getUTCDate()).padStart(2, '0');
+      return { formatted: `${y}-${m}-${d}`, isValid: true, isDefaulted: false, rawDisplay: `${d}/${m}/${y}` };
     }
   }
 
   const str = String(val).trim();
 
-  // YYYY-MM-DD or YYYY/MM/DD
-  const isoMatch = str.match(/^(\d{4})[-\/](\d{1,2})[-\/](\d{1,2})(?:T.*)?$/);
-  if (isoMatch) {
-    const y = parseInt(isoMatch[1], 10);
-    const m = parseInt(isoMatch[2], 10);
-    const d = parseInt(isoMatch[3], 10);
-    if (m >= 1 && m <= 12 && d >= 1 && d <= 31) {
-      const formatted = `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
-      return { formatted, isValid: true, isDefaulted: false, rawDisplay: str };
-    }
-  }
+  // Extract from prefix if present (e.g. "Date: 23-09-2026")
+  const prefixMatch = str.match(/(?:date|dated|dt\.?|period|as\s*on|report\s*date)\s*[:=-]?\s*(\d{1,2}[-\/.]\d{1,2}[-\/.]\d{4}|\d{4}[-\/.]\d{1,2}[-\/.]\d{1,2})/i);
+  const candidateStr = prefixMatch ? prefixMatch[1] : str;
 
-  // DD-MM-YYYY or DD/MM/YYYY
-  const dmyMatch = str.match(/^(\d{1,2})[-\/](\d{1,2})[-\/](\d{4})$/);
+  // DD-MM-YYYY or DD/MM/YYYY (e.g. 23-09-2026 -> 23/09/2026)
+  const dmyMatch = candidateStr.match(/\b(\d{1,2})[-\/.](\d{1,2})[-\/.](\d{4})\b/);
   if (dmyMatch) {
     const d = parseInt(dmyMatch[1], 10);
     const m = parseInt(dmyMatch[2], 10);
     const y = parseInt(dmyMatch[3], 10);
-    if (m >= 1 && m <= 12 && d >= 1 && d <= 31) {
+    if (m >= 1 && m <= 12 && d >= 1 && d <= 31 && y >= 1900 && y <= 2100) {
       const formatted = `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
-      return { formatted, isValid: true, isDefaulted: false, rawDisplay: str };
+      const rawDisplay = `${String(d).padStart(2, '0')}/${String(m).padStart(2, '0')}/${y}`;
+      return { formatted, isValid: true, isDefaulted: false, rawDisplay };
+    }
+  }
+
+  // YYYY-MM-DD or YYYY/MM/DD
+  const isoMatch = candidateStr.match(/\b(\d{4})[-\/.](\d{1,2})[-\/.](\d{1,2})(?:T.*)?\b/);
+  if (isoMatch) {
+    const y = parseInt(isoMatch[1], 10);
+    const m = parseInt(isoMatch[2], 10);
+    const d = parseInt(isoMatch[3], 10);
+    if (m >= 1 && m <= 12 && d >= 1 && d <= 31 && y >= 1900 && y <= 2100) {
+      const formatted = `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+      const rawDisplay = `${String(d).padStart(2, '0')}/${String(m).padStart(2, '0')}/${y}`;
+      return { formatted, isValid: true, isDefaulted: false, rawDisplay };
     }
   }
 
   // Try standard Date parsing
   const parsed = new Date(str);
   if (!isNaN(parsed.getTime())) {
-    const y = parsed.getFullYear();
-    const m = String(parsed.getMonth() + 1).padStart(2, '0');
-    const d = String(parsed.getDate()).padStart(2, '0');
-    return { formatted: `${y}-${m}-${d}`, isValid: true, isDefaulted: false, rawDisplay: str };
+    const dObj = new Date(parsed.getTime() + 12 * 3600 * 1000);
+    const y = dObj.getUTCFullYear();
+    const m = String(dObj.getUTCMonth() + 1).padStart(2, '0');
+    const d = String(dObj.getUTCDate()).padStart(2, '0');
+    return { formatted: `${y}-${m}-${d}`, isValid: true, isDefaulted: false, rawDisplay: `${d}/${m}/${y}` };
   }
 
   return { formatted: '', isValid: false, isDefaulted: false, rawDisplay: str };
@@ -265,6 +284,7 @@ export function parseOutwardExcelReport(matrix: any[][]): OutwardExcelParseResul
   const resultRows: OutwardExcelParsedRow[] = [];
   let ignoredRowCount = 0;
   const lotOccurrences = new Map<string, number[]>();
+  let currentSectionDate: { formatted: string; rawDisplay: string } | null = null;
 
   for (let rowIndex = 0; rowIndex < matrix.length; rowIndex++) {
     const row = matrix[rowIndex];
@@ -272,6 +292,16 @@ export function parseOutwardExcelReport(matrix: any[][]): OutwardExcelParseResul
 
     if (isNonTransactionRow(row)) {
       ignoredRowCount++;
+      // Check if non-transaction row has a date in any cell
+      for (const c of row) {
+        if (c !== null && c !== undefined && c !== '') {
+          const res = parseExcelDate(c);
+          if (res.isValid && !res.isDefaulted) {
+            currentSectionDate = { formatted: res.formatted, rawDisplay: res.rawDisplay };
+            break;
+          }
+        }
+      }
       continue;
     }
 
@@ -299,7 +329,20 @@ export function parseOutwardExcelReport(matrix: any[][]): OutwardExcelParseResul
     const warnings: string[] = [];
 
     // 1. Date Validation
-    const dateRes = parseExcelDate(rawDateVal);
+    let dateRes = parseExcelDate(rawDateVal);
+    if (!dateRes.isValid || dateRes.isDefaulted) {
+      if (currentSectionDate) {
+        dateRes = {
+          formatted: currentSectionDate.formatted,
+          isValid: true,
+          isDefaulted: false,
+          rawDisplay: currentSectionDate.rawDisplay,
+        };
+      }
+    } else {
+      currentSectionDate = { formatted: dateRes.formatted, rawDisplay: dateRes.rawDisplay };
+    }
+
     if (!dateRes.isValid) {
       errors.push(`Invalid Outward Date "${dateRes.rawDisplay}". Please use DD/MM/YYYY or YYYY-MM-DD.`);
     }

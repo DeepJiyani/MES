@@ -116,7 +116,7 @@ export default function RecipesPage() {
   };
 
   return (
-    <div className="p-6">
+    <div className="p-4 sm:p-6">
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-6">
         <div>
           <h1 className="text-2xl font-bold text-slate-900">Master Recipes</h1>
@@ -144,7 +144,7 @@ export default function RecipesPage() {
           />
 
           {canManage && (
-            <Link href="/lab/new" className="px-4 py-2 bg-blue-600 text-white rounded hover:bg-blue-700 transition font-medium whitespace-nowrap shadow-sm">
+            <Link href="/lab/new" className="inline-flex items-center justify-center px-4 py-2 bg-blue-600 text-white rounded hover:bg-blue-700 transition font-medium whitespace-nowrap shadow-sm w-full sm:w-auto text-center">
               + New Formulation
             </Link>
           )}

@@ -414,8 +414,13 @@ function BreakdownsContent() {
 
                         {m.activeExecution ? (
                           <div className="bg-amber-50 border border-amber-200 rounded p-3 text-xs text-amber-900 space-y-1">
-                            <div className="font-bold text-gray-900">Paused Program: {m.activeExecution.program.program_id}</div>
-                            <div>Process: {m.activeExecution.process.process_name}</div>
+                            <div className="font-bold text-gray-900">Program {m.activeExecution.program?.program_id} · {m.activeExecution.process?.process_name || 'Process'}</div>
+                            <div className="font-medium text-amber-950">
+                              Lot {m.activeExecution.lot?.lot_number || m.activeExecution.lot?.lot_id || 'N/A'} · {m.activeExecution.customer?.company_name || 'N/A'}{(m.activeExecution.weaver?.weaver_name || m.activeExecution.lot?.weaver_name) ? ` · ${m.activeExecution.weaver?.weaver_name || m.activeExecution.lot?.weaver_name}` : ''}
+                            </div>
+                            <div className="text-amber-800 font-medium">
+                              {m.activeExecution.quality?.quality_name || m.activeExecution.lot?.quality_name || 'N/A'}
+                            </div>
                             <div>Assigned Quantity: {formatProgramQuantity(m.activeExecution.program)}</div>
                             <div className="font-semibold text-red-700 mt-1">Execution Status: {m.activeExecution.execution.status}</div>
                           </div>
@@ -547,8 +552,8 @@ function BreakdownsContent() {
 
       {/* Report Breakdown Modal */}
       {isReportModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-          <div className="bg-white rounded-xl shadow-xl max-w-md w-full p-6 space-y-4">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-3 sm:p-4">
+          <div className="bg-white rounded-xl shadow-xl max-w-md w-full p-4 sm:p-6 space-y-4 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between border-b pb-3">
               <h3 className="text-lg font-bold text-gray-900 flex items-center gap-2">
                 <ShieldAlert className="w-5 h-5 text-red-600" />
@@ -1006,8 +1011,8 @@ function BreakdownsContent() {
 
       {/* Resolve Breakdown Modal */}
       {resolvingMachine && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-          <div className="bg-white rounded-xl shadow-xl max-w-md w-full p-6 space-y-4">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-3 sm:p-4">
+          <div className="bg-white rounded-xl shadow-xl max-w-md w-full p-4 sm:p-6 space-y-4 max-h-[90vh] overflow-y-auto">
             <h3 className="text-lg font-bold text-gray-900 flex items-center gap-2">
               <Check className="w-5 h-5 text-emerald-600" />
               Resolve Breakdown — {resolvingMachine.machine.machine_name}

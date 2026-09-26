@@ -236,8 +236,8 @@ function NewInwardLotContent() {
   };
 
   return (
-    <div className="p-6 max-w-5xl mx-auto">
-      <div className="mb-6 flex items-center justify-between">
+    <div className="p-4 sm:p-6 max-w-5xl mx-auto">
+      <div className="mb-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold text-slate-900">New Inward Lot</h1>
           <p className="text-sm text-slate-500 mt-1">
@@ -256,7 +256,7 @@ function NewInwardLotContent() {
       ) : (
         <form onSubmit={handleSubmit} className="space-y-6">
           {/* Top Section: Common Header Details */}
-          <div className="bg-white rounded-lg shadow-sm border border-slate-200 p-6 space-y-6">
+          <div className="bg-white rounded-lg shadow-sm border border-slate-200 p-4 sm:p-6 space-y-6">
             <div className="flex items-center justify-between pb-3 border-b border-slate-200">
               <div className="flex items-center gap-2">
                 <PackageCheck className="w-5 h-5 text-blue-600" />
@@ -344,7 +344,7 @@ function NewInwardLotContent() {
           </div>
 
           {/* Child Quality Lots Section */}
-          <div className="bg-white rounded-lg shadow-sm border border-slate-200 p-6 space-y-4">
+          <div className="bg-white rounded-lg shadow-sm border border-slate-200 p-4 sm:p-6 space-y-4">
             <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 pb-3 border-b border-slate-200">
               <div className="flex items-center gap-2">
                 <Layers className="w-5 h-5 text-blue-600" />
@@ -477,17 +477,17 @@ function NewInwardLotContent() {
           </div>
 
           {/* Form Actions */}
-          <div className="flex justify-end gap-3 pt-2">
+          <div className="flex flex-col-reverse sm:flex-row justify-end gap-3 pt-2">
             <Link
               href="/inward"
-              className="px-4 py-2 border border-slate-300 text-slate-700 rounded hover:bg-slate-50 transition text-sm font-medium"
+              className="px-4 py-2 border border-slate-300 text-slate-700 rounded hover:bg-slate-50 transition text-sm font-medium inline-flex items-center justify-center w-full sm:w-auto text-center"
             >
               Cancel
             </Link>
             <button
               type="submit"
               disabled={submitting || !isFormValid}
-              className="px-6 py-2 bg-blue-600 text-white rounded hover:bg-blue-700 transition font-medium text-sm disabled:opacity-50 disabled:cursor-not-allowed shadow-sm cursor-pointer"
+              className="px-6 py-2 bg-blue-600 text-white rounded hover:bg-blue-700 transition font-medium text-sm disabled:opacity-50 disabled:cursor-not-allowed shadow-sm cursor-pointer w-full sm:w-auto text-center justify-center inline-flex items-center"
             >
               {submitting
                 ? 'Creating Inward Receipt & Takas...'

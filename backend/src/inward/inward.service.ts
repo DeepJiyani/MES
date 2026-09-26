@@ -121,37 +121,40 @@ export class InwardService implements OnModuleInit {
 
     const trimmed = String(val).trim();
     // Check YYYY-MM-DD or YYYY/MM/DD
-    const isoMatch = trimmed.match(/^(\d{4})[-\/](\d{1,2})[-\/](\d{1,2})(?:T.*)?$/);
+    const isoMatch = trimmed.match(/^(\d{4})[-\/.](\d{1,2})[-\/.](\d{1,2})(?:T.*)?$/);
     if (isoMatch) {
       const y = parseInt(isoMatch[1], 10);
       const m = parseInt(isoMatch[2], 10);
       const d = parseInt(isoMatch[3], 10);
       if (m >= 1 && m <= 12 && d >= 1 && d <= 31) {
-        const dt = new Date(y, m - 1, d);
-        if (dt.getFullYear() === y && dt.getMonth() === m - 1 && dt.getDate() === d) {
-          return { date: dt, dateStr: this.formatDatePrefix(dt) };
-        }
+        const dt = new Date(Date.UTC(y, m - 1, d, 0, 0, 0));
+        const dateStr = `${y}${String(m).padStart(2, '0')}${String(d).padStart(2, '0')}`;
+        return { date: dt, dateStr };
       }
     }
 
     // Check DD/MM/YYYY or DD-MM-YYYY
-    const dmyMatch = trimmed.match(/^(\d{1,2})[-\/](\d{1,2})[-\/](\d{4})$/);
+    const dmyMatch = trimmed.match(/^(\d{1,2})[-\/.](\d{1,2})[-\/.](\d{4})$/);
     if (dmyMatch) {
       const d = parseInt(dmyMatch[1], 10);
       const m = parseInt(dmyMatch[2], 10);
       const y = parseInt(dmyMatch[3], 10);
       if (m >= 1 && m <= 12 && d >= 1 && d <= 31) {
-        const dt = new Date(y, m - 1, d);
-        if (dt.getFullYear() === y && dt.getMonth() === m - 1 && dt.getDate() === d) {
-          return { date: dt, dateStr: this.formatDatePrefix(dt) };
-        }
+        const dt = new Date(Date.UTC(y, m - 1, d, 0, 0, 0));
+        const dateStr = `${y}${String(m).padStart(2, '0')}${String(d).padStart(2, '0')}`;
+        return { date: dt, dateStr };
       }
     }
 
     // Standard Date parse fallback
     const parsed = new Date(trimmed);
     if (!isNaN(parsed.getTime())) {
-      return { date: parsed, dateStr: this.formatDatePrefix(parsed) };
+      const y = parsed.getUTCFullYear();
+      const m = parsed.getUTCMonth() + 1;
+      const d = parsed.getUTCDate();
+      const dt = new Date(Date.UTC(y, m - 1, d, 0, 0, 0));
+      const dateStr = `${y}${String(m).padStart(2, '0')}${String(d).padStart(2, '0')}`;
+      return { date: dt, dateStr };
     }
 
     throw new BadRequestException(`${rowPrefix}Invalid Lot Import Date: "${val}". Please use DD/MM/YYYY or YYYY-MM-DD format.`);

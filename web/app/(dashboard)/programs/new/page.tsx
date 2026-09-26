@@ -346,16 +346,6 @@ function NewProgramContent() {
       return;
     }
 
-    if (availableRollsData && availableRollsData.available_rolls === 0) {
-      setError('No takas available for allocation.');
-      return;
-    }
-
-    if (availableRollsData && rollsCount > availableRollsData.available_rolls) {
-      setError(`Cannot allocate ${rollsCount} takas. Only ${availableRollsData.available_rolls} takas are currently available for this lot.`);
-      return;
-    }
-
     const metersUsedStr = formData.meters_used ? formData.meters_used.trim() : '';
     let metersUsedValue: string | undefined = undefined;
     if (metersUsedStr) {
@@ -403,10 +393,10 @@ function NewProgramContent() {
   };
 
   return (
-    <div className="p-6 max-w-2xl mx-auto space-y-6">
+    <div className="p-4 sm:p-6 max-w-2xl mx-auto space-y-4 sm:space-y-6">
       <div className="flex justify-between items-center">
         <div>
-          <h1 className="text-3xl font-bold text-slate-900">New Program</h1>
+          <h1 className="text-2xl sm:text-3xl font-bold text-slate-900">New Program</h1>
           <p className="text-sm text-slate-500 mt-1">Assign takas to an approved master recipe or lab trial</p>
         </div>
         <Link href="/programs" className="text-blue-600 hover:underline font-medium text-sm">
@@ -416,7 +406,7 @@ function NewProgramContent() {
 
       {error && <div className="bg-red-50 text-red-600 p-4 rounded border border-red-200 text-sm">{error}</div>}
 
-      <form onSubmit={handleSubmit} className="bg-white p-6 rounded-lg shadow border border-slate-200 space-y-4">
+      <form onSubmit={handleSubmit} className="bg-white p-4 sm:p-6 rounded-lg shadow border border-slate-200 space-y-4">
         {/* Top Field 1: Customer (Mandatory) */}
         <div>
           <div className="flex justify-between items-center mb-1">
@@ -681,7 +671,6 @@ function NewProgramContent() {
             type="number"
             step="1"
             min="1"
-            max={availableRollsData?.available_rolls || undefined}
             required
             placeholder="e.g. 4"
             className="w-full border border-slate-300 rounded p-2 text-slate-900 bg-white font-bold"

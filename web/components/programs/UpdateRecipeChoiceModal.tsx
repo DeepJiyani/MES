@@ -1,4 +1,4 @@
-﻿/* eslint-disable */
+/* eslint-disable */
 'use client';
 
 import React from 'react';
@@ -51,7 +51,7 @@ export function UpdateRecipeChoiceModal({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-4 animate-in fade-in duration-150">
-      <div className="bg-white rounded-xl shadow-2xl max-w-xl w-full flex flex-col border border-slate-200 animate-in zoom-in-95 duration-150 overflow-hidden">
+      <div className="bg-white rounded-xl shadow-2xl max-w-xl w-full flex flex-col border border-slate-200 animate-in zoom-in-95 duration-150 max-h-[90vh] overflow-y-auto">
         {/* Header */}
         <div className="p-4 sm:p-5 border-b border-slate-200 flex items-start justify-between bg-slate-50">
           <div>

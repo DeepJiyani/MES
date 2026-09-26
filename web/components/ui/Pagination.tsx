@@ -80,15 +80,15 @@ export function Pagination({
   };
 
   return (
-    <div className={`flex flex-col sm:flex-row items-center justify-between gap-4 py-3 px-4 bg-white border-t border-slate-200 text-sm text-slate-600 ${className}`}>
-      <div className="flex items-center gap-4 text-xs sm:text-sm font-medium text-slate-600">
+    <div className={`flex flex-col sm:flex-row items-center justify-between gap-3 sm:gap-4 py-3 px-3 sm:px-4 bg-white border-t border-slate-200 text-sm text-slate-600 ${className}`}>
+      <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2 sm:gap-4 text-xs sm:text-sm font-medium text-slate-600">
         <span>
           Showing <span className="font-semibold text-slate-900">{start}</span>–
           <span className="font-semibold text-slate-900">{end}</span> of{" "}
           <span className="font-semibold text-slate-900">{total.toLocaleString()}</span> items
         </span>
         {onPageSizeChange && (
-          <div className="flex items-center gap-1.5 ml-2 border-l border-slate-200 pl-4">
+          <div className="flex items-center gap-1.5 border-l-0 sm:border-l border-slate-200 pl-0 sm:pl-4">
             <span className="text-xs text-slate-500 font-normal">Per page:</span>
             <select
               value={pageSize}
@@ -106,7 +106,7 @@ export function Pagination({
         )}
       </div>
 
-      <div className="flex items-center gap-1">
+      <div className="flex items-center justify-center flex-wrap gap-1 max-w-full">
         <button
           onClick={() => onPageChange(1)}
           disabled={page <= 1 || disabled}
@@ -124,7 +124,7 @@ export function Pagination({
           <ChevronLeft className="w-4 h-4" />
         </button>
 
-        <div className="flex items-center gap-1 mx-1">
+        <div className="flex items-center flex-wrap justify-center gap-1 mx-0.5 sm:mx-1">
           {getPageNumbers().map((p, idx) => {
             if (p === '...') {
               return (

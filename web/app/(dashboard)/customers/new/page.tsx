@@ -53,7 +53,7 @@ function NewCustomerContent() {
   const cancelHref = returnUrl || '/customers';
 
   return (
-    <div className="p-6 max-w-2xl mx-auto">
+    <div className="p-4 sm:p-6 max-w-2xl mx-auto">
       <div className="flex justify-between items-center mb-6">
         <h1 className="text-2xl font-bold text-slate-900">New Customer</h1>
         <Link href={cancelHref} className="text-blue-600 hover:underline font-medium">
@@ -68,7 +68,7 @@ function NewCustomerContent() {
         </div>
       )}
 
-      <form onSubmit={handleSubmit} className="bg-white p-6 rounded shadow border border-slate-200 space-y-4">
+      <form onSubmit={handleSubmit} className="bg-white p-4 sm:p-6 rounded shadow border border-slate-200 space-y-4">
         <div>
           <label className="block text-sm font-medium text-slate-700 mb-1 capitalize">company name *</label>
           <input
@@ -116,7 +116,13 @@ function NewCustomerContent() {
           />
         </div>
 
-        <div className="pt-4 flex gap-4">
+        <div className="pt-4 flex flex-col-reverse sm:flex-row gap-3 sm:gap-4">
+          <Link
+            href={cancelHref}
+            className="px-4 py-2 bg-slate-100 text-slate-700 font-medium rounded hover:bg-slate-200 text-center w-full transition border border-slate-300"
+          >
+            Cancel
+          </Link>
           <button
             type="submit"
             disabled={submitting}
@@ -124,12 +130,6 @@ function NewCustomerContent() {
           >
             {submitting ? 'Saving...' : 'Save customer'}
           </button>
-          <Link
-            href={cancelHref}
-            className="px-4 py-2 bg-slate-100 text-slate-700 font-medium rounded hover:bg-slate-200 text-center w-full transition border border-slate-300"
-          >
-            Cancel
-          </Link>
         </div>
       </form>
     </div>

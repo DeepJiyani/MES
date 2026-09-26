@@ -367,7 +367,7 @@ function OutwardExcelImportContent() {
     reader.onload = async (e) => {
       try {
         const data = new Uint8Array(e.target?.result as ArrayBuffer);
-        const workbook = XLSX.read(data, { type: 'array', cellDates: true });
+        const workbook = XLSX.read(data, { type: 'array', cellDates: false });
         const sheetNames = workbook.SheetNames;
         const sheetName =
           sheetNames.find((s) => !s.toLowerCase().includes('instruction')) ||
@@ -613,7 +613,7 @@ function OutwardExcelImportContent() {
   };
 
   return (
-    <div className="p-6 max-w-7xl mx-auto space-y-6">
+    <div className="p-4 sm:p-6 max-w-7xl mx-auto space-y-6">
       {/* Header */}
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 pb-4 border-b border-slate-200">
         <div className="flex items-center gap-3">
@@ -637,7 +637,7 @@ function OutwardExcelImportContent() {
         </div>
         <button
           onClick={() => generateOutwardExcelTemplate(targetLot || undefined)}
-          className="px-4 py-2 bg-white text-blue-700 border border-blue-300 rounded-lg font-medium hover:bg-blue-50 transition flex items-center gap-2 shadow-xs"
+          className="px-4 py-2 bg-white text-blue-700 border border-blue-300 rounded-lg font-medium hover:bg-blue-50 transition flex items-center justify-center gap-2 shadow-xs w-full sm:w-auto text-center"
         >
           <Download className="w-4 h-4" />
           {targetLot ? `Download Template (${targetLot})` : 'Download Excel Template'}

@@ -12,10 +12,12 @@ import {
   isFooterOrSystemRow,
   isReportTitleOrMetadataRow,
   isBlankRow,
+  extractReportDate,
   INWARD_IMPORT_FIELDS,
   OUTWARD_IMPORT_FIELDS,
   type ImportFieldDefinition,
 } from '../lib/excel-column-mapper.ts';
+import { parseExcelDate } from '../lib/outward-excel-parser.ts';
 
 describe('Excel Column Mapper Engine', () => {
   const sampleFields: ImportFieldDefinition[] = [
@@ -504,6 +506,146 @@ describe('Excel Column Mapper Engine', () => {
     assert.equal(parsed.rows[3]['Weaver'], 'Weaver B');
     assert.equal(parsed.rows[3]['Received Meters'], 800.0);
   });
+
+  it('18. Inward Report Date: repeated sections extract actual dates 23-09-2026 -> 23/09/2026 and 21-09-2026 -> 21/09/2026', () => {
+    const sheetData = [
+      ['COMPANY ABC'],
+      ['DAILY INWARD REPORT - DATE: 23-09-2026'],
+      [''],
+      ['LotNo.', 'P.C.No.', 'Party Name', 'Item Name', 'Pcs', 'G.Mts'],
+      ['LOT-101', 'PC-001', 'Customer 1', 'Cotton Twill', 10, 1000.0],
+      ['LOT-102', 'PC-002', 'Customer 1', 'Cotton Twill', 12, 1200.0],
+      ['COMPANY ABC'],
+      ['DAILY INWARD REPORT - DATE: 21-09-2026'],
+      [''],
+      ['LotNo.', 'P.C.No.', 'Party Name', 'Item Name', 'Pcs', 'G.Mts'],
+      ['LOT-103', 'PC-003', 'Customer 2', 'Poly Twill', 15, 1500.0],
+    ];
+
+    const worksheet = XLSX.utils.aoa_to_sheet(sheetData);
+    const parsed = parseDynamicInwardSheet(worksheet);
+
+    assert.equal(parsed.rows.length, 3);
+
+    // Block 1 rows use 23-09-2026 -> 23/09/2026
+    assert.equal(parsed.rows[0]['Lot Number'], 'LOT-101');
+    assert.equal(parsed.rows[0]['Lot Import Date'], '23/09/2026');
+    assert.equal(parsed.rows[0]['__sectionDateFormatted'], '2026-09-23');
+
+    assert.equal(parsed.rows[1]['Lot Number'], 'LOT-102');
+    assert.equal(parsed.rows[1]['Lot Import Date'], '23/09/2026');
+    assert.equal(parsed.rows[1]['__sectionDateFormatted'], '2026-09-23');
+
+    // Block 2 rows use repeated section date 21-09-2026 -> 21/09/2026
+    assert.equal(parsed.rows[2]['Lot Number'], 'LOT-103');
+    assert.equal(parsed.rows[2]['Lot Import Date'], '21/09/2026');
+    assert.equal(parsed.rows[2]['__sectionDateFormatted'], '2026-09-21');
+  });
+
+  it('19. Timezone-safe date extraction: DD-MM-YYYY format strings do not shift calendar date', () => {
+    const sheetData = [
+      ['Date', 'LotNo.', 'P.C.No.', 'Party Name', 'Item Name', 'Pcs', 'G.Mts'],
+      ['23-09-2026', 'LT-23', 'PC-23', 'Customer 1', 'Cotton', 5, 500.0],
+      ['21-09-2026', 'LT-21', 'PC-21', 'Customer 2', 'Cotton', 6, 600.0],
+    ];
+
+    const worksheet = XLSX.utils.aoa_to_sheet(sheetData);
+    const parsed = parseDynamicInwardSheet(worksheet);
+
+    assert.equal(parsed.rows.length, 2);
+    assert.equal(parsed.rows[0]['Lot Import Date'], '23/09/2026');
+    assert.equal(parsed.rows[0]['__sectionDateFormatted'], '2026-09-23');
+    assert.equal(parsed.rows[1]['Lot Import Date'], '21/09/2026');
+    assert.equal(parsed.rows[1]['__sectionDateFormatted'], '2026-09-21');
+  });
+
+  it('20. Focused Verification: Inward and Outward exact calendar date preservation (23-09-2026 and 21-09-2026)', () => {
+    // A. Inward extractReportDate with Excel serial numbers (46288 = 23-09-2026, 46286 = 21-09-2026)
+    const inwardSerial23 = extractReportDate([46288]);
+    assert.ok(inwardSerial23);
+    assert.equal(inwardSerial23.formatted, '2026-09-23');
+    assert.equal(inwardSerial23.display, '23/09/2026');
+
+    const inwardSerial21 = extractReportDate([46286]);
+    assert.ok(inwardSerial21);
+    assert.equal(inwardSerial21.formatted, '2026-09-21');
+    assert.equal(inwardSerial21.display, '21/09/2026');
+
+    // B. Inward extractReportDate with strings
+    const inwardStr23 = extractReportDate(['23-09-2026']);
+    assert.ok(inwardStr23);
+    assert.equal(inwardStr23.formatted, '2026-09-23');
+    assert.equal(inwardStr23.display, '23/09/2026');
+
+    const inwardStr21 = extractReportDate(['21-09-2026']);
+    assert.ok(inwardStr21);
+    assert.equal(inwardStr21.formatted, '2026-09-21');
+    assert.equal(inwardStr21.display, '21/09/2026');
+
+    // C. Outward parseExcelDate with serial numbers
+    const outwardSerial23 = parseExcelDate(46288);
+    assert.equal(outwardSerial23.formatted, '2026-09-23');
+    assert.equal(outwardSerial23.rawDisplay, '23/09/2026');
+    assert.equal(outwardSerial23.isValid, true);
+
+    const outwardSerial21 = parseExcelDate(46286);
+    assert.equal(outwardSerial21.formatted, '2026-09-21');
+    assert.equal(outwardSerial21.rawDisplay, '21/09/2026');
+    assert.equal(outwardSerial21.isValid, true);
+
+    // D. Outward parseExcelDate with strings
+    const outwardStr23 = parseExcelDate('23-09-2026');
+    assert.equal(outwardStr23.formatted, '2026-09-23');
+    assert.equal(outwardStr23.rawDisplay, '23/09/2026');
+    assert.equal(outwardStr23.isValid, true);
+
+    const outwardStr21 = parseExcelDate('21-09-2026');
+    assert.equal(outwardStr21.formatted, '2026-09-21');
+    assert.equal(outwardStr21.rawDisplay, '21/09/2026');
+    assert.equal(outwardStr21.isValid, true);
+
+    // E. parseDynamicInwardSheet with Excel serial dates in cells
+    const sheetWithSerials = [
+      ['Date', 'LotNo.', 'P.C.No.', 'Party Name', 'Item Name', 'Pcs', 'G.Mts'],
+      [46288, 'LT-23', 'PC-23', 'Customer 1', 'Cotton', 5, 500.0],
+      [46286, 'LT-21', 'PC-21', 'Customer 2', 'Cotton', 6, 600.0],
+    ];
+    const ws = XLSX.utils.aoa_to_sheet(sheetWithSerials);
+    const parsedWs = parseDynamicInwardSheet(ws);
+    assert.equal(parsedWs.rows.length, 2);
+    assert.equal(parsedWs.rows[0]['Lot Import Date'], '23/09/2026');
+    assert.equal(parsedWs.rows[0]['__sectionDateFormatted'], '2026-09-23');
+    assert.equal(parsedWs.rows[1]['Lot Import Date'], '21/09/2026');
+    assert.equal(parsedWs.rows[1]['__sectionDateFormatted'], '2026-09-21');
+  });
+
+  it('21. Focused Verification: GrpCd automatically maps to Group Code', () => {
+    const headers = ['GrpCd', 'Party Name', 'Item Name', 'Pcs', 'G.Mts'];
+    const result = autoMatchColumns(headers, INWARD_IMPORT_FIELDS);
+
+    assert.equal(result.mapping['GrpCd'], 'Group Code');
+    assert.equal(result.confidence['GrpCd'], 'ALIAS');
+    assert.equal(result.matchedLabels['GrpCd'], 'Group Code');
+  });
+
+  it('22. Focused Verification: User can still change or unmap GrpCd mapping', () => {
+    const headers = ['GrpCd', 'Customer', 'Quality', 'Received Takas', 'Received Meters'];
+    const autoResult = autoMatchColumns(headers, INWARD_IMPORT_FIELDS);
+    assert.equal(autoResult.mapping['GrpCd'], 'Group Code');
+
+    // User re-maps GrpCd to Description
+    const userModifiedMapping = { ...autoResult.mapping, 'GrpCd': 'Description' };
+    assert.equal(userModifiedMapping['GrpCd'], 'Description');
+    const validModified = validateColumnMapping(userModifiedMapping, INWARD_IMPORT_FIELDS);
+    assert.equal(validModified.isValid, true);
+
+    // User unmaps GrpCd (null)
+    const userUnmapped = { ...autoResult.mapping, 'GrpCd': null };
+    assert.equal(userUnmapped['GrpCd'], null);
+    const validUnmapped = validateColumnMapping(userUnmapped, INWARD_IMPORT_FIELDS);
+    assert.equal(validUnmapped.isValid, true);
+  });
 });
+
 
 

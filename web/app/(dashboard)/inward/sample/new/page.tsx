@@ -229,8 +229,8 @@ function NewInwardSampleContent() {
   };
 
   return (
-    <div className="p-6 max-w-5xl mx-auto">
-      <div className="mb-6 flex items-center justify-between">
+    <div className="p-4 sm:p-6 max-w-5xl mx-auto">
+      <div className="mb-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold text-slate-900">New Inward Sample</h1>
           <p className="text-sm text-slate-500 mt-1">
@@ -249,7 +249,7 @@ function NewInwardSampleContent() {
       ) : (
         <form onSubmit={handleSubmit} className="space-y-6">
           {/* Top Section: Common Header Details */}
-          <div className="bg-white rounded-lg shadow-sm border border-slate-200 p-6 space-y-6">
+          <div className="bg-white rounded-lg shadow-sm border border-slate-200 p-4 sm:p-6 space-y-6">
             <div className="flex items-center justify-between pb-3 border-b border-slate-200">
               <div className="flex items-center gap-2">
                 <FlaskConical className="w-5 h-5 text-amber-600" />
@@ -320,7 +320,7 @@ function NewInwardSampleContent() {
           </div>
 
           {/* Bottom Section: Quality & Lot Allocation Breakdown */}
-          <div className="bg-white rounded-lg shadow-sm border border-slate-200 p-6 space-y-4">
+          <div className="bg-white rounded-lg shadow-sm border border-slate-200 p-4 sm:p-6 space-y-4">
             <div className="flex justify-between items-center pb-3 border-b border-slate-200">
               <div>
                 <h2 className="text-base font-bold text-slate-900">2. Quality & Sample Allocation Breakdown</h2>
@@ -458,17 +458,17 @@ function NewInwardSampleContent() {
           </div>
 
           {/* Form Actions */}
-          <div className="flex justify-end gap-3 pt-2">
+          <div className="flex flex-col-reverse sm:flex-row justify-end gap-3 pt-2">
             <Link
               href="/inward/sample"
-              className="px-5 py-2.5 border border-slate-300 text-slate-700 rounded-lg text-sm font-medium hover:bg-slate-50 transition"
+              className="px-5 py-2.5 border border-slate-300 text-slate-700 rounded-lg text-sm font-medium hover:bg-slate-50 transition inline-flex items-center justify-center w-full sm:w-auto text-center"
             >
               Cancel
             </Link>
             <button
               type="submit"
               disabled={submitting || !isFormValid}
-              className="px-6 py-2.5 bg-amber-600 text-white rounded-lg text-sm font-semibold hover:bg-amber-700 transition disabled:opacity-50 disabled:cursor-not-allowed shadow-sm"
+              className="px-6 py-2.5 bg-amber-600 text-white rounded-lg text-sm font-semibold hover:bg-amber-700 transition disabled:opacity-50 disabled:cursor-not-allowed shadow-sm inline-flex items-center justify-center w-full sm:w-auto text-center cursor-pointer"
             >
               {submitting ? 'Creating Inward Sample...' : 'Save Inward Sample'}
             </button>
