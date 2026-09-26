@@ -145,6 +145,22 @@ export function ProgramPrintDocument({ program }: ProgramPrintDocumentProps) {
                 {program.recipe?.recipe_id || effectiveRecipe?.recipe_id || 'N/A'}
               </span>
             </div>
+            {program.total_water_liters && (
+              <div>
+                <span className="text-slate-500 uppercase font-semibold text-[9px] block">Total Water</span>
+                <span className="font-mono font-bold text-cyan-800">
+                  {parseFloat(program.total_water_liters).toLocaleString(undefined, { minimumFractionDigits: 1 })} L
+                </span>
+              </div>
+            )}
+            {program.total_fabric_weight_kg && (
+              <div>
+                <span className="text-slate-500 uppercase font-semibold text-[9px] block">Fabric Weight</span>
+                <span className="font-mono font-bold text-indigo-800">
+                  {parseFloat(program.total_fabric_weight_kg).toLocaleString(undefined, { minimumFractionDigits: 1 })} Kg
+                </span>
+              </div>
+            )}
           </div>
         </div>
 
@@ -249,6 +265,8 @@ export function ProgramPrintDocument({ program }: ProgramPrintDocumentProps) {
               processes={processesToRender}
               steps={stepsToRender}
               isCustomized={isCustomized}
+              totalWater={program.total_water_liters}
+              totalFabricWeight={program.total_fabric_weight_kg}
             />
           )}
         </div>

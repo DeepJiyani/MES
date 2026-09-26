@@ -70,6 +70,24 @@ export class ProgramsService implements OnModuleInit {
       throw new BadRequestException('assigned_shade_meters must be a positive number');
     }
 
+    const hasTotalWater = dto.total_water_liters !== undefined && dto.total_water_liters !== null && String(dto.total_water_liters).trim() !== '';
+    let totalWater: number | null = null;
+    if (hasTotalWater) {
+      totalWater = parseFloat(String(dto.total_water_liters));
+      if (isNaN(totalWater) || totalWater < 0) {
+        throw new BadRequestException('total_water_liters must be a non-negative number');
+      }
+    }
+
+    const hasTotalFabricWeight = dto.total_fabric_weight_kg !== undefined && dto.total_fabric_weight_kg !== null && String(dto.total_fabric_weight_kg).trim() !== '';
+    let totalFabricWeight: number | null = null;
+    if (hasTotalFabricWeight) {
+      totalFabricWeight = parseFloat(String(dto.total_fabric_weight_kg));
+      if (isNaN(totalFabricWeight) || totalFabricWeight < 0) {
+        throw new BadRequestException('total_fabric_weight_kg must be a non-negative number');
+      }
+    }
+
     return await this.db.transaction(async (tx) => {
       // 1. SELECT shade_splits FOR UPDATE NOWAIT
       let shadeSplits: any[];
@@ -242,7 +260,9 @@ export class ProgramsService implements OnModuleInit {
         shade_split_id: shadeSplit.id,
         recipe_id: recipe.id,
         assigned_shade_meters: dto.assigned_shade_meters,
-        expected_completion_date: dto.expected_completion_date.split('T')[0],
+        expected_completion_date: dto.expected_completion_date ? dto.expected_completion_date.split('T')[0] : null,
+        total_water_liters: totalWater !== null ? totalWater.toFixed(3) : null,
+        total_fabric_weight_kg: totalFabricWeight !== null ? totalFabricWeight.toFixed(3) : null,
         status: programStatus,
         priority: dto.priority ?? 0,
         created_by: userId,
@@ -311,6 +331,24 @@ export class ProgramsService implements OnModuleInit {
       }
     }
 
+    const hasTotalWater = dto.total_water_liters !== undefined && dto.total_water_liters !== null && String(dto.total_water_liters).trim() !== '';
+    let totalWater: number | null = null;
+    if (hasTotalWater) {
+      totalWater = parseFloat(String(dto.total_water_liters));
+      if (isNaN(totalWater) || totalWater < 0) {
+        throw new BadRequestException('total_water_liters must be a non-negative number');
+      }
+    }
+
+    const hasTotalFabricWeight = dto.total_fabric_weight_kg !== undefined && dto.total_fabric_weight_kg !== null && String(dto.total_fabric_weight_kg).trim() !== '';
+    let totalFabricWeight: number | null = null;
+    if (hasTotalFabricWeight) {
+      totalFabricWeight = parseFloat(String(dto.total_fabric_weight_kg));
+      if (isNaN(totalFabricWeight) || totalFabricWeight < 0) {
+        throw new BadRequestException('total_fabric_weight_kg must be a non-negative number');
+      }
+    }
+
     return await this.db.transaction(async (tx) => {
       // 1. Get and lock inward lot context for atomic meter balance calculation
       let lots: any[];
@@ -348,6 +386,10 @@ export class ProgramsService implements OnModuleInit {
 
       const totalReceivedMeters = inwardLot.total_received_meters ? parseFloat(inwardLot.total_received_meters) : 0;
       const currentRemainingMeters = Math.max(0, totalReceivedMeters - totalConsumedMeters);
+
+      if (currentRemainingMeters <= 0) {
+        throw new ConflictException('No remaining meters available in this lot.');
+      }
 
       if (requestedMeters !== null && requestedMeters > currentRemainingMeters) {
         throw new ConflictException(`Insufficient remaining meters. Requested ${requestedMeters} m, but only ${currentRemainingMeters.toFixed(3)} m available.`);
@@ -593,7 +635,9 @@ export class ProgramsService implements OnModuleInit {
         assigned_shade_meters: null,
         meters_used: requestedMeters !== null ? requestedMeters.toFixed(3) : null,
         number_of_rolls: requestedRolls,
-        expected_completion_date: dto.expected_completion_date.split('T')[0],
+        total_water_liters: totalWater !== null ? totalWater.toFixed(3) : null,
+        total_fabric_weight_kg: totalFabricWeight !== null ? totalFabricWeight.toFixed(3) : null,
+        expected_completion_date: dto.expected_completion_date ? dto.expected_completion_date.split('T')[0] : null,
         status: programStatus,
         priority: dto.priority ?? 0,
         created_by: userId,
@@ -641,6 +685,8 @@ export class ProgramsService implements OnModuleInit {
           ...newProgram,
           number_of_rolls: requestedRolls,
           meters_used: requestedMeters !== null ? requestedMeters.toFixed(3) : null,
+          total_water_liters: totalWater !== null ? totalWater.toFixed(3) : null,
+          total_fabric_weight_kg: totalFabricWeight !== null ? totalFabricWeight.toFixed(3) : null,
           assigned_rolls: assignedPieces.map((p) => ({ id: p.id, piece_number: p.piece_number, barcode: p.barcode })),
         },
         result: 'SUCCESS',
@@ -1137,6 +1183,8 @@ export class ProgramsService implements OnModuleInit {
         color: prog.color,
         shadeSplit: prog.shadeSplit,
         recipe: prog.recipe,
+        total_water_liters: prog.total_water_liters,
+        total_fabric_weight_kg: prog.total_fabric_weight_kg,
       };
     }
 
@@ -1147,6 +1195,8 @@ export class ProgramsService implements OnModuleInit {
         is_customized: false,
         processes: [],
         steps: [],
+        total_water_liters: prog.total_water_liters,
+        total_fabric_weight_kg: prog.total_fabric_weight_kg,
       };
     }
 
@@ -1165,6 +1215,8 @@ export class ProgramsService implements OnModuleInit {
       color: prog.color,
       shadeSplit: prog.shadeSplit,
       recipe: prog.recipe,
+      total_water_liters: prog.total_water_liters,
+      total_fabric_weight_kg: prog.total_fabric_weight_kg,
     };
   }
 

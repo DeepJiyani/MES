@@ -64,6 +64,13 @@
       "when": 1788700000000,
       "tag": "0008_add_inward_lots_remarks",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1788800000000,
+      "tag": "0009_program_water_weight_optional_date",
+      "breakpoints": true
     }
   ]
 }

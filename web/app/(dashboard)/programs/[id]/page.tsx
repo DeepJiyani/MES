@@ -268,6 +268,26 @@ export default function ProgramDetailPage() {
                 : 'N/A'}
             </span>
           </div>
+          {program.total_water_liters && (
+            <div>
+              <span className="text-slate-400 block font-semibold uppercase text-[10px]">
+                Total Water
+              </span>
+              <span className="font-bold text-cyan-800 font-mono text-sm">
+                {parseFloat(program.total_water_liters).toLocaleString(undefined, { minimumFractionDigits: 1 })} L
+              </span>
+            </div>
+          )}
+          {program.total_fabric_weight_kg && (
+            <div>
+              <span className="text-slate-400 block font-semibold uppercase text-[10px]">
+                Total Fabric Weight
+              </span>
+              <span className="font-bold text-indigo-800 font-mono text-sm">
+                {parseFloat(program.total_fabric_weight_kg).toLocaleString(undefined, { minimumFractionDigits: 1 })} Kg
+              </span>
+            </div>
+          )}
           <div>
             <span className="text-slate-400 block font-semibold uppercase text-[10px]">Recipe &amp; Customization</span>
             <div className="flex items-center gap-1.5 mt-0.5 flex-wrap">

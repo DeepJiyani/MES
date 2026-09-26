@@ -32,9 +32,17 @@ export class CreateProgramDirectDto {
   @IsNumberString()
   meters_used?: string;
 
-  @IsNotEmpty()
+  @IsOptional()
+  @IsNumberString()
+  total_water_liters?: string;
+
+  @IsOptional()
+  @IsNumberString()
+  total_fabric_weight_kg?: string;
+
+  @IsOptional()
   @IsDateString()
-  expected_completion_date: string;
+  expected_completion_date?: string;
 
   @IsOptional()
   @Type(() => Number)

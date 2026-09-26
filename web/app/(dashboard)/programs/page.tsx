@@ -198,7 +198,7 @@ export default function ProgramsPage() {
                         </span>
                       </div>
                     </td>
-                    <td className="p-4 text-slate-600">{new Date(program.expected_completion_date).toLocaleDateString()}</td>
+                    <td className="p-4 text-slate-600">{program.expected_completion_date ? new Date(program.expected_completion_date).toLocaleDateString() : '-'}</td>
                     <td className="p-4">
                       <span className={`px-2.5 py-1 rounded text-xs font-semibold ${
                         program.status === 'PENDING_RECIPE_APPROVAL'

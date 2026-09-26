@@ -19,6 +19,8 @@ interface ProgramFormState {
     recipe_id: string;
     number_of_rolls: string;
     meters_used: string;
+    total_water_liters: string;
+    total_fabric_weight_kg: string;
     expected_completion_date: string;
     priority: number;
   };
@@ -43,6 +45,8 @@ function NewProgramContent() {
     recipe_id: '',
     number_of_rolls: '',
     meters_used: '',
+    total_water_liters: '',
+    total_fabric_weight_kg: '',
     expected_completion_date: '',
     priority: 0,
   });
@@ -363,8 +367,9 @@ function NewProgramContent() {
       metersUsedValue = metersUsedStr;
     }
 
-    if (!formData.expected_completion_date) {
-      setError('Please select an Expected Completion Date.');
+    const currentRemMeters = availableRollsData?.remaining_meters ? parseFloat(availableRollsData.remaining_meters) : Infinity;
+    if (availableRollsData && currentRemMeters <= 0) {
+      setError('No remaining meters available for this lot.');
       return;
     }
 
@@ -378,7 +383,9 @@ function NewProgramContent() {
         quality_id: qualityId,
         number_of_rolls: rollsCount,
         meters_used: metersUsedValue,
-        expected_completion_date: formData.expected_completion_date,
+        total_water_liters: formData.total_water_liters ? formData.total_water_liters.trim() : undefined,
+        total_fabric_weight_kg: formData.total_fabric_weight_kg ? formData.total_fabric_weight_kg.trim() : undefined,
+        expected_completion_date: formData.expected_completion_date || undefined,
         priority: formData.priority,
       });
       router.push('/programs');
@@ -583,9 +590,9 @@ function NewProgramContent() {
                     Total Received: {availableRollsData.total_received_meters ? `${parseFloat(availableRollsData.total_received_meters).toFixed(3)} m` : 'N/A'}
                   </span>
                 </div>
-                {availableRollsData.available_rolls === 0 && (
+                {parseFloat(availableRollsData.remaining_meters || '0') <= 0 && (
                   <div className="text-xs font-semibold text-red-600 pt-1">
-                    No takas available for allocation in this lot.
+                    No remaining meters available for allocation in this lot.
                   </div>
                 )}
               </>
@@ -707,12 +714,45 @@ function NewProgramContent() {
           </span>
         </div>
 
+        {/* Total Water (Liters) */}
+        <div>
+          <label className="block text-sm font-medium mb-1 text-slate-700">Total Water (Liters)</label>
+          <input
+            type="number"
+            step="0.001"
+            min="0"
+            placeholder="e.g. 500 (optional)"
+            className="w-full border border-slate-300 rounded p-2 text-slate-900 bg-white"
+            value={formData.total_water_liters}
+            onChange={e => setFormData({ ...formData, total_water_liters: e.target.value })}
+          />
+          <span className="text-xs text-slate-500 mt-1 block">
+            Optional: Water volume in liters used to calculate water-based chemical quantities (e.g. g/L).
+          </span>
+        </div>
+
+        {/* Total Fabric Weight (Kg) */}
+        <div>
+          <label className="block text-sm font-medium mb-1 text-slate-700">Total Fabric Weight (Kg)</label>
+          <input
+            type="number"
+            step="0.001"
+            min="0"
+            placeholder="e.g. 200 (optional)"
+            className="w-full border border-slate-300 rounded p-2 text-slate-900 bg-white"
+            value={formData.total_fabric_weight_kg}
+            onChange={e => setFormData({ ...formData, total_fabric_weight_kg: e.target.value })}
+          />
+          <span className="text-xs text-slate-500 mt-1 block">
+            Optional: Fabric weight in Kg used to calculate percentage-based color quantities (e.g. %).
+          </span>
+        </div>
+
         {/* Expected Completion Date */}
         <div>
-          <label className="block text-sm font-medium mb-1 text-slate-700">Expected Completion Date *</label>
+          <label className="block text-sm font-medium mb-1 text-slate-700">Expected Completion Date (Optional)</label>
           <input
             type="date"
-            required
             className="w-full border border-slate-300 rounded p-2 text-slate-900 bg-white"
             value={formData.expected_completion_date}
             onChange={e => setFormData({ ...formData, expected_completion_date: e.target.value })}
@@ -732,7 +772,7 @@ function NewProgramContent() {
 
         <button
           type="submit"
-          disabled={submitting || !customerId || !qualityId || !selectedLotId || !formData.recipe_id || !formData.number_of_rolls || (availableRollsData !== null && availableRollsData.available_rolls < 1)}
+          disabled={submitting || !customerId || !qualityId || !selectedLotId || !formData.recipe_id || !formData.number_of_rolls || (availableRollsData !== null && parseFloat(availableRollsData.remaining_meters || '0') <= 0)}
           className="w-full bg-blue-600 text-white font-bold p-3 rounded hover:bg-blue-700 transition disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
         >
           {submitting ? 'Creating Program & Assigning Takas...' : 'Create Program'}

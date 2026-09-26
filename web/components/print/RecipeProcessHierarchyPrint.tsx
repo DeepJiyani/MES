@@ -2,17 +2,22 @@
 'use client';
 
 import React from 'react';
+import { calculateRecipeQuantity } from '@/lib/recipe-calc';
 
 export interface RecipeProcessHierarchyPrintProps {
   processes?: any[];
   steps?: any[]; // legacy v1 fallback
   isCustomized?: boolean;
+  totalWater?: number | string | null;
+  totalFabricWeight?: number | string | null;
 }
 
 export function RecipeProcessHierarchyPrint({
   processes,
   steps,
   isCustomized,
+  totalWater,
+  totalFabricWeight,
 }: RecipeProcessHierarchyPrintProps) {
   const hasV2 = Array.isArray(processes) && processes.length > 0;
   const hasV1 = !hasV2 && Array.isArray(steps) && steps.length > 0;
@@ -31,7 +36,15 @@ export function RecipeProcessHierarchyPrint({
     const type = inst.instruction_type || '';
 
     switch (type) {
-      case 'ADD_CHEMICAL':
+      case 'ADD_CHEMICAL': {
+        const calc = calculateRecipeQuantity({
+          dosage: params.dosage || inst.dosage,
+          unit: params.unit || inst.unit || 'g/L',
+          instructionType: 'ADD_CHEMICAL',
+          totalWater,
+          totalFabricWeight,
+        });
+
         return (
           <div className="text-xs">
             <span className="font-semibold text-slate-900">
@@ -43,12 +56,21 @@ export function RecipeProcessHierarchyPrint({
               </span>
             )}
             <span className="font-mono font-bold text-slate-800 ml-2">
-              — {params.dosage || inst.dosage || '—'} {params.unit || inst.unit || 'g/L'}
+              — {calc.displayQuantity}
             </span>
           </div>
         );
+      }
 
-      case 'ADD_COLOR_DYE':
+      case 'ADD_COLOR_DYE': {
+        const calc = calculateRecipeQuantity({
+          dosage: params.dosage || inst.dosage,
+          unit: params.unit || inst.unit || '%',
+          instructionType: 'ADD_COLOR_DYE',
+          totalWater,
+          totalFabricWeight,
+        });
+
         return (
           <div className="text-xs">
             <span className="font-semibold text-purple-900">
@@ -60,10 +82,11 @@ export function RecipeProcessHierarchyPrint({
               </span>
             )}
             <span className="font-mono font-bold text-purple-900 ml-2">
-              — {params.dosage || inst.dosage || '—'} {params.unit || inst.unit || 'g/L'}
+              — {calc.displayQuantity}
             </span>
           </div>
         );
+      }
 
       case 'TEMPERATURE': {
         const tempVal = params.value || params.temperature || params.temp;
@@ -415,13 +438,28 @@ export function RecipeProcessHierarchyPrint({
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
-                      {step.chemicals.map((c: any, cIdx: number) => (
-                        <tr key={c.id || cIdx}>
-                          <td className="px-2 py-1 font-semibold">{c.chemical_name || c.chemical_id}</td>
-                          <td className="px-2 py-1 text-right font-mono font-bold">{c.dosage}</td>
-                          <td className="px-2 py-1 font-mono text-slate-600">{c.unit}</td>
-                        </tr>
-                      ))}
+                      {step.chemicals.map((c: any, cIdx: number) => {
+                        const calc = calculateRecipeQuantity({
+                          dosage: c.dosage,
+                          unit: c.unit,
+                          instructionType: 'ADD_CHEMICAL',
+                          totalWater,
+                          totalFabricWeight,
+                        });
+                        return (
+                          <tr key={c.id || cIdx}>
+                            <td className="px-2 py-1 font-semibold">{c.chemical_name || c.chemical_id}</td>
+                            <td className="px-2 py-1 text-right font-mono font-bold">
+                              {calc.isCalculated ? (
+                                <span>{calc.calculatedQuantity} {calc.calculatedUnit} <span className="font-normal text-slate-500 text-[10px]">({c.dosage})</span></span>
+                              ) : (
+                                c.dosage
+                              )}
+                            </td>
+                            <td className="px-2 py-1 font-mono text-slate-600">{c.unit}</td>
+                          </tr>
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>
@@ -440,13 +478,28 @@ export function RecipeProcessHierarchyPrint({
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
-                      {step.colors.map((col: any, colIdx: number) => (
-                        <tr key={col.id || colIdx}>
-                          <td className="px-2 py-1 font-semibold text-purple-900">{col.color_name || col.color_id}</td>
-                          <td className="px-2 py-1 text-right font-mono font-bold text-purple-900">{col.dosage}</td>
-                          <td className="px-2 py-1 font-mono text-slate-600">{col.unit}</td>
-                        </tr>
-                      ))}
+                      {step.colors.map((col: any, colIdx: number) => {
+                        const calc = calculateRecipeQuantity({
+                          dosage: col.dosage,
+                          unit: col.unit,
+                          instructionType: 'ADD_COLOR_DYE',
+                          totalWater,
+                          totalFabricWeight,
+                        });
+                        return (
+                          <tr key={col.id || colIdx}>
+                            <td className="px-2 py-1 font-semibold text-purple-900">{col.color_name || col.color_id}</td>
+                            <td className="px-2 py-1 text-right font-mono font-bold text-purple-900">
+                              {calc.isCalculated ? (
+                                <span>{calc.calculatedQuantity} {calc.calculatedUnit} <span className="font-normal text-slate-500 text-[10px]">({col.dosage})</span></span>
+                              ) : (
+                                col.dosage
+                              )}
+                            </td>
+                            <td className="px-2 py-1 font-mono text-slate-600">{col.unit}</td>
+                          </tr>
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>

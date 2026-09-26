@@ -5,6 +5,8 @@ import { AuditService } from '../audit/audit.service';
 import { PlanningGateway } from '../notifications/planning.gateway';
 import { BadRequestException, ConflictException, NotFoundException, ForbiddenException } from '@nestjs/common';
 import * as mastersSchema from '../drizzle/schema/masters.schema';
+import * as programsSchema from '../drizzle/schema/programs.schema';
+import * as inwardSchema from '../drizzle/schema/inward.schema';
 
 import { RecipesService } from '../recipes/recipes.service';
 
@@ -2047,6 +2049,498 @@ describe('ProgramsService', () => {
       expect(res.success).toBe(true);
       expect(deleted).toBe(true);
       expect(updated).toBe(true);
+    });
+  });
+
+  describe('Focused Implementation: 4 Changes Verification', () => {
+    const baseDirectDto: any = {
+      lot_id: 'lot-uuid-1',
+      recipe_id: 'recipe-uuid-1',
+      customer_id: 'cust-uuid-1',
+      weaver_id: 'weav-uuid-1',
+      quality_id: 'qual-uuid-1',
+      number_of_rolls: 5,
+    };
+
+    it('1. Available Takas = 0 + Remaining Meters > 0 -> allows allocating 5 additional Takas', async () => {
+      const insertedPieces: any[] = [];
+      const insertedProgramRolls: any[] = [];
+      let insertedProgram: any = null;
+
+      mockDb.transaction.mockImplementation(async (callback: any) => {
+        let selectCall = 0;
+        const mockTx = {
+          execute: jest.fn().mockResolvedValue([{ code: 'PRG-20260926-0001' }]),
+          select: jest.fn().mockImplementation(() => {
+            return {
+              from: jest.fn().mockImplementation((table) => {
+                if (table === mastersSchema.qualities) {
+                  return {
+                    where: jest.fn().mockResolvedValue([
+                      { id: 'qual-uuid-1', quality_name: 'Cotton', customer_scope: 'GLOBAL' },
+                    ]),
+                  };
+                }
+                selectCall++;
+                if (selectCall === 1) {
+                  // Inward lot with 900.013m remaining
+                  return {
+                    where: jest.fn().mockReturnValue({
+                      for: jest.fn().mockResolvedValue([{
+                        id: 'lot-uuid-1',
+                        total_received_meters: '900.013',
+                        quality_id: 'qual-uuid-1',
+                        customer_id: 'cust-uuid-1',
+                        weaver_id: 'weav-uuid-1',
+                        status: 'RECEIVED',
+                      }]),
+                    }),
+                  };
+                }
+                if (selectCall === 2) {
+                  // Active programs: 0 consumed meters
+                  return { where: jest.fn().mockResolvedValue([]) };
+                }
+                if (selectCall === 3) {
+                  // Recipe
+                  return {
+                    where: jest.fn().mockResolvedValue([{
+                      id: 'recipe-uuid-1',
+                      customer_id: 'cust-uuid-1',
+                      weaver_id: 'weav-uuid-1',
+                      quality_id: 'qual-uuid-1',
+                      status: 'ACTIVE',
+                    }]),
+                  };
+                }
+                if (selectCall === 4) {
+                  // Recipe processes
+                  return {
+                    innerJoin: jest.fn().mockReturnValue({
+                      where: jest.fn().mockReturnValue({
+                        orderBy: jest.fn().mockResolvedValue([
+                          { sequence_no: 1, process_id: 'proc-1', required_machine_class: 'JET' },
+                        ]),
+                      }),
+                    }),
+                  };
+                }
+                if (selectCall === 5) {
+                  // Inward pieces: 0 pieces available!
+                  return {
+                    where: jest.fn().mockReturnValue({
+                      orderBy: jest.fn().mockReturnValue({
+                        for: jest.fn().mockResolvedValue([]),
+                      }),
+                    }),
+                  };
+                }
+                if (selectCall === 6) {
+                  // Program rolls allocated
+                  return {
+                    innerJoin: jest.fn().mockReturnValue({
+                      where: jest.fn().mockResolvedValue([]),
+                    }),
+                  };
+                }
+                return { where: jest.fn().mockResolvedValue([]) };
+              }),
+            };
+          }),
+          insert: jest.fn().mockImplementation((table: any) => ({
+            values: jest.fn().mockImplementation((val: any) => {
+              if (table === inwardSchema.inward_pieces) {
+                const piece = { id: `generated-piece-${insertedPieces.length + 1}`, ...val };
+                insertedPieces.push(piece);
+                return { returning: jest.fn().mockResolvedValue([piece]) };
+              }
+              if (table === programsSchema.programs) {
+                insertedProgram = { id: 'prog-uuid-new', ...val };
+                return { returning: jest.fn().mockResolvedValue([insertedProgram]) };
+              }
+              if (table === programsSchema.program_rolls) {
+                insertedProgramRolls.push(val);
+                return Promise.resolve([]);
+              }
+              if (table === programsSchema.program_steps) {
+                return Promise.resolve([]);
+              }
+              return { returning: jest.fn().mockResolvedValue([val]) };
+            }),
+          })),
+          update: jest.fn().mockReturnValue({
+            set: jest.fn().mockReturnValue({
+              where: jest.fn().mockResolvedValue([]),
+            }),
+          }),
+        };
+        return callback(mockTx);
+      });
+
+      const res = await service.createProgramDirect(baseDirectDto, 'user-1');
+      expect(res.program_id).toBe('PRG-20260926-0001');
+      expect(res.number_of_rolls).toBe(5);
+      expect(insertedPieces).toHaveLength(5);
+      expect(insertedProgramRolls).toHaveLength(5);
+    });
+
+    it('2. Available Takas = 0 + Remaining Meters = 0 -> throws ConflictException', async () => {
+      mockDb.transaction.mockImplementation(async (callback: any) => {
+        let selectCall = 0;
+        const mockTx = {
+          select: jest.fn().mockImplementation(() => {
+            return {
+              from: jest.fn().mockImplementation((table) => {
+                if (table === mastersSchema.qualities) {
+                  return {
+                    where: jest.fn().mockResolvedValue([
+                      { id: 'qual-uuid-1', quality_name: 'Cotton', customer_scope: 'GLOBAL' },
+                    ]),
+                  };
+                }
+                selectCall++;
+                if (selectCall === 1) {
+                  return {
+                    where: jest.fn().mockReturnValue({
+                      for: jest.fn().mockResolvedValue([{
+                        id: 'lot-uuid-1',
+                        total_received_meters: '1000.000',
+                        quality_id: 'qual-uuid-1',
+                        customer_id: 'cust-uuid-1',
+                        weaver_id: 'weav-uuid-1',
+                        status: 'RECEIVED',
+                      }]),
+                    }),
+                  };
+                }
+                if (selectCall === 2) {
+                  // Active programs have consumed all 1000 meters -> remaining meters = 0
+                  return {
+                    where: jest.fn().mockResolvedValue([
+                      { meters_used: '1000.000', assigned_shade_meters: null },
+                    ]),
+                  };
+                }
+                return { where: jest.fn().mockResolvedValue([]) };
+              }),
+            };
+          }),
+        };
+        return callback(mockTx);
+      });
+
+      await expect(
+        service.createProgramDirect(baseDirectDto, 'user-1')
+      ).rejects.toThrow(ConflictException);
+    });
+
+    it('3. Program can be created with Expected Completion Date blank / omitted', async () => {
+      let insertedProgram: any = null;
+
+      mockDb.transaction.mockImplementation(async (callback: any) => {
+        let selectCall = 0;
+        const mockTx = {
+          execute: jest.fn().mockResolvedValue([{ code: 'PRG-20260926-0002' }]),
+          select: jest.fn().mockImplementation(() => {
+            return {
+              from: jest.fn().mockImplementation((table) => {
+                if (table === mastersSchema.qualities) {
+                  return {
+                    where: jest.fn().mockResolvedValue([
+                      { id: 'qual-uuid-1', quality_name: 'Cotton', customer_scope: 'GLOBAL' },
+                    ]),
+                  };
+                }
+                selectCall++;
+                if (selectCall === 1) {
+                  return {
+                    where: jest.fn().mockReturnValue({
+                      for: jest.fn().mockResolvedValue([{
+                        id: 'lot-uuid-1',
+                        total_received_meters: '500.000',
+                        quality_id: 'qual-uuid-1',
+                        customer_id: 'cust-uuid-1',
+                        weaver_id: 'weav-uuid-1',
+                        status: 'RECEIVED',
+                      }]),
+                    }),
+                  };
+                }
+                if (selectCall === 2) return { where: jest.fn().mockResolvedValue([]) };
+                if (selectCall === 3) {
+                  return {
+                    where: jest.fn().mockResolvedValue([{
+                      id: 'recipe-uuid-1',
+                      customer_id: 'cust-uuid-1',
+                      weaver_id: 'weav-uuid-1',
+                      quality_id: 'qual-uuid-1',
+                      status: 'ACTIVE',
+                    }]),
+                  };
+                }
+                if (selectCall === 4) {
+                  return {
+                    innerJoin: jest.fn().mockReturnValue({
+                      where: jest.fn().mockReturnValue({
+                        orderBy: jest.fn().mockResolvedValue([
+                          { sequence_no: 1, process_id: 'proc-1', required_machine_class: 'JET' },
+                        ]),
+                      }),
+                    }),
+                  };
+                }
+                if (selectCall === 5) {
+                  return {
+                    where: jest.fn().mockReturnValue({
+                      orderBy: jest.fn().mockReturnValue({
+                        for: jest.fn().mockResolvedValue([
+                          { id: 'p-1', piece_number: '1', status: 'ACTIVE' },
+                        ]),
+                      }),
+                    }),
+                  };
+                }
+                if (selectCall === 6) {
+                  return {
+                    innerJoin: jest.fn().mockReturnValue({
+                      where: jest.fn().mockResolvedValue([]),
+                    }),
+                  };
+                }
+                return { where: jest.fn().mockResolvedValue([]) };
+              }),
+            };
+          }),
+          insert: jest.fn().mockImplementation((table: any) => ({
+            values: jest.fn().mockImplementation((val: any) => {
+              if (table === programsSchema.programs) {
+                insertedProgram = { id: 'prog-uuid-date-null', ...val };
+                return { returning: jest.fn().mockResolvedValue([insertedProgram]) };
+              }
+              return { returning: jest.fn().mockResolvedValue([val]) };
+            }),
+          })),
+          update: jest.fn().mockReturnValue({
+            set: jest.fn().mockReturnValue({
+              where: jest.fn().mockResolvedValue([]),
+            }),
+          }),
+        };
+        return callback(mockTx);
+      });
+
+      // No expected_completion_date passed
+      const res = await service.createProgramDirect({ ...baseDirectDto, number_of_rolls: 1 }, 'user-1');
+      expect(res.expected_completion_date).toBeNull();
+    });
+
+    it('4. Program can still be created with a supplied Expected Completion Date', async () => {
+      let insertedProgram: any = null;
+
+      mockDb.transaction.mockImplementation(async (callback: any) => {
+        let selectCall = 0;
+        const mockTx = {
+          execute: jest.fn().mockResolvedValue([{ code: 'PRG-20260926-0003' }]),
+          select: jest.fn().mockImplementation(() => {
+            return {
+              from: jest.fn().mockImplementation((table) => {
+                if (table === mastersSchema.qualities) {
+                  return {
+                    where: jest.fn().mockResolvedValue([
+                      { id: 'qual-uuid-1', quality_name: 'Cotton', customer_scope: 'GLOBAL' },
+                    ]),
+                  };
+                }
+                selectCall++;
+                if (selectCall === 1) {
+                  return {
+                    where: jest.fn().mockReturnValue({
+                      for: jest.fn().mockResolvedValue([{
+                        id: 'lot-uuid-1',
+                        total_received_meters: '500.000',
+                        quality_id: 'qual-uuid-1',
+                        customer_id: 'cust-uuid-1',
+                        weaver_id: 'weav-uuid-1',
+                        status: 'RECEIVED',
+                      }]),
+                    }),
+                  };
+                }
+                if (selectCall === 2) return { where: jest.fn().mockResolvedValue([]) };
+                if (selectCall === 3) {
+                  return {
+                    where: jest.fn().mockResolvedValue([{
+                      id: 'recipe-uuid-1',
+                      customer_id: 'cust-uuid-1',
+                      weaver_id: 'weav-uuid-1',
+                      quality_id: 'qual-uuid-1',
+                      status: 'ACTIVE',
+                    }]),
+                  };
+                }
+                if (selectCall === 4) {
+                  return {
+                    innerJoin: jest.fn().mockReturnValue({
+                      where: jest.fn().mockReturnValue({
+                        orderBy: jest.fn().mockResolvedValue([
+                          { sequence_no: 1, process_id: 'proc-1', required_machine_class: 'JET' },
+                        ]),
+                      }),
+                    }),
+                  };
+                }
+                if (selectCall === 5) {
+                  return {
+                    where: jest.fn().mockReturnValue({
+                      orderBy: jest.fn().mockReturnValue({
+                        for: jest.fn().mockResolvedValue([
+                          { id: 'p-1', piece_number: '1', status: 'ACTIVE' },
+                        ]),
+                      }),
+                    }),
+                  };
+                }
+                if (selectCall === 6) {
+                  return {
+                    innerJoin: jest.fn().mockReturnValue({
+                      where: jest.fn().mockResolvedValue([]),
+                    }),
+                  };
+                }
+                return { where: jest.fn().mockResolvedValue([]) };
+              }),
+            };
+          }),
+          insert: jest.fn().mockImplementation((table: any) => ({
+            values: jest.fn().mockImplementation((val: any) => {
+              if (table === programsSchema.programs) {
+                insertedProgram = { id: 'prog-uuid-date-set', ...val };
+                return { returning: jest.fn().mockResolvedValue([insertedProgram]) };
+              }
+              return { returning: jest.fn().mockResolvedValue([val]) };
+            }),
+          })),
+          update: jest.fn().mockReturnValue({
+            set: jest.fn().mockReturnValue({
+              where: jest.fn().mockResolvedValue([]),
+            }),
+          }),
+        };
+        return callback(mockTx);
+      });
+
+      const res = await service.createProgramDirect({
+        ...baseDirectDto,
+        number_of_rolls: 1,
+        expected_completion_date: '2026-10-15',
+      }, 'user-1');
+      expect(res.expected_completion_date).toBe('2026-10-15');
+    });
+
+    it('5 & 6. Stores Total Water and Total Fabric Weight and returns them', async () => {
+      let insertedProgram: any = null;
+
+      mockDb.transaction.mockImplementation(async (callback: any) => {
+        let selectCall = 0;
+        const mockTx = {
+          execute: jest.fn().mockResolvedValue([{ code: 'PRG-20260926-0004' }]),
+          select: jest.fn().mockImplementation(() => {
+            return {
+              from: jest.fn().mockImplementation((table) => {
+                if (table === mastersSchema.qualities) {
+                  return {
+                    where: jest.fn().mockResolvedValue([
+                      { id: 'qual-uuid-1', quality_name: 'Cotton', customer_scope: 'GLOBAL' },
+                    ]),
+                  };
+                }
+                selectCall++;
+                if (selectCall === 1) {
+                  return {
+                    where: jest.fn().mockReturnValue({
+                      for: jest.fn().mockResolvedValue([{
+                        id: 'lot-uuid-1',
+                        total_received_meters: '500.000',
+                        quality_id: 'qual-uuid-1',
+                        customer_id: 'cust-uuid-1',
+                        weaver_id: 'weav-uuid-1',
+                        status: 'RECEIVED',
+                      }]),
+                    }),
+                  };
+                }
+                if (selectCall === 2) return { where: jest.fn().mockResolvedValue([]) };
+                if (selectCall === 3) {
+                  return {
+                    where: jest.fn().mockResolvedValue([{
+                      id: 'recipe-uuid-1',
+                      customer_id: 'cust-uuid-1',
+                      weaver_id: 'weav-uuid-1',
+                      quality_id: 'qual-uuid-1',
+                      status: 'ACTIVE',
+                    }]),
+                  };
+                }
+                if (selectCall === 4) {
+                  return {
+                    innerJoin: jest.fn().mockReturnValue({
+                      where: jest.fn().mockReturnValue({
+                        orderBy: jest.fn().mockResolvedValue([
+                          { sequence_no: 1, process_id: 'proc-1', required_machine_class: 'JET' },
+                        ]),
+                      }),
+                    }),
+                  };
+                }
+                if (selectCall === 5) {
+                  return {
+                    where: jest.fn().mockReturnValue({
+                      orderBy: jest.fn().mockReturnValue({
+                        for: jest.fn().mockResolvedValue([
+                          { id: 'p-1', piece_number: '1', status: 'ACTIVE' },
+                        ]),
+                      }),
+                    }),
+                  };
+                }
+                if (selectCall === 6) {
+                  return {
+                    innerJoin: jest.fn().mockReturnValue({
+                      where: jest.fn().mockResolvedValue([]),
+                    }),
+                  };
+                }
+                return { where: jest.fn().mockResolvedValue([]) };
+              }),
+            };
+          }),
+          insert: jest.fn().mockImplementation((table: any) => ({
+            values: jest.fn().mockImplementation((val: any) => {
+              if (table === programsSchema.programs) {
+                insertedProgram = { id: 'prog-uuid-water-weight', ...val };
+                return { returning: jest.fn().mockResolvedValue([insertedProgram]) };
+              }
+              return { returning: jest.fn().mockResolvedValue([val]) };
+            }),
+          })),
+          update: jest.fn().mockReturnValue({
+            set: jest.fn().mockReturnValue({
+              where: jest.fn().mockResolvedValue([]),
+            }),
+          }),
+        };
+        return callback(mockTx);
+      });
+
+      const res = await service.createProgramDirect({
+        ...baseDirectDto,
+        number_of_rolls: 1,
+        total_water_liters: '500',
+        total_fabric_weight_kg: '200',
+      }, 'user-1');
+
+      expect(res.total_water_liters).toBe('500.000');
+      expect(res.total_fabric_weight_kg).toBe('200.000');
     });
   });
 });

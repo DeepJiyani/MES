@@ -20,6 +20,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { INSTRUCTION_TYPES } from '@/lib/instruction-types';
+import { calculateRecipeQuantity } from '@/lib/recipe-calc';
 
 export interface ProcessDetailsModalProps {
   step: any | null;
@@ -158,9 +159,19 @@ export function ProcessDetailsModal({
   const renderInstructionParam = (instruction: any) => {
     const type = instruction.instruction_type;
     const params = instruction.params || {};
+    const totalWater = recipeData?.total_water_liters ?? selectedDetailStep.program?.total_water_liters;
+    const totalFabricWeight = recipeData?.total_fabric_weight_kg ?? selectedDetailStep.program?.total_fabric_weight_kg;
 
     switch (type) {
-      case 'ADD_CHEMICAL':
+      case 'ADD_CHEMICAL': {
+        const calc = calculateRecipeQuantity({
+          dosage: params.dosage,
+          unit: params.unit,
+          instructionType: 'ADD_CHEMICAL',
+          totalWater,
+          totalFabricWeight,
+        });
+
         return (
           <div className="flex items-center gap-1.5 flex-wrap">
             <span className="font-semibold text-slate-900">
@@ -172,12 +183,21 @@ export function ProcessDetailsModal({
               </span>
             )}
             <span className="text-blue-700 font-bold font-mono text-xs">
-              — {params.dosage} {params.unit}
+              — {calc.displayQuantity}
             </span>
           </div>
         );
+      }
 
-      case 'ADD_COLOR_DYE':
+      case 'ADD_COLOR_DYE': {
+        const calc = calculateRecipeQuantity({
+          dosage: params.dosage,
+          unit: params.unit,
+          instructionType: 'ADD_COLOR_DYE',
+          totalWater,
+          totalFabricWeight,
+        });
+
         return (
           <div className="flex items-center gap-1.5 flex-wrap">
             <span className="font-semibold text-slate-900">
@@ -189,10 +209,11 @@ export function ProcessDetailsModal({
               </span>
             )}
             <span className="text-fuchsia-700 font-bold font-mono text-xs">
-              — {params.dosage} {params.unit}
+              — {calc.displayQuantity}
             </span>
           </div>
         );
+      }
 
       case 'TEMPERATURE_RAMP':
         return (
@@ -556,6 +577,22 @@ export function ProcessDetailsModal({
                     Priority: {selectedDetailStep.program?.priority ?? selectedDetailStep.priority ?? 0}
                   </span>
                 </div>
+                {(recipeData?.total_water_liters || selectedDetailStep.program?.total_water_liters) && (
+                  <div>
+                    <span className="text-[10px] text-slate-400 block font-semibold uppercase">Total Water</span>
+                    <span className="font-bold text-cyan-800 font-mono text-xs">
+                      {parseFloat(recipeData?.total_water_liters || selectedDetailStep.program?.total_water_liters).toLocaleString(undefined, { minimumFractionDigits: 1 })} L
+                    </span>
+                  </div>
+                )}
+                {(recipeData?.total_fabric_weight_kg || selectedDetailStep.program?.total_fabric_weight_kg) && (
+                  <div>
+                    <span className="text-[10px] text-slate-400 block font-semibold uppercase">Total Fabric Weight</span>
+                    <span className="font-bold text-indigo-800 font-mono text-xs">
+                      {parseFloat(recipeData?.total_fabric_weight_kg || selectedDetailStep.program?.total_fabric_weight_kg).toLocaleString(undefined, { minimumFractionDigits: 1 })} Kg
+                    </span>
+                  </div>
+                )}
               </div>
             </div>
 
@@ -814,26 +851,38 @@ export function ProcessDetailsModal({
 
                     return (
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                        {chemicalsList.map((c: any, cIdx: number) => (
-                          <div
-                            key={cIdx}
-                            className="flex items-center justify-between p-2 rounded-lg bg-white border border-emerald-200 shadow-2xs"
-                          >
-                            <div>
-                              <span className="font-semibold text-slate-800">
-                                {c.chemical_name || c.chemical_code || 'Chemical'}
-                              </span>
-                              {c.chemical_code && (
-                                <span className="text-[10px] text-slate-400 block font-mono">
-                                  {c.chemical_code}
+                        {chemicalsList.map((c: any, cIdx: number) => {
+                          const totalWater = recipeData?.total_water_liters ?? selectedDetailStep.program?.total_water_liters;
+                          const totalFabricWeight = recipeData?.total_fabric_weight_kg ?? selectedDetailStep.program?.total_fabric_weight_kg;
+                          const calc = calculateRecipeQuantity({
+                            dosage: c.dosage,
+                            unit: c.unit,
+                            instructionType: 'ADD_CHEMICAL',
+                            totalWater,
+                            totalFabricWeight,
+                          });
+
+                          return (
+                            <div
+                              key={cIdx}
+                              className="flex items-center justify-between p-2 rounded-lg bg-white border border-emerald-200 shadow-2xs"
+                            >
+                              <div>
+                                <span className="font-semibold text-slate-800">
+                                  {c.chemical_name || c.chemical_code || 'Chemical'}
                                 </span>
-                              )}
+                                {c.chemical_code && (
+                                  <span className="text-[10px] text-slate-400 block font-mono">
+                                    {c.chemical_code}
+                                  </span>
+                                )}
+                              </div>
+                              <span className="font-mono font-bold text-emerald-800 text-xs bg-emerald-100 px-2 py-0.5 rounded border border-emerald-200">
+                                {calc.displayQuantity}
+                              </span>
                             </div>
-                            <span className="font-mono font-bold text-emerald-800 text-xs bg-emerald-100 px-2 py-0.5 rounded border border-emerald-200">
-                              {c.dosage} {c.unit}
-                            </span>
-                          </div>
-                        ))}
+                          );
+                        })}
                       </div>
                     );
                   })()}
@@ -940,6 +989,22 @@ export function ProcessDetailsModal({
                   'N/A'}
               </span>
             </div>
+            {(recipeData?.total_water_liters || selectedDetailStep.program?.total_water_liters) && (
+              <div>
+                <span className="text-[10px] text-slate-500 uppercase block">Total Water</span>
+                <span className="font-bold font-mono">
+                  {parseFloat(recipeData?.total_water_liters || selectedDetailStep.program?.total_water_liters).toLocaleString(undefined, { minimumFractionDigits: 1 })} L
+                </span>
+              </div>
+            )}
+            {(recipeData?.total_fabric_weight_kg || selectedDetailStep.program?.total_fabric_weight_kg) && (
+              <div>
+                <span className="text-[10px] text-slate-500 uppercase block">Fabric Weight</span>
+                <span className="font-bold font-mono">
+                  {parseFloat(recipeData?.total_fabric_weight_kg || selectedDetailStep.program?.total_fabric_weight_kg).toLocaleString(undefined, { minimumFractionDigits: 1 })} Kg
+                </span>
+              </div>
+            )}
           </div>
 
           {/* v2 Operations & Instructions */}
