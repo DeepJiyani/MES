@@ -658,7 +658,7 @@ export function ProcessDetailsModal({
                     Process Operations &amp; Action Plan ({matchedV2Process.operations?.length || 0})
                   </h3>
                   <span className="text-[11px] font-semibold text-slate-500">
-                    {matchedV2Process.process_name || 'Process'} (Seq #{matchedV2Process.sequence_no})
+                    {matchedV2Process.process_name || 'Process'}
                   </span>
                 </div>
 

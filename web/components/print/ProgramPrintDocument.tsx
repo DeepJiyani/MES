@@ -289,9 +289,9 @@ export function ProgramPrintDocument({ program }: ProgramPrintDocumentProps) {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200 bg-white">
-                {program.steps.map((step: any) => (
+                {program.steps.map((step: any, idx: number) => (
                   <tr key={step.id}>
-                    <td className="px-2 py-1 font-mono font-bold text-slate-900">#{step.sequence_no}</td>
+                    <td className="px-2 py-1 font-mono font-bold text-slate-900">#{idx + 1}</td>
                     <td className="px-2 py-1 font-semibold text-slate-800">
                       {step.process_name || step.process?.process_name || 'Process'}
                       {step.process_code && (

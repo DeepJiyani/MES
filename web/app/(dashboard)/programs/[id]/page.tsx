@@ -371,9 +371,9 @@ export default function ProgramDetailPage() {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200">
-              {program.steps?.map((step: any) => (
+              {program.steps?.map((step: any, idx: number) => (
                 <tr key={step.id} className="hover:bg-slate-50/60">
-                  <td className="p-3.5 font-bold font-mono text-slate-900">#{step.sequence_no}</td>
+                  <td className="p-3.5 font-bold font-mono text-slate-900">#{idx + 1}</td>
                   <td className="p-3.5 font-semibold text-slate-800">
                     {step.process_name || step.process?.process_name || 'Process'}
                     {step.process_code && (

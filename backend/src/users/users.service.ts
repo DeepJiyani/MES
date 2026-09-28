@@ -583,7 +583,7 @@ export class UsersService implements OnModuleInit {
       .leftJoin(hrSchema.employees, eq(securitySchema.users.employee_id, hrSchema.employees.id))
       .leftJoin(securitySchema.roles, eq(hrSchema.employees.role_id, securitySchema.roles.id))
       .where(eq(securitySchema.users.id, id))
-      .for('update');
+      .for('update', { of: securitySchema.users });
 
       if (!userRecords.length) {
         throw new NotFoundException('User not found');
@@ -612,8 +612,7 @@ export class UsersService implements OnModuleInit {
               eq(securitySchema.users.is_active, true),
               ne(securitySchema.users.id, id)
             )
-          )
-          .for('update');
+          );
 
         const otherCount = Number(activeMillMasters[0]?.count || 0);
         if (otherCount === 0) {

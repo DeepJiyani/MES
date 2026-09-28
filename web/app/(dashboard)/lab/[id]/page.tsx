@@ -1329,7 +1329,7 @@ function LabTrialDetailContent() {
                         </div>
                       )}
                       <span className="w-7 h-7 bg-purple-600 text-white rounded-full flex items-center justify-center text-xs font-bold shrink-0">
-                        {step.sequence_no || idx + 1}
+                        {idx + 1}
                       </span>
                       <div>
                         <div className="flex items-center gap-2">
@@ -1528,7 +1528,7 @@ function LabTrialDetailContent() {
                           <div key={spIdx} className="bg-slate-50/70 p-2 rounded border border-slate-200 space-y-1">
                             <div className="flex items-center justify-between">
                               <span className="font-semibold text-slate-900 text-[11px]">
-                                {sp.sequence_no || spIdx + 1}. {sp.sub_process_name}
+                                {spIdx + 1}. {sp.sub_process_name}
                               </span>
                               <div className="flex items-center gap-2 text-[10px] text-slate-600 font-mono">
                                 {sp.temperature_target && <span className="bg-white px-1.5 py-0.5 rounded border border-slate-200">Temp: {sp.temperature_target} °C</span>}

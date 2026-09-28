@@ -15,7 +15,7 @@ describe('UsersService', () => {
       from: jest.fn().mockReturnThis(),
       leftJoin: jest.fn().mockReturnThis(),
       where: jest.fn().mockReturnThis(),
-      for: jest.fn().mockReturnThis(),
+      for: jest.fn(),
       insert: jest.fn().mockReturnThis(),
       values: jest.fn().mockReturnThis(),
       returning: jest.fn(),
@@ -45,8 +45,10 @@ describe('UsersService', () => {
       mockDb.for.mockResolvedValueOnce([
         { id: 'u1', username: 'master1', role: 'MILL_MASTER', role_id: 'r1', is_active: true, employee_id: 'e1' },
       ]);
-      // Mock checking other active Mill Masters -> returns 0
-      mockDb.for.mockResolvedValueOnce([{ count: 0 }]);
+      // activeMillMasters query ends at .where()
+      mockDb.where
+        .mockReturnValueOnce(mockDb) // first where() in find target user -> returns mockDb so .for() can be called
+        .mockResolvedValueOnce([{ count: 0 }]); // second where() in count query -> resolves [{ count: 0 }]
 
       await expect(service.update('u1', { is_active: false }, 'admin_id')).rejects.toThrow(
         ForbiddenException,
@@ -57,7 +59,9 @@ describe('UsersService', () => {
       mockDb.for.mockResolvedValueOnce([
         { id: 'u1', username: 'master1', role: 'MILL_MASTER', role_id: 'r1', is_active: true, employee_id: 'e1' },
       ]);
-      mockDb.for.mockResolvedValueOnce([{ count: 1 }]);
+      mockDb.where
+        .mockReturnValueOnce(mockDb) // first where() -> mockDb
+        .mockResolvedValueOnce([{ count: 1 }]); // second where() -> [{ count: 1 }]
       mockDb.returning.mockResolvedValueOnce([{ id: 'u1', username: 'master1' }]);
 
       const result = await service.update('u1', { is_active: false }, 'admin_id');
