@@ -8,6 +8,7 @@ import { useAuth } from '@/lib/auth/AuthContext';
 import { planningSocket } from '@/lib/websocket/planning-socket';
 import { useDragAutoScroll } from '@/lib/hooks/useDragAutoScroll';
 import html2canvas from 'html2canvas';
+import { hueForKey } from '@/lib/module-colors';
 import { ProcessDetailsModal } from '@/components/programs/ProcessDetailsModal';
 import {
   Play,
@@ -795,7 +796,8 @@ export default function PlanningKanbanPage() {
                 {/* Machine Class Group Header with Accordion Toggle */}
                 <div
                   onClick={() => toggleGroupExpand(machineClass)}
-                  className="p-4 bg-gradient-to-r from-ink-900 to-ink-800 text-white flex flex-col sm:flex-row sm:items-center justify-between gap-3 cursor-pointer hover:bg-ink-800/90 transition select-none"
+                  style={{ borderBottomColor: hueForKey(machineClass).onDark }}
+                  className="p-4 bg-gradient-to-r from-ink-900 to-ink-800 text-white border-b-[3px] flex flex-col sm:flex-row sm:items-center justify-between gap-3 cursor-pointer hover:bg-ink-800/90 transition select-none"
                 >
                   <div className="flex items-center gap-3">
                     {/* Accordion Chevron Icon */}
@@ -807,7 +809,7 @@ export default function PlanningKanbanPage() {
                       )}
                     </div>
 
-                    <div className="w-8 h-8 rounded-lg bg-blue-600/80 flex items-center justify-center font-bold text-sm text-white shadow-2xs">
+                    <div className="w-8 h-8 rounded-lg flex items-center justify-center font-bold text-sm text-white shadow-2xs" style={{ background: hueForKey(machineClass).solid }}>
                       {machineClass.charAt(0)}
                     </div>
                     <div>

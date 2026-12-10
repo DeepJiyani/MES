@@ -4,6 +4,7 @@ import React, { useState, useEffect, useCallback } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useAuth } from '@/lib/auth/AuthContext';
+import { hueVars, SPECTRUM, SPECTRUM_SWATCH, type HueName } from '@/lib/module-colors';
 import {
   Users,
   Home,
@@ -36,6 +37,8 @@ interface SubMenuItem {
 interface NavGroup {
   label: string;
   icon: LucideIcon;
+  /** Module colour, see lib/module-colors.ts */
+  hue: HueName;
   href?: string;
   roles?: string[];
   children?: SubMenuItem[];
@@ -47,6 +50,7 @@ const NAVIGATION_ITEMS: NavGroup[] = [
     href: '/dashboard',
     label: 'Dashboard',
     icon: Home,
+    hue: 'lagoon',
     roles: ['MILL_MASTER', 'PRODUCTION_PLANNER', 'GATE_CLERK'],
   },
 
@@ -54,6 +58,7 @@ const NAVIGATION_ITEMS: NavGroup[] = [
   {
     label: 'Materials & Inventory',
     icon: Package,
+    hue: 'sky',
     children: [
       { href: '/inward', label: 'Inward Lots', icon: Package, roles: ['MILL_MASTER', 'GATE_CLERK', 'LAB_ASSISTANT', 'PRODUCTION_PLANNER'] },
       { href: '/inward/sample', label: 'Inward Sample', icon: FlaskConical, roles: ['MILL_MASTER', 'GATE_CLERK', 'LAB_ASSISTANT', 'PRODUCTION_PLANNER'] },
@@ -64,6 +69,7 @@ const NAVIGATION_ITEMS: NavGroup[] = [
   {
     label: 'Quality',
     icon: ShieldCheck,
+    hue: 'violet',
     children: [
       { href: '/lab', label: 'Lab Trials', icon: FlaskConical, roles: ['MILL_MASTER', 'LAB_ASSISTANT', 'PRODUCTION_PLANNER'] },
       { href: '/recipes', label: 'Master Recipes', icon: BookOpen, roles: ['MILL_MASTER', 'LAB_ASSISTANT', 'PRODUCTION_PLANNER', 'MACHINE_OPERATOR'] },
@@ -74,6 +80,7 @@ const NAVIGATION_ITEMS: NavGroup[] = [
   {
     label: 'Production',
     icon: Factory,
+    hue: 'indigo',
     children: [
       { href: '/programs', label: 'Programs', icon: Layers, roles: ['MILL_MASTER', 'PRODUCTION_PLANNER', 'LAB_ASSISTANT', 'GATE_CLERK', 'MACHINE_OPERATOR'] },
       { href: '/planning', label: 'Planning / Kanban', icon: Kanban, roles: ['MILL_MASTER', 'PRODUCTION_PLANNER', 'LAB_ASSISTANT', 'MACHINE_OPERATOR'] },
@@ -85,6 +92,7 @@ const NAVIGATION_ITEMS: NavGroup[] = [
     href: '/breakdowns',
     label: 'Breakdowns & Maintenance',
     icon: AlertTriangle,
+    hue: 'rose',
     roles: ['MILL_MASTER', 'PRODUCTION_PLANNER', 'MACHINE_OPERATOR'],
   },
 
@@ -92,6 +100,7 @@ const NAVIGATION_ITEMS: NavGroup[] = [
   {
     label: 'Masters',
     icon: Database,
+    hue: 'orange',
     children: [
       { href: '/customers', label: 'Customers', icon: Database, roles: ['MILL_MASTER', 'GATE_CLERK'] },
       { href: '/weavers', label: 'Weavers', icon: Factory, roles: ['MILL_MASTER', 'GATE_CLERK'] },
@@ -107,6 +116,7 @@ const NAVIGATION_ITEMS: NavGroup[] = [
   {
     label: 'Administration',
     icon: Settings,
+    hue: 'fuchsia',
     children: [
       { href: '/users', label: 'User Management', icon: Users, roles: ['MILL_MASTER'] },
     ],
@@ -214,10 +224,20 @@ export default function Sidebar({ isOpen = false, onClose }: SidebarProps) {
           isOpen ? 'translate-x-0 shadow-2xl' : '-translate-x-full md:translate-x-0'
         }`}
       >
+        {/* Dye spectrum band: the app's signature, one stripe per module colour */}
+        <div aria-hidden="true" className="h-1 flex-shrink-0" style={{ background: SPECTRUM }} />
+
         {/* Header */}
         <div className="p-4 border-b border-ink-800 flex-shrink-0 flex items-center justify-between">
           <div>
-            <h1 className="text-xl font-bold tracking-tight text-white">Mill Master MES</h1>
+            <h1 className="text-xl font-bold tracking-tight text-white flex items-center gap-2.5">
+              <span
+                aria-hidden="true"
+                className="w-6 h-6 rounded-lg ring-1 ring-white/25 flex-shrink-0"
+                style={{ background: SPECTRUM_SWATCH }}
+              />
+              Mill Master MES
+            </h1>
             {user && (
               <p className="text-xs text-gray-400 mt-1 flex items-center gap-1.5">
                 <span>Role:</span>
@@ -252,13 +272,16 @@ export default function Sidebar({ isOpen = false, onClose }: SidebarProps) {
                   key={group.href}
                   href={group.href}
                   onClick={() => onClose?.()}
-                  className={`flex items-center px-3 py-2 text-sm rounded-md transition-colors ${
+                  aria-current={active ? 'page' : undefined}
+                  style={hueVars(group.hue)}
+                  className={`relative flex items-center px-3 py-2 text-sm rounded-md transition-colors ${
                     active
-                      ? 'bg-blue-600 text-white font-semibold shadow-xs'
+                      ? 'bg-[color-mix(in_srgb,var(--hue-dark)_20%,transparent)] text-white font-semibold'
                       : 'text-gray-300 hover:bg-ink-800 hover:text-white'
                   }`}
                 >
-                  <Icon className="w-4 h-4 mr-3 flex-shrink-0" />
+                  {active && <span aria-hidden="true" className="absolute left-0 top-1.5 bottom-1.5 w-[3px] rounded-full bg-[var(--hue-dark)]" />}
+                  <Icon className="w-4 h-4 mr-3 flex-shrink-0 text-[var(--hue-dark)]" />
                   <span className="truncate">{group.label}</span>
                 </Link>
               );
@@ -277,7 +300,7 @@ export default function Sidebar({ isOpen = false, onClose }: SidebarProps) {
             const submenuId = `submenu-${group.label.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
 
             return (
-              <div key={group.label} className="pt-0.5">
+              <div key={group.label} className="pt-0.5" style={hueVars(group.hue)}>
                 <button
                   type="button"
                   aria-expanded={isGroupOpen}
@@ -285,14 +308,14 @@ export default function Sidebar({ isOpen = false, onClose }: SidebarProps) {
                   onClick={() => toggleGroup(group.label)}
                   className={`w-full flex items-center justify-between px-3 py-2 text-sm rounded-md transition-colors ${
                     hasActiveChild && !isGroupOpen
-                      ? 'text-blue-300 bg-ink-800/80 font-medium'
+                      ? 'text-white bg-ink-800/80 font-medium'
                       : isGroupOpen
                       ? 'text-white bg-ink-800/40 font-medium'
                       : 'text-gray-300 hover:bg-ink-800 hover:text-white'
                   }`}
                 >
                   <div className="flex items-center truncate">
-                    <Icon className="w-4 h-4 mr-3 flex-shrink-0 text-gray-400" />
+                    <Icon className="w-4 h-4 mr-3 flex-shrink-0 text-[var(--hue-dark)]" />
                     <span className="truncate">{group.label}</span>
                   </div>
                   <ChevronDown
@@ -317,13 +340,15 @@ export default function Sidebar({ isOpen = false, onClose }: SidebarProps) {
                         key={child.href}
                         href={child.href}
                         onClick={() => onClose?.()}
-                        className={`flex items-center px-3 py-1.5 text-xs rounded-md transition-colors ${
+                        aria-current={active ? 'page' : undefined}
+                        className={`relative flex items-center px-3 py-1.5 text-xs rounded-md transition-colors ${
                           active
-                            ? 'bg-blue-600 text-white font-semibold shadow-xs'
+                            ? 'bg-[color-mix(in_srgb,var(--hue-dark)_20%,transparent)] text-white font-semibold'
                             : 'text-gray-300 hover:bg-ink-800 hover:text-white'
                         }`}
                       >
-                        <ChildIcon className="w-3.5 h-3.5 mr-2.5 flex-shrink-0 opacity-75" />
+                        {active && <span aria-hidden="true" className="absolute -left-[17px] top-1 bottom-1 w-[3px] rounded-full bg-[var(--hue-dark)]" />}
+                        <ChildIcon className={`w-3.5 h-3.5 mr-2.5 flex-shrink-0 ${active ? 'text-[var(--hue-dark)]' : 'opacity-75'}`} />
                         <span className="truncate">{child.label}</span>
                       </Link>
                     );

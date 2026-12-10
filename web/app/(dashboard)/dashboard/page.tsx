@@ -2,20 +2,22 @@
 
 import { useAuth } from '@/lib/auth/AuthContext';
 import Link from 'next/link';
-import { Users, Database, Settings, Palette, Zap, Wrench, Factory } from 'lucide-react';
+import { Users, Database, Settings, Palette, Zap, Wrench, Factory, FlaskConical } from 'lucide-react';
+import { hueVars, SPECTRUM, SPECTRUM_SWATCH, type HueName } from '@/lib/module-colors';
 
 export default function DashboardPage() {
   const { user } = useAuth();
 
-  const cards = [
-    { title: 'Customers', href: '/customers', icon: Database, roles: ['MILL_MASTER', 'GATE_CLERK'] },
-    { title: 'Weavers', href: '/weavers', icon: Factory, roles: ['MILL_MASTER', 'GATE_CLERK'] },
-    { title: 'Qualities', href: '/qualities', icon: Settings, roles: ['MILL_MASTER'] },
-    { title: 'Colors', href: '/colors', icon: Palette, roles: ['MILL_MASTER'] },
-    { title: 'Machines', href: '/machines', icon: Wrench, roles: ['MILL_MASTER'] },
-    { title: 'Processes', href: '/processes', icon: Zap, roles: ['MILL_MASTER'] },
-    { title: 'Chemicals', href: '/chemicals', icon: Database, roles: ['MILL_MASTER'] },
-    { title: 'User Management', href: '/users', icon: Users, roles: ['MILL_MASTER'] },
+  // Each master has its own colour, like swatches on a dye card. Colors gets the full spectrum.
+  const cards: { title: string; href: string; icon: typeof Users; roles: string[]; hue: HueName; spectrum?: boolean }[] = [
+    { title: 'Customers', href: '/customers', icon: Database, roles: ['MILL_MASTER', 'GATE_CLERK'], hue: 'sky' },
+    { title: 'Weavers', href: '/weavers', icon: Factory, roles: ['MILL_MASTER', 'GATE_CLERK'], hue: 'violet' },
+    { title: 'Qualities', href: '/qualities', icon: Settings, roles: ['MILL_MASTER'], hue: 'fuchsia' },
+    { title: 'Colors', href: '/colors', icon: Palette, roles: ['MILL_MASTER'], hue: 'rose', spectrum: true },
+    { title: 'Machines', href: '/machines', icon: Wrench, roles: ['MILL_MASTER'], hue: 'orange' },
+    { title: 'Processes', href: '/processes', icon: Zap, roles: ['MILL_MASTER'], hue: 'teal' },
+    { title: 'Chemicals', href: '/chemicals', icon: FlaskConical, roles: ['MILL_MASTER'], hue: 'lime' },
+    { title: 'User Management', href: '/users', icon: Users, roles: ['MILL_MASTER'], hue: 'indigo' },
   ];
 
   return (
@@ -38,15 +40,27 @@ export default function DashboardPage() {
               <Link
                 key={card.href}
                 href={card.href}
-                className="p-5 sm:p-6 bg-white rounded-xl shadow-sm border border-gray-100 hover:shadow-md transition-shadow group"
+                style={hueVars(card.hue)}
+                className="dash-tile relative overflow-hidden p-5 sm:p-6 bg-white rounded-xl shadow-sm border border-gray-200 group"
               >
                 <div className="flex items-center justify-between mb-4">
-                  <div className="p-3 bg-blue-50 text-blue-600 rounded-lg group-hover:bg-blue-600 group-hover:text-white transition-colors">
-                    <Icon className="w-6 h-6" />
-                  </div>
+                  {card.spectrum ? (
+                    <div className="p-3 rounded-lg text-white shadow-xs" style={{ background: SPECTRUM_SWATCH }}>
+                      <Icon className="w-6 h-6 drop-shadow-sm" />
+                    </div>
+                  ) : (
+                    <div className="dash-tile-icon p-3 rounded-lg bg-[var(--hue-soft)] text-[var(--hue)]">
+                      <Icon className="w-6 h-6" />
+                    </div>
+                  )}
                 </div>
                 <h2 className="text-lg font-semibold text-gray-800">{card.title}</h2>
-                <p className="text-xs text-gray-400 mt-1">Manage {card.title.toLowerCase()}</p>
+                <p className="text-xs text-gray-500 mt-1">Manage {card.title.toLowerCase()}</p>
+                <span
+                  aria-hidden="true"
+                  className="dash-tile-bar absolute inset-x-0 bottom-0 h-1"
+                  style={{ background: card.spectrum ? SPECTRUM : 'var(--hue)' }}
+                />
               </Link>
             );
           })}

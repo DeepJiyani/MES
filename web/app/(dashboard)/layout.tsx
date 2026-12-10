@@ -1,6 +1,7 @@
 "use client";
 
 import Sidebar from '@/components/ui/Sidebar';
+import { SPECTRUM } from '@/lib/module-colors';
 import { useAuth } from '@/lib/auth/AuthContext';
 import { useEffect, useState } from 'react';
 import { useRouter, usePathname } from 'next/navigation';
@@ -37,6 +38,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     <div className="min-h-screen bg-slate-50 flex flex-col md:flex-row">
       {/* Mobile Top Navigation Header */}
       <header className="md:hidden flex items-center justify-between bg-ink-900 text-white px-4 py-3 border-b border-ink-800 sticky top-0 z-30 flex-shrink-0">
+        <span aria-hidden="true" className="absolute inset-x-0 top-0 h-1" style={{ background: SPECTRUM }} />
         <div className="flex items-center gap-3">
           <button
             type="button"

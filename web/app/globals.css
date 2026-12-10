@@ -48,6 +48,88 @@ body {
   }
 }
 
+/* ---------------------------------------------------------------------------
+ * Interaction feedback. Colours for modules live in lib/module-colors.ts.
+ * Hover effects only on devices with a real pointer; no movement when the
+ * user asks for reduced motion.
+ * ------------------------------------------------------------------------- */
+:root {
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+/* Colour-only transitions also carry the press scale below. */
+.transition-colors {
+  transition-property: color, background-color, border-color, text-decoration-color, fill, stroke, transform;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  /* Press feedback: anything clickable that looks like a button dips slightly. */
+  button:not(:disabled):active,
+  a[class*="bg-"]:active,
+  a[class*="border"]:active {
+    transform: scale(0.97);
+  }
+}
+
+/* Keyboard focus: one clear ring in the accent colour. */
+:where(a, button, summary, [tabindex]):focus-visible {
+  outline: 2px solid rgb(var(--a-500));
+  outline-offset: 2px;
+}
+
+/* Table rows highlight under the pointer so the eye can follow a row. */
+tbody tr {
+  transition: background-color 120ms ease;
+}
+@media (hover: hover) and (pointer: fine) {
+  tbody tr:hover {
+    background-color: rgb(var(--a-100) / 0.6);
+  }
+}
+
+/* Dashboard tiles: lift, fill the icon with the tile's colour, slide in a colour bar. */
+.dash-tile {
+  transition: transform 220ms var(--ease-out), box-shadow 220ms var(--ease-out), border-color 180ms ease;
+}
+.dash-tile-icon {
+  transition: background-color 180ms ease, color 180ms ease;
+}
+.dash-tile-bar {
+  transform: scaleX(0);
+  transform-origin: left;
+  transition: transform 280ms var(--ease-out);
+}
+@media (hover: hover) and (pointer: fine) {
+  .dash-tile:hover {
+    transform: translateY(-3px);
+    border-color: color-mix(in srgb, var(--hue) 35%, transparent);
+    box-shadow: 0 14px 28px -14px color-mix(in srgb, var(--hue) 55%, transparent), 0 2px 6px -2px rgb(0 0 0 / 0.06);
+  }
+  .dash-tile:hover .dash-tile-icon {
+    background-color: var(--hue);
+    color: #ffffff;
+  }
+  .dash-tile:hover .dash-tile-bar {
+    transform: scaleX(1);
+  }
+}
+.dash-tile:focus-visible .dash-tile-bar {
+  transform: scaleX(1);
+}
+a.dash-tile:active {
+  transform: translateY(0) scale(0.985);
+}
+@media (prefers-reduced-motion: reduce) {
+  .dash-tile,
+  .dash-tile-bar {
+    transition: none;
+  }
+  .dash-tile:hover,
+  a.dash-tile:active {
+    transform: none;
+  }
+}
+
 @media print {
   /*
    * STRICT PRINT ISOLATION:
