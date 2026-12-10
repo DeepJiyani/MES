@@ -1,4 +1,3 @@
-/* eslint-disable @typescript-eslint/no-explicit-any */
 "use client";
 
 import { useEffect, useRef } from 'react';
@@ -25,13 +24,6 @@ export function useDragAutoScroll({
   const isDraggingRef = useRef(isDragging);
   const scrollVelocityRef = useRef(0);
   const animFrameIdRef = useRef<number | null>(null);
-
-  useEffect(() => {
-    isDraggingRef.current = isDragging;
-    if (!isDragging) {
-      stopScrollLoop();
-    }
-  }, [isDragging]);
 
   const stopScrollLoop = () => {
     scrollVelocityRef.current = 0;
@@ -66,6 +58,13 @@ export function useDragAutoScroll({
 
     animFrameIdRef.current = requestAnimationFrame(step);
   };
+
+  useEffect(() => {
+    isDraggingRef.current = isDragging;
+    if (!isDragging) {
+      stopScrollLoop();
+    }
+  }, [isDragging]);
 
   useEffect(() => {
     if (!isDragging) return;

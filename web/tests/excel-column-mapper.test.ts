@@ -5,13 +5,7 @@ import {
   autoMatchColumns,
   validateColumnMapping,
   applyColumnMapping,
-  normalizeHeader,
-  detectHeaderRow,
   parseDynamicInwardSheet,
-  isTotalRow,
-  isFooterOrSystemRow,
-  isReportTitleOrMetadataRow,
-  isBlankRow,
   extractReportDate,
   INWARD_IMPORT_FIELDS,
   OUTWARD_IMPORT_FIELDS,
@@ -276,7 +270,7 @@ describe('Excel Column Mapper Engine', () => {
     assert.equal(normalizedRow['challan_number'], 'DC/039');
 
     // 3. Preview model extraction (exact logic used in validateAndMapRows)
-    const findColumnValue = (row: any, aliases: string[]): any => {
+    const findColumnValue = (row: Record<string, unknown>, aliases: string[]): unknown => {
       const keys = Object.keys(row);
       for (const alias of aliases) {
         const matchedKey = keys.find((k) => k.trim().toLowerCase() === alias.toLowerCase());

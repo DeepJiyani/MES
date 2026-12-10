@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { normalizeQuality, matchInwardLot, isLotFullyOutwarded } from '../lib/outward-lot-matcher';
+import { normalizeQuality, matchInwardLot, isLotFullyOutwarded } from '../lib/outward-lot-matcher.ts';
 
 describe('Outward Excel: Skip Fully Outwarded Lots & Lot/Customer Matching with Quality Warning', () => {
   describe('1. normalizeQuality', () => {

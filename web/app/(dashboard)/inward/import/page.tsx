@@ -27,7 +27,6 @@ import {
 } from 'lucide-react';
 import {
   INWARD_IMPORT_FIELDS,
-  readExcelSheetHeadersAndSamples,
   applyColumnMapping,
   parseDynamicInwardSheet,
 } from '@/lib/excel-column-mapper';
