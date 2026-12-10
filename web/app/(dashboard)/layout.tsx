@@ -34,22 +34,22 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   if (!user) return null;
 
   return (
-    <div className="min-h-screen bg-gray-50 flex flex-col md:flex-row">
+    <div className="min-h-screen bg-slate-50 flex flex-col md:flex-row">
       {/* Mobile Top Navigation Header */}
-      <header className="md:hidden flex items-center justify-between bg-gray-900 text-white px-4 py-3 border-b border-gray-800 sticky top-0 z-30 flex-shrink-0">
+      <header className="md:hidden flex items-center justify-between bg-slate-100 text-slate-900 px-4 py-3 border-b border-slate-200 sticky top-0 z-30 flex-shrink-0">
         <div className="flex items-center gap-3">
           <button
             type="button"
             onClick={() => setMobileMenuOpen((prev) => !prev)}
-            className="p-1.5 rounded-md text-gray-300 hover:text-white hover:bg-gray-800 focus:outline-none focus:ring-2 focus:ring-inset focus:ring-blue-500 cursor-pointer"
+            className="p-1.5 rounded-md text-slate-600 hover:text-slate-900 hover:bg-slate-200 focus:outline-none focus:ring-2 focus:ring-inset focus:ring-blue-500 cursor-pointer"
             aria-label="Toggle navigation menu"
           >
             <Menu className="w-5 h-5" />
           </button>
-          <span className="font-bold tracking-tight text-white text-base">Mill Master MES</span>
+          <span className="font-bold tracking-tight text-slate-900 text-base">Mill Master MES</span>
         </div>
         {user && (
-          <span className="px-2 py-0.5 rounded bg-gray-800 text-blue-400 font-semibold uppercase tracking-wider text-[10px]">
+          <span className="px-2 py-0.5 rounded bg-blue-100 text-blue-700 font-semibold uppercase tracking-wider text-[10px]">
             {user.role}
           </span>
         )}

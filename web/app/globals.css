@@ -3,14 +3,15 @@
 @tailwind utilities;
 
 :root {
-  --background: #f8fafc;
-  --foreground: #0f172a;
+  /* Warm paper theme: keep in step with the slate scale in tailwind.config.ts */
+  --background: #f6f5f4;
+  --foreground: #1c1a17;
 }
 
 body {
   color: var(--foreground);
   background: var(--background);
-  font-family: Inter, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  font-family: var(--font-inter), Inter, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
 }
 
 @layer base {
@@ -25,9 +26,10 @@ body {
   }
   table {
     @apply text-slate-800;
+    font-variant-numeric: tabular-nums;
   }
   th {
-    @apply text-slate-700 font-semibold bg-slate-100 border-b border-slate-200;
+    @apply text-slate-600 font-semibold bg-slate-50 border-b border-slate-200;
   }
   td {
     @apply text-slate-800 border-b border-slate-100;

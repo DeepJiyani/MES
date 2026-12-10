@@ -145,7 +145,7 @@ export function InwardDetailView({ id, expectedType }: InwardDetailViewProps) {
             Customer: <strong className="text-slate-800">{lot.customer_name || 'N/A'}</strong> | Weaver: <strong className="text-slate-800">{lot.weaver_name || 'Not Assigned'}</strong>
           </p>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap sm:flex-nowrap sm:shrink-0 items-center gap-2">
           <button
             type="button"
             onClick={() => setShowLotPrintModal(true)}
@@ -316,7 +316,7 @@ export function InwardDetailView({ id, expectedType }: InwardDetailViewProps) {
               <div key={child.id} className="bg-white rounded-lg shadow-sm border border-slate-200 overflow-hidden">
                 {/* Child Quality Lot Header Card */}
                 <div className="p-4 bg-slate-50/80 border-b border-slate-200 flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
-                  <div className="flex flex-wrap items-center gap-3">
+                  <div className="flex items-center gap-3 min-w-0">
                     <button
                       onClick={() => toggleChildExpansion(child.id)}
                       className="p-1 text-slate-600 hover:text-slate-900 rounded hover:bg-slate-200 transition cursor-pointer"
@@ -325,7 +325,7 @@ export function InwardDetailView({ id, expectedType }: InwardDetailViewProps) {
                       {isExpanded ? <ChevronUp className="w-5 h-5" /> : <ChevronDown className="w-5 h-5" />}
                     </button>
 
-                    <div>
+                    <div className="min-w-0">
                       <div className="flex items-center gap-2">
                         <span className={`font-mono text-sm font-bold px-2 py-0.5 rounded border ${isSampleContext ? 'text-amber-800 bg-amber-50 border-amber-200' : 'text-blue-800 bg-blue-50 border-blue-200'}`}>
                           {child.lot_id}
@@ -371,7 +371,7 @@ export function InwardDetailView({ id, expectedType }: InwardDetailViewProps) {
                   </div>
 
                   {/* Whole Roll Status Badge and Outward Action */}
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-2 shrink-0 whitespace-nowrap">
                     <Link
                       href={`/outward/import?lot=${encodeURIComponent(child.lot_number || child.lot_id)}&lotId=${encodeURIComponent(child.id || '')}`}
                       className="px-2.5 py-1 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 transition shadow-2xs"

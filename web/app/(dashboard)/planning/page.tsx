@@ -795,33 +795,33 @@ export default function PlanningKanbanPage() {
                 {/* Machine Class Group Header with Accordion Toggle */}
                 <div
                   onClick={() => toggleGroupExpand(machineClass)}
-                  className="p-4 bg-gradient-to-r from-slate-900 to-slate-800 text-white flex flex-col sm:flex-row sm:items-center justify-between gap-3 cursor-pointer hover:bg-slate-800/90 transition select-none"
+                  className="p-4 bg-slate-100/70 border-b border-slate-200 text-slate-900 flex flex-col sm:flex-row sm:items-center justify-between gap-3 cursor-pointer hover:bg-slate-100 transition select-none"
                 >
                   <div className="flex items-center gap-3">
                     {/* Accordion Chevron Icon */}
-                    <div className="text-slate-400 group-hover:text-white transition-transform">
+                    <div className="text-slate-500 transition-transform">
                       {isCollapsed ? (
-                        <ChevronRight className="w-5 h-5 text-slate-400" />
+                        <ChevronRight className="w-5 h-5 text-slate-500" />
                       ) : (
-                        <ChevronDown className="w-5 h-5 text-slate-300" />
+                        <ChevronDown className="w-5 h-5 text-slate-500" />
                       )}
                     </div>
 
-                    <div className="w-8 h-8 rounded-lg bg-blue-600/80 flex items-center justify-center font-bold text-sm text-white shadow-2xs">
+                    <div className="w-8 h-8 rounded-lg bg-blue-600 flex items-center justify-center font-bold text-sm text-white shadow-2xs">
                       {machineClass.charAt(0)}
                     </div>
                     <div>
                       <div className="flex items-center gap-2">
-                        <h2 className="font-bold text-base text-white tracking-wide">{machineClass}</h2>
-                        <span className="text-[10px] font-mono bg-blue-900/80 text-blue-200 border border-blue-700/60 px-1.5 py-0.5 rounded font-semibold">
+                        <h2 className="font-bold text-base text-slate-900 tracking-wide">{machineClass}</h2>
+                        <span className="text-[10px] font-mono bg-blue-50 text-blue-700 border border-blue-200 px-1.5 py-0.5 rounded font-semibold">
                           MACHINE CLASS
                         </span>
                       </div>
-                      <div className="text-xs text-slate-300 flex items-center gap-2 mt-0.5">
+                      <div className="text-xs text-slate-600 flex items-center gap-2 mt-0.5">
                         <span>
-                          Pending Steps: <strong className="font-bold text-amber-300">{pendingJobs.length}</strong>
+                          Pending Steps: <strong className="font-bold text-amber-700">{pendingJobs.length}</strong>
                           {' • '}
-                          Machines: <strong className="font-bold text-slate-100">{machines.length}</strong>
+                          Machines: <strong className="font-bold text-slate-900">{machines.length}</strong>
                         </span>
                       </div>
                     </div>
@@ -832,22 +832,22 @@ export default function PlanningKanbanPage() {
                     <span
                       className={`text-xs px-2.5 py-1 rounded-md font-semibold flex items-center gap-1 ${
                         pendingJobs.length > 0
-                          ? 'bg-amber-400 text-amber-950 font-bold'
-                          : 'bg-slate-700 text-slate-300'
+                          ? 'bg-amber-100 text-amber-900 ring-1 ring-amber-300 font-bold'
+                          : 'bg-white text-slate-600 ring-1 ring-slate-200'
                       }`}
                     >
                       <span>Pending Jobs:</span>
                       <strong>{pendingJobs.length}</strong>
                     </span>
 
-                    <span className="text-xs px-2.5 py-1 rounded-md font-semibold bg-slate-700 text-slate-300 flex items-center gap-1.5">
+                    <span className="text-xs px-2.5 py-1 rounded-md font-semibold bg-white text-slate-700 ring-1 ring-slate-200 flex items-center gap-1.5">
                       <span>Workstations: {machines.length}</span>
-                      <span className="text-[11px] text-emerald-400">({idleCount} IDLE)</span>
+                      <span className="text-[11px] text-emerald-700">({idleCount} IDLE)</span>
                       {runningCount > 0 && (
-                        <span className="text-[11px] text-blue-400 font-bold">({runningCount} RUNNING)</span>
+                        <span className="text-[11px] text-blue-700 font-bold">({runningCount} RUNNING)</span>
                       )}
                       {maintenanceCount > 0 && (
-                        <span className="text-[11px] text-red-400 font-bold">({maintenanceCount} DOWN)</span>
+                        <span className="text-[11px] text-red-700 font-bold">({maintenanceCount} DOWN)</span>
                       )}
                     </span>
                   </div>
