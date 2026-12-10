@@ -94,5 +94,17 @@
     ],
     "coverageDirectory": "../coverage",
     "testEnvironment": "node"
+  },
+  "overrides": {
+    "glob": {
+      ".": "^14.0.9",
+      "minimatch": "^11.0.12"
+    },
+    "test-exclude": {
+      "minimatch": "^11.0.12"
+    },
+    "@esbuild-kit/core-utils": {
+      "esbuild": "^0.25.12"
+    }
   }
 }

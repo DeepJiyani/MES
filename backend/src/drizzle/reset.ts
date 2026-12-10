@@ -5,6 +5,7 @@ import * as hrSchema from './schema/hr.schema';
 import * as argon2 from 'argon2';
 import * as dotenv from 'dotenv';
 import * as path from 'path';
+import { SYSTEM_PERMISSIONS, BASELINE_ROLE_PERMISSIONS } from '../users/permissions.catalog';
 
 dotenv.config({ path: path.resolve(__dirname, '../../../.env') });
 dotenv.config({ path: path.resolve(__dirname, '../../.env') });
@@ -27,40 +28,9 @@ const BASELINE_ROLES = [
   { code: 'MACHINE_OPERATOR', name: 'Machine Operator', description: 'View assigned execution; start/complete steps; record parameters; request chemicals.' },
 ];
 
-const BASELINE_PERMISSIONS = [
-  { code: 'masters:read', module: 'masters', action: 'read', description: 'Read master data records' },
-  { code: 'masters:create', module: 'masters', action: 'create', description: 'Create master data records' },
-  { code: 'masters:update', module: 'masters', action: 'update', description: 'Update master data records' },
-  { code: 'masters:delete', module: 'masters', action: 'delete', description: 'Deactivate master data records' },
-  { code: 'inwarding:read', module: 'inwarding', action: 'read', description: 'Read inwarding records' },
-  { code: 'inwarding:create', module: 'inwarding', action: 'create', description: 'Create inwarding records' },
-  { code: 'lab:read', module: 'lab', action: 'read', description: 'Read lab trials and recipes' },
-  { code: 'lab:create', module: 'lab', action: 'create', description: 'Create lab trials' },
-  { code: 'lab:approve', module: 'lab', action: 'approve', description: 'Approve lab trials into recipes' },
-  { code: 'kanban:read', module: 'kanban', action: 'read', description: 'View Kanban board' },
-  { code: 'kanban:manage', module: 'kanban', action: 'manage', description: 'Manage Kanban machine allocations' },
-  { code: 'execution:read', module: 'execution', action: 'read', description: 'View execution steps' },
-  { code: 'execution:execute', module: 'execution', action: 'execute', description: 'Start/complete step execution' },
-  { code: 'users:manage', module: 'users', action: 'manage', description: 'Manage user accounts and roles' },
-  { code: 'breakdowns:create', module: 'breakdowns', action: 'create', description: 'Report a machine breakdown' },
-  { code: 'breakdowns:manage', module: 'breakdowns', action: 'manage', description: 'Reroute and resolve breakdowns' },
-];
-
-const ROLE_PERMISSIONS_MAP: Record<string, string[]> = {
-  MILL_MASTER: [
-    'masters:read', 'masters:create', 'masters:update', 'masters:delete',
-    'inwarding:read', 'inwarding:create',
-    'lab:read', 'lab:create', 'lab:approve',
-    'kanban:read', 'kanban:manage',
-    'execution:read', 'execution:execute',
-    'users:manage',
-    'breakdowns:create', 'breakdowns:manage',
-  ],
-  GATE_CLERK: ['masters:read', 'masters:create', 'inwarding:read', 'inwarding:create', 'lab:read'],
-  LAB_ASSISTANT: ['masters:read', 'lab:read', 'lab:create', 'kanban:read', 'execution:read'],
-  PRODUCTION_PLANNER: ['masters:read', 'lab:read', 'kanban:read', 'kanban:manage', 'execution:read', 'breakdowns:manage'],
-  MACHINE_OPERATOR: ['lab:read', 'execution:read', 'execution:execute', 'breakdowns:create'],
-};
+// Same catalog the backend syncs on startup (UsersService.onModuleInit).
+const BASELINE_PERMISSIONS = SYSTEM_PERMISSIONS;
+const ROLE_PERMISSIONS_MAP = BASELINE_ROLE_PERMISSIONS;
 
 async function resetAndSeed() {
   console.log('🧹 Starting full database purge and clean reset...');

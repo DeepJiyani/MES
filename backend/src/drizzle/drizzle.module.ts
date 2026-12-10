@@ -26,7 +26,8 @@ export const DRIZZLE = Symbol('DRIZZLE_CONNECTION');
       inject: [ConfigService],
       useFactory: async (configService: ConfigService) => {
         const databaseUrl = configService.get<string>('DATABASE_URL')!;
-        const queryClient = postgres(databaseUrl);
+        // Startup schema guards (ADD COLUMN IF NOT EXISTS, etc.) emit harmless NOTICEs; keep logs clean.
+        const queryClient = postgres(databaseUrl, { onnotice: () => {} });
         return drizzle(queryClient, {
           schema: {
             ...securitySchema,
