@@ -210,18 +210,18 @@ export default function Sidebar({ isOpen = false, onClose }: SidebarProps) {
 
       <aside
         aria-label="Sidebar Navigation"
-        className={`fixed inset-y-0 left-0 z-50 w-[17rem] bg-slate-100 text-slate-700 border-r border-slate-200 min-h-screen flex flex-col flex-shrink-0 select-none transform transition-transform duration-300 ease-in-out md:static md:translate-x-0 md:z-auto ${
+        className={`fixed inset-y-0 left-0 z-50 w-[17rem] bg-ink-900 text-white min-h-screen flex flex-col flex-shrink-0 select-none transform transition-transform duration-300 ease-in-out md:static md:translate-x-0 md:z-auto ${
           isOpen ? 'translate-x-0 shadow-2xl' : '-translate-x-full md:translate-x-0'
         }`}
       >
         {/* Header */}
-        <div className="p-4 border-b border-slate-200 flex-shrink-0 flex items-center justify-between">
+        <div className="p-4 border-b border-ink-800 flex-shrink-0 flex items-center justify-between">
           <div>
-            <h1 className="text-xl font-bold tracking-tight text-slate-900">Mill Master MES</h1>
+            <h1 className="text-xl font-bold tracking-tight text-white">Mill Master MES</h1>
             {user && (
-              <p className="text-xs text-slate-500 mt-1 flex items-center gap-1.5">
+              <p className="text-xs text-gray-400 mt-1 flex items-center gap-1.5">
                 <span>Role:</span>
-                <span className="px-1.5 py-0.5 rounded bg-blue-100 text-blue-700 font-semibold uppercase tracking-wider text-[10px]">
+                <span className="px-1.5 py-0.5 rounded bg-ink-800 text-blue-300 font-semibold uppercase tracking-wider text-[10px]">
                   {user.role}
                 </span>
               </p>
@@ -231,7 +231,7 @@ export default function Sidebar({ isOpen = false, onClose }: SidebarProps) {
           <button
             type="button"
             onClick={onClose}
-            className="md:hidden p-1.5 text-slate-500 hover:text-slate-900 rounded-md hover:bg-slate-200 transition focus:outline-none"
+            className="md:hidden p-1.5 text-gray-400 hover:text-white rounded-md hover:bg-ink-800 transition focus:outline-none"
             aria-label="Close sidebar"
           >
             <X className="w-5 h-5" />
@@ -254,8 +254,8 @@ export default function Sidebar({ isOpen = false, onClose }: SidebarProps) {
                   onClick={() => onClose?.()}
                   className={`flex items-center px-3 py-2 text-sm rounded-md transition-colors ${
                     active
-                      ? 'bg-white text-blue-700 font-semibold shadow-xs ring-1 ring-slate-200'
-                      : 'text-slate-600 hover:bg-slate-200/70 hover:text-slate-900'
+                      ? 'bg-blue-600 text-white font-semibold shadow-xs'
+                      : 'text-gray-300 hover:bg-ink-800 hover:text-white'
                   }`}
                 >
                   <Icon className="w-4 h-4 mr-3 flex-shrink-0" />
@@ -285,26 +285,26 @@ export default function Sidebar({ isOpen = false, onClose }: SidebarProps) {
                   onClick={() => toggleGroup(group.label)}
                   className={`w-full flex items-center justify-between px-3 py-2 text-sm rounded-md transition-colors ${
                     hasActiveChild && !isGroupOpen
-                      ? 'text-blue-700 bg-white/70 font-medium'
+                      ? 'text-blue-300 bg-ink-800/80 font-medium'
                       : isGroupOpen
-                      ? 'text-slate-900 bg-slate-200/50 font-medium'
-                      : 'text-slate-600 hover:bg-slate-200/70 hover:text-slate-900'
+                      ? 'text-white bg-ink-800/40 font-medium'
+                      : 'text-gray-300 hover:bg-ink-800 hover:text-white'
                   }`}
                 >
                   <div className="flex items-center truncate">
-                    <Icon className="w-4 h-4 mr-3 flex-shrink-0 text-slate-500" />
+                    <Icon className="w-4 h-4 mr-3 flex-shrink-0 text-gray-400" />
                     <span className="truncate">{group.label}</span>
                   </div>
                   <ChevronDown
-                    className={`w-4 h-4 text-slate-400 flex-shrink-0 transition-transform duration-200 ${
-                      isGroupOpen ? 'rotate-180 text-slate-600' : ''
+                    className={`w-4 h-4 text-gray-400 flex-shrink-0 transition-transform duration-200 ${
+                      isGroupOpen ? 'rotate-180 text-gray-200' : ''
                     }`}
                   />
                 </button>
 
                 <div
                   id={submenuId}
-                  className={`mt-1 pl-4 space-y-0.5 border-l border-slate-200 ml-5 ${
+                  className={`mt-1 pl-4 space-y-0.5 border-l border-ink-800 ml-5 ${
                     isGroupOpen ? 'block' : 'hidden'
                   }`}
                 >
@@ -319,8 +319,8 @@ export default function Sidebar({ isOpen = false, onClose }: SidebarProps) {
                         onClick={() => onClose?.()}
                         className={`flex items-center px-3 py-1.5 text-xs rounded-md transition-colors ${
                           active
-                            ? 'bg-white text-blue-700 font-semibold shadow-xs ring-1 ring-slate-200'
-                            : 'text-slate-600 hover:bg-slate-200/70 hover:text-slate-900'
+                            ? 'bg-blue-600 text-white font-semibold shadow-xs'
+                            : 'text-gray-300 hover:bg-ink-800 hover:text-white'
                         }`}
                       >
                         <ChildIcon className="w-3.5 h-3.5 mr-2.5 flex-shrink-0 opacity-75" />
@@ -338,14 +338,14 @@ export default function Sidebar({ isOpen = false, onClose }: SidebarProps) {
       </nav>
 
       {/* Footer */}
-      <div className="p-3 border-t border-slate-200 flex-shrink-0">
+      <div className="p-3 border-t border-ink-800 flex-shrink-0">
         <button
           type="button"
           onClick={() => {
             onClose?.();
             logout();
           }}
-          className="flex items-center w-full px-3 py-2 text-sm text-slate-600 hover:bg-red-50 hover:text-red-700 rounded-md transition-colors font-medium"
+          className="flex items-center w-full px-3 py-2 text-sm text-gray-300 hover:bg-ink-800 hover:text-red-400 rounded-md transition-colors font-medium"
         >
           <LogOut className="w-4 h-4 mr-3 flex-shrink-0" />
           Logout
