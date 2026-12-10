@@ -11,6 +11,7 @@ import { PaginationQueryDto } from '../common/dto/pagination.dto';
 import { getPaginationParams, buildPaginatedResult } from '../common/utils/pagination.util';
 
 import * as recipesSchema from '../drizzle/schema/recipes.schema';
+import { pgErrorCode } from '../common/utils/pg-error';
 
 @Injectable()
 export class ChemicalsService implements OnModuleInit {
@@ -120,7 +121,7 @@ export class ChemicalsService implements OnModuleInit {
       if (error instanceof ConflictException || error instanceof BadRequestException) {
         throw error;
       }
-      if (error.code === '23505') {
+      if (pgErrorCode(error) === '23505') {
         throw new ConflictException(`Unit "${trimmed}" already exists`);
       }
       throw error;
@@ -183,7 +184,7 @@ export class ChemicalsService implements OnModuleInit {
         });
         return result[0];
       } catch (error: any) {
-        if (error.code === '23505') {
+        if (pgErrorCode(error) === '23505') {
           throw new ConflictException('Chemical code/id already exists');
         }
         throw error;
@@ -342,7 +343,7 @@ export class ChemicalsService implements OnModuleInit {
           });
         });
       } catch (err: any) {
-        if (err.code === '23505') {
+        if (pgErrorCode(err) === '23505') {
           skipped.push({
             rowNumber,
             name: rawName,
@@ -474,7 +475,7 @@ export class ChemicalsService implements OnModuleInit {
 
         return result[0];
       } catch (error: any) {
-        if (error.code === '23505') {
+        if (pgErrorCode(error) === '23505') {
           throw new ConflictException('Chemical code/id already exists');
         }
         throw error;

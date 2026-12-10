@@ -7,6 +7,15 @@ export function getRequiredPermissionsForRequest(method: string, url: string): s
   const m = (method || 'GET').toUpperCase();
 
   // 1. Lab Trials
+  // v2 trial builder (processes -> operations -> instructions, duplicates) and attachments.
+  // Must be matched before the generic `/processes` master-data rule further down, which would
+  // otherwise demand `processes:*` permissions and lock Lab Assistants out of building trials.
+  if (cleanUrl.match(/\/lab-trials\/[^\/]+\/(processes|attachments)(\/|$)/i)) {
+    if (m === 'GET') return ['lab:read'];
+    if (m === 'POST') return ['lab:create', 'lab:update'];
+    if (m === 'PUT' || m === 'PATCH') return ['lab:update'];
+    if (m === 'DELETE') return ['lab:delete', 'lab:update'];
+  }
   if (cleanUrl.match(/\/lab-trials\/[^\/]+\/(submit|submit-for-approval|resubmit)$/i)) return ['lab:submit'];
   if (cleanUrl.match(/\/lab-trials\/[^\/]+\/(approve|reject)$/i)) return ['lab:approve'];
   if (cleanUrl.match(/\/lab-trials\/[^\/]+\/duplicate$/i)) return ['lab:create'];
@@ -55,6 +64,7 @@ export function getRequiredPermissionsForRequest(method: string, url: string): s
 
   // 6. Programs
   if (cleanUrl.match(/\/programs\/[^\/]+\/history$/i)) return ['programs:history', 'programs:read'];
+  if (cleanUrl.match(/\/programs\/[^\/]+\/effective-recipe$/i) && m === 'GET') return ['programs:read'];
   if (cleanUrl.match(/\/programs(\/[^\/]+)?$/i)) {
     if (m === 'GET') return ['programs:read'];
     if (m === 'POST') return ['programs:create'];
@@ -70,6 +80,7 @@ export function getRequiredPermissionsForRequest(method: string, url: string): s
   }
 
   // 8. Inward Lots
+  if (cleanUrl.match(/\/inward-lots\/[^\/]+\/available-rolls$/i) && m === 'GET') return ['inward:read', 'inwarding:read'];
   if (cleanUrl.match(/\/inward-lots\/[^\/]+\/shade-splits/i)) return ['inward:shade_split', 'inward:create'];
   if (cleanUrl.match(/\/inward-lots\/[^\/]+\/pieces/i)) {
     if (m === 'GET') return ['inward:read', 'inwarding:read'];

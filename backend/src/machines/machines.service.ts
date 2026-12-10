@@ -11,6 +11,7 @@ import { getPaginationParams, buildPaginatedResult } from '../common/utils/pagin
 
 import * as executionSchema from '../drizzle/schema/execution.schema';
 import * as qcSchema from '../drizzle/schema/qc.schema';
+import { pgErrorCode } from '../common/utils/pg-error';
 
 @Injectable()
 export class MachinesService implements OnModuleInit {
@@ -136,7 +137,7 @@ export class MachinesService implements OnModuleInit {
       if (error instanceof ConflictException || error instanceof BadRequestException) {
         throw error;
       }
-      if (error.code === '23505') {
+      if (pgErrorCode(error) === '23505') {
         throw new ConflictException(`Machine class "${normalized}" already exists`);
       }
       throw error;
@@ -166,7 +167,7 @@ export class MachinesService implements OnModuleInit {
         });
         return result[0];
       } catch (error: any) {
-        if (error.code === '23505') {
+        if (pgErrorCode(error) === '23505') {
           throw new ConflictException('Machine workstation_id already exists');
         }
         throw error;
@@ -258,7 +259,7 @@ export class MachinesService implements OnModuleInit {
         return result[0];
       } catch (error: any) {
         if (error instanceof ConflictException) throw error;
-        if (error.code === '23505') {
+        if (pgErrorCode(error) === '23505') {
           throw new ConflictException('Machine workstation_id already exists');
         }
         throw error;

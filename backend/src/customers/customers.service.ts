@@ -14,6 +14,7 @@ import * as inwardSchema from '../drizzle/schema/inward.schema';
 import * as recipesSchema from '../drizzle/schema/recipes.schema';
 import * as labSchema from '../drizzle/schema/lab.schema';
 import * as outwardSchema from '../drizzle/schema/outward.schema';
+import { pgErrorCode } from '../common/utils/pg-error';
 
 @Injectable()
 export class CustomersService implements OnModuleInit {
@@ -74,7 +75,7 @@ export class CustomersService implements OnModuleInit {
         });
         return result[0];
       } catch (error: any) {
-        if (error.code === '23505') {
+        if (pgErrorCode(error) === '23505') {
           throw new ConflictException('Customer code/id already exists');
         }
         throw error;
@@ -238,7 +239,7 @@ export class CustomersService implements OnModuleInit {
           });
         });
       } catch (err: any) {
-        if (err.code === '23505') {
+        if (pgErrorCode(err) === '23505') {
           skipped.push({
             rowNumber,
             name: rawName,
@@ -324,6 +325,12 @@ export class CustomersService implements OnModuleInit {
       if (existing.length === 0) throw new NotFoundException('Customer not found');
 
       const updateData: any = { ...updateDto };
+      // Same normalisation as create(): a blank optional field is stored as NULL. Storing '' would make
+      // tax_identifier (UNIQUE) collide as soon as two customers were saved without one.
+      if (typeof updateData.company_name === 'string') updateData.company_name = updateData.company_name.trim();
+      for (const key of ['billing_address', 'tax_identifier', 'phone', 'email'] as const) {
+        if (updateData[key] !== undefined) updateData[key] = updateData[key]?.trim() || null;
+      }
       if (updateDto.status !== undefined) {
         updateData.is_active = this.resolveIsActive(updateDto.status, updateDto.is_active);
         delete updateData.status;
@@ -347,8 +354,9 @@ export class CustomersService implements OnModuleInit {
 
         return result[0];
       } catch (error: any) {
-        if (error.code === '23505') {
-          throw new ConflictException('Customer code/id already exists');
+        if (pgErrorCode(error) === '23505') {
+          // customer_code is not updatable, so tax_identifier is the only unique column an update can hit.
+          throw new ConflictException('Another customer already uses this tax identifier');
         }
         throw error;
       }

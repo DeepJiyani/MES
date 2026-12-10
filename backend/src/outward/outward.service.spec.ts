@@ -930,6 +930,42 @@ describe('OutwardService', () => {
       expect(updatedStatus).toBe('FULLY_OUTWARDED');
     });
 
+    it('should prefer the child lot whose own Lot No. matches over its siblings matched via the receipt header', async () => {
+      // Receipt header carries lot_number "L-A", so the parent-receipt clause also matches sibling "L-B".
+      mockDb.select
+        .mockReturnValueOnce({
+          from: jest.fn().mockReturnValue({
+            where: jest.fn().mockReturnValue({
+              for: jest.fn().mockResolvedValue([
+                { id: 'child-a', lot_id: 'L-A', lot_number: 'L-A', parent_lot_id: 'rcpt-1', received_takas: 10, total_received_meters: '1000.000' },
+                { id: 'child-b', lot_id: 'L-B', lot_number: 'L-B', parent_lot_id: 'rcpt-1', received_takas: 4, total_received_meters: '400.000' },
+              ]),
+            }),
+          }),
+        })
+        .mockReturnValueOnce({
+          from: jest.fn().mockReturnValue({
+            where: jest.fn().mockResolvedValue([{ total_takas: 0, total_meters: '0' }]),
+          }),
+        });
+      const txValues = jest.fn().mockReturnValue({
+        returning: jest.fn().mockResolvedValue([{ id: 'tx-1', lot_id: 'child-a', outward_takas: 5, outward_meters: '495.000' }]),
+      });
+      mockDb.insert
+        .mockReturnValueOnce({ values: txValues })
+        .mockReturnValueOnce({ values: jest.fn().mockResolvedValue([{ id: 'movement-1' }]) });
+      mockDb.update.mockReturnValue({
+        set: jest.fn().mockReturnValue({ where: jest.fn().mockResolvedValue([{ id: 'child-a' }]) }),
+      });
+
+      const res = await service.importOutwardLots({
+        rows: [{ lot_number: 'L-A', outward_takas: 5, outward_meters: '495.000' }],
+      }, 'user-1');
+
+      expect(res.success).toBe(true);
+      expect(txValues).toHaveBeenCalledWith(expect.objectContaining({ lot_id: 'child-a' }));
+    });
+
     it('should throw UnprocessableEntityException when lot match is ambiguous', async () => {
       mockDb.select.mockReturnValueOnce({
         from: jest.fn().mockReturnValue({

@@ -21,6 +21,7 @@ import { CreateProgramDirectDto } from './dto/create-program-direct.dto';
 import { ProgramsQueryDto } from './dto/programs-query.dto';
 import { UpdateProgramRecipeDto } from './dto/update-program-recipe.dto';
 import { getPaginationParams, buildPaginatedResult } from '../common/utils/pagination.util';
+import { pgErrorCode } from '../common/utils/pg-error';
 
 type Schema = typeof inwardSchema & typeof recipesSchema & typeof mastersSchema & typeof programsSchema & typeof executionSchema & typeof qcSchema & typeof outwardSchema & typeof auditSchema & typeof securitySchema & typeof hrSchema & typeof labSchema;
 
@@ -98,7 +99,7 @@ export class ProgramsService implements OnModuleInit {
           .where(eq(inwardSchema.shade_splits.id, dto.shade_split_id))
           .for('update', { noWait: true });
       } catch (err: any) {
-        if (err.code === '55P03') { // lock_not_available
+        if (pgErrorCode(err) === '55P03') { // lock_not_available
           throw new ConflictException('Shade split is currently being locked by another process');
         }
         throw err;
@@ -359,7 +360,7 @@ export class ProgramsService implements OnModuleInit {
           .where(eq(inwardSchema.inward_lots.id, dto.lot_id))
           .for('update', { noWait: true });
       } catch (err: any) {
-        if (err.code === '55P03') {
+        if (pgErrorCode(err) === '55P03') {
           throw new ConflictException('Inward lot is currently being locked by another process');
         }
         throw err;
@@ -561,7 +562,7 @@ export class ProgramsService implements OnModuleInit {
           .orderBy(asc(inwardSchema.inward_pieces.created_at), asc(inwardSchema.inward_pieces.piece_number))
           .for('update', { noWait: true });
       } catch (err: any) {
-        if (err.code === '55P03') {
+        if (pgErrorCode(err) === '55P03') {
           throw new ConflictException('Roll pieces are currently being locked by another process');
         }
         throw err;

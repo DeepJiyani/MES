@@ -13,6 +13,7 @@ import { getPaginationParams, buildPaginatedResult } from '../common/utils/pagin
 import * as inwardSchema from '../drizzle/schema/inward.schema';
 import * as recipesSchema from '../drizzle/schema/recipes.schema';
 import * as labSchema from '../drizzle/schema/lab.schema';
+import { pgErrorCode } from '../common/utils/pg-error';
 
 @Injectable()
 export class QualitysService implements OnModuleInit {
@@ -161,7 +162,7 @@ export class QualitysService implements OnModuleInit {
           customer_ids: customerScope === 'CUSTOMER_SPECIFIC' ? customerIds : [],
         };
       } catch (error: any) {
-        if (error.code === '23505') {
+        if (pgErrorCode(error) === '23505') {
           throw new ConflictException('Quality code/id already exists');
         }
         throw error;
@@ -375,7 +376,7 @@ export class QualitysService implements OnModuleInit {
           });
         });
       } catch (err: any) {
-        if (err.code === '23505') {
+        if (pgErrorCode(err) === '23505') {
           skipped.push({
             rowNumber,
             name: rawName,
@@ -569,7 +570,7 @@ export class QualitysService implements OnModuleInit {
           customer_ids: targetScope === 'CUSTOMER_SPECIFIC' ? (targetCustomerIds || []) : [],
         };
       } catch (error: any) {
-        if (error.code === '23505') {
+        if (pgErrorCode(error) === '23505') {
           throw new ConflictException('Quality code/id already exists');
         }
         throw error;
@@ -741,7 +742,7 @@ export class QualitysService implements OnModuleInit {
       if (error instanceof ConflictException || error instanceof BadRequestException) {
         throw error;
       }
-      if (error.code === '23505') {
+      if (pgErrorCode(error) === '23505') {
         throw new ConflictException(`Fabric type "${trimmed}" already exists`);
       }
       throw error;

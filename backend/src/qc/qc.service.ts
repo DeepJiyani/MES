@@ -11,6 +11,7 @@ import * as mastersSchema from '../drizzle/schema/masters.schema';
 import { CreateQcDto, QcStatus } from './dto/create-qc.dto';
 import { QcQueryDto } from './dto/qc-query.dto';
 import { getPaginationParams, buildPaginatedResult } from '../common/utils/pagination.util';
+import { pgErrorCode } from '../common/utils/pg-error';
 
 type Schema = typeof programsSchema & typeof executionSchema & typeof qcSchema & typeof mastersSchema;
 
@@ -125,7 +126,7 @@ export class QcService {
       if (error instanceof ConflictException || error instanceof BadRequestException) {
         throw error;
       }
-      if (error.code === '23505') {
+      if (pgErrorCode(error) === '23505') {
         throw new ConflictException(`Defect type "${trimmed}" already exists`);
       }
       throw new BadRequestException('Failed to create defect type');
@@ -267,7 +268,7 @@ export class QcService {
       }
       return res;
     }).catch(err => {
-      if (err.code === '55P03') throw new ConflictException('LOCK_CONTENTION');
+      if (pgErrorCode(err) === '55P03') throw new ConflictException('LOCK_CONTENTION');
       throw err;
     });
   }
@@ -350,7 +351,7 @@ export class QcService {
       this.planningGateway.emitToRoom('planning', 'QC_RELEASED', res);
       return res;
     }).catch(err => {
-      if (err.code === '55P03') throw new ConflictException('LOCK_CONTENTION');
+      if (pgErrorCode(err) === '55P03') throw new ConflictException('LOCK_CONTENTION');
       throw err;
     });
   }

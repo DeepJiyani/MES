@@ -21,6 +21,7 @@ import { getPaginationParams, buildPaginatedResult } from '../common/utils/pagin
 
 import * as programsSchema from '../drizzle/schema/programs.schema';
 import * as inwardSchema from '../drizzle/schema/inward.schema';
+import { pgErrorCode } from '../common/utils/pg-error';
 
 @Injectable()
 export class LabService implements OnModuleInit {
@@ -269,7 +270,7 @@ export class LabService implements OnModuleInit {
           steps: createdSteps,
         };
       } catch (error: any) {
-        if (error.code === '23505') {
+        if (pgErrorCode(error) === '23505') {
           throw new ConflictException('Lab Process ID already exists');
         }
         throw error;

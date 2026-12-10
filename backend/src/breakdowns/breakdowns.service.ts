@@ -14,6 +14,7 @@ import * as labSchema from '../drizzle/schema/lab.schema';
 import { ReportBreakdownDto, RerouteDto } from './dto/breakdowns.dto';
 import { BreakdownsQueryDto } from './dto/breakdowns-query.dto';
 import { getPaginationParams, buildPaginatedResult } from '../common/utils/pagination.util';
+import { pgErrorCode } from '../common/utils/pg-error';
 
 type Schema = typeof programsSchema & typeof qcSchema & typeof mastersSchema & typeof executionSchema & typeof recipesSchema & typeof inwardSchema & typeof labSchema;
 
@@ -121,7 +122,7 @@ export class BreakdownsService {
       this.planningGateway.emitToRoom('planning', 'BREAKDOWN_REPORTED', res);
       return res;
     }).catch(err => {
-      if (err.code === '55P03') throw new ConflictException('LOCK_CONTENTION');
+      if (pgErrorCode(err) === '55P03') throw new ConflictException('LOCK_CONTENTION');
       throw err;
     });
   }
@@ -308,6 +309,20 @@ export class BreakdownsService {
           .where(eq(programsSchema.programs.id, program.id));
       }
 
+      // 7a. Close the execution that was paused on the broken machine. Work continues on the backup
+      // machine, so the old execution must not stay PAUSED (it would linger on the Kanban board and
+      // could later be resumed, reopening a step that already finished elsewhere).
+      await tx.update(executionSchema.process_executions)
+        .set({
+          status: 'CANCELLED',
+          completed_at: new Date(),
+          notes: sql`concat_ws(' | ', ${executionSchema.process_executions.notes}, ${`Rerouted to ${machine.machine_name} after breakdown`}::text)`,
+        })
+        .where(and(
+          eq(executionSchema.process_executions.program_step_id, step.id),
+          inArray(executionSchema.process_executions.status, ['PAUSED', 'ALLOCATED', 'IN_PROGRESS']),
+        ));
+
       // 7. Insert new process execution on the backup machine
       const insertedExecution = await tx.insert(executionSchema.process_executions).values({
         machine_id: machine.id,
@@ -349,7 +364,7 @@ export class BreakdownsService {
       this.planningGateway.emitToRoom('planning', 'PROGRAM_REROUTED', res);
       return res;
     }).catch(err => {
-      if (err.code === '55P03') throw new ConflictException('LOCK_CONTENTION');
+      if (pgErrorCode(err) === '55P03') throw new ConflictException('LOCK_CONTENTION');
       throw err;
     });
   }
@@ -389,7 +404,7 @@ export class BreakdownsService {
       this.planningGateway.emitToRoom('planning', 'MACHINE_RESOLVED', res);
       return res;
     }).catch(err => {
-      if (err.code === '55P03') throw new ConflictException('LOCK_CONTENTION');
+      if (pgErrorCode(err) === '55P03') throw new ConflictException('LOCK_CONTENTION');
       throw err;
     });
   }

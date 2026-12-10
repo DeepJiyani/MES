@@ -10,6 +10,7 @@ import * as inwardSchema from '../drizzle/schema/inward.schema';
 import * as inventorySchema from '../drizzle/schema/inventory.schema';
 import * as mastersSchema from '../drizzle/schema/masters.schema';
 import { ImportOutwardLotsDto } from './dto/import-outward-lots.dto';
+import { pgErrorCode } from '../common/utils/pg-error';
 
 type Schema = typeof outwardSchema & typeof inwardSchema & typeof inventorySchema & typeof mastersSchema;
 
@@ -152,7 +153,7 @@ export class OutwardService {
             .where(and(...conditions))
             .for('update', { noWait: true });
         } catch (err: any) {
-          if (err.code === '55P03') {
+          if (pgErrorCode(err) === '55P03') {
             throw new ConflictException(`LOCK_CONTENTION: Lot "${lotNumTrim}" is currently being modified by another transaction.`);
           }
           throw err;
@@ -164,6 +165,19 @@ export class OutwardService {
             partyTrim ? `Customer "${partyTrim}"` : null,
           ].filter(Boolean).join(', ');
           throw new NotFoundException(`Row #${rowNum}: Inward child lot not found matching ${details}.`);
+        }
+
+        // Prefer child lots whose own Lot ID / Lot No. matches exactly. Matching through the parent
+        // receipt is only a fallback for receipts that carry the lot number on the header alone;
+        // otherwise every sibling of the intended lot would make the row ambiguous.
+        if (lotRows.length > 1) {
+          const key = lotNumTrim.toLowerCase();
+          const direct = lotRows.filter(
+            (l) => (l.lot_id || '').trim().toLowerCase() === key || (l.lot_number || '').trim().toLowerCase() === key,
+          );
+          if (direct.length > 0) {
+            lotRows = direct;
+          }
         }
 
         // Secondary check: If multiple child lots match Lot No. + Customer, disambiguate using quality

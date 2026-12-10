@@ -22,6 +22,7 @@ import { InwardQueryDto } from './dto/inward-query.dto';
 import { AuditService } from '../audit/audit.service';
 import { PlanningGateway } from '../notifications/planning.gateway';
 import { getPaginationParams, buildPaginatedResult } from '../common/utils/pagination.util';
+import { pgErrorCode } from '../common/utils/pg-error';
 
 @Injectable()
 export class InwardService implements OnModuleInit {
@@ -321,7 +322,7 @@ export class InwardService implements OnModuleInit {
 
         return newLot;
       } catch (error: any) {
-        if (error.code === '23505') {
+        if (pgErrorCode(error) === '23505') {
           throw new ConflictException('Lot ID or code already exists');
         }
         throw error;
@@ -433,7 +434,13 @@ export class InwardService implements OnModuleInit {
         const parentTotalMeters = hasAnyMeters ? sumMeters.toFixed(3) : (createDto.total_received_meters ? parseFloat(createDto.total_received_meters).toFixed(3) : null);
         const parentTotalKg = hasAnyKg ? sumKg.toFixed(3) : (createDto.received_kg ? parseFloat(createDto.received_kg).toFixed(3) : null);
 
-        const headerLotNumber = createDto.lot_number?.trim() || createDto.lots[0]?.lot_number?.trim() || null;
+        // Only inherit a child's lot number on the receipt header when there is a single child lot.
+        // With several children, copying the first child's number made the receipt (and therefore
+        // all of its children) match that lot number, breaking outward lot matching.
+        const headerLotNumber =
+          createDto.lot_number?.trim() ||
+          (createDto.lots.length === 1 ? createDto.lots[0]?.lot_number?.trim() : null) ||
+          null;
         const headerRemarks = createDto.remarks?.trim() || createDto.lots[0]?.remarks?.trim() || null;
 
         const parentTakas = hasAnyTakas
@@ -599,7 +606,7 @@ export class InwardService implements OnModuleInit {
           children: createdChildren,
         };
       } catch (error: any) {
-        if (error.code === '23505') {
+        if (pgErrorCode(error) === '23505') {
           throw new ConflictException('Lot Number or ID already exists');
         }
         throw error;
@@ -2015,7 +2022,7 @@ export class InwardService implements OnModuleInit {
 
         return newPiece;
       } catch (error: any) {
-        if (error.code === '23505') {
+        if (pgErrorCode(error) === '23505') {
           throw new ConflictException('Piece number or barcode already exists');
         }
         throw error;
@@ -2090,7 +2097,7 @@ export class InwardService implements OnModuleInit {
 
         return updatedPiece;
       } catch (error: any) {
-        if (error.code === '23505') {
+        if (pgErrorCode(error) === '23505') {
           throw new ConflictException('Piece number or barcode already exists');
         }
         throw error;
@@ -2193,7 +2200,7 @@ export class InwardService implements OnModuleInit {
 
         return insertedPieces;
       } catch (error: any) {
-        if (error.code === '23505') {
+        if (pgErrorCode(error) === '23505') {
           throw new ConflictException('Duplicate piece number or barcode in batch');
         }
         throw error;

@@ -13,6 +13,7 @@ import { getPaginationParams, buildPaginatedResult } from '../common/utils/pagin
 import * as inwardSchema from '../drizzle/schema/inward.schema';
 import * as recipesSchema from '../drizzle/schema/recipes.schema';
 import * as labSchema from '../drizzle/schema/lab.schema';
+import { pgErrorCode } from '../common/utils/pg-error';
 
 @Injectable()
 export class ColorsService implements OnModuleInit {
@@ -77,7 +78,7 @@ export class ColorsService implements OnModuleInit {
         });
         return result[0];
       } catch (error: any) {
-        if (error.code === '23505') {
+        if (pgErrorCode(error) === '23505') {
           throw new ConflictException('Color code/id already exists');
         }
         throw error;
@@ -212,7 +213,7 @@ export class ColorsService implements OnModuleInit {
           });
         });
       } catch (err: any) {
-        if (err.code === '23505') {
+        if (pgErrorCode(err) === '23505') {
           skipped.push({
             rowNumber,
             name: rawName,
@@ -332,7 +333,7 @@ export class ColorsService implements OnModuleInit {
 
         return result[0];
       } catch (error: any) {
-        if (error.code === '23505') {
+        if (pgErrorCode(error) === '23505') {
           throw new ConflictException('Color code/id already exists');
         }
         throw error;

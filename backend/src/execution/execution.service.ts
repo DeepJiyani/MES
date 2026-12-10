@@ -11,6 +11,7 @@ import * as mastersSchema from '../drizzle/schema/masters.schema';
 import * as qcSchema from '../drizzle/schema/qc.schema';
 import * as inwardSchema from '../drizzle/schema/inward.schema';
 import { CompleteExecutionDto } from './dto/complete-execution.dto';
+import { pgErrorCode } from '../common/utils/pg-error';
 
 type Schema = typeof programsSchema & typeof executionSchema & typeof inventorySchema & typeof mastersSchema & typeof qcSchema & typeof inwardSchema;
 
@@ -83,6 +84,12 @@ export class ExecutionService {
       if (stepRows.length === 0) throw new NotFoundException('Program step not found');
       const step = stepRows[0];
 
+      // Only a step that is still paused by its breakdown can be resumed. Once the step was rerouted
+      // to a backup machine (or completed there), resuming this old execution would reopen finished work.
+      if (step.status !== 'BREAKDOWN') {
+        throw new ConflictException('STEP_NOT_IN_BREAKDOWN');
+      }
+
       const programRows = await tx.select().from(programsSchema.programs)
         .where(eq(programsSchema.programs.id, step.program_id!))
         .for('update', { noWait: true });
@@ -138,7 +145,7 @@ export class ExecutionService {
       }
       return res.execution;
     }).catch(err => {
-      if (err.code === '55P03') throw new ConflictException('LOCK_CONTENTION');
+      if (pgErrorCode(err) === '55P03') throw new ConflictException('LOCK_CONTENTION');
       throw err;
     });
   }
@@ -221,7 +228,7 @@ export class ExecutionService {
       }
       return res.execution;
     }).catch(err => {
-      if (err.code === '55P03') throw new ConflictException('LOCK_CONTENTION');
+      if (pgErrorCode(err) === '55P03') throw new ConflictException('LOCK_CONTENTION');
       throw err;
     });
   }
@@ -401,7 +408,7 @@ export class ExecutionService {
       }
       return res.execution;
     }).catch(err => {
-      if (err.code === '55P03') throw new ConflictException('LOCK_CONTENTION');
+      if (pgErrorCode(err) === '55P03') throw new ConflictException('LOCK_CONTENTION');
       throw err;
     });
   }

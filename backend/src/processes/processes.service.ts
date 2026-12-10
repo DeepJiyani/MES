@@ -14,6 +14,7 @@ import { getPaginationParams, buildPaginatedResult } from '../common/utils/pagin
 
 import * as recipesSchema from '../drizzle/schema/recipes.schema';
 import * as programsSchema from '../drizzle/schema/programs.schema';
+import { pgErrorCode } from '../common/utils/pg-error';
 
 @Injectable()
 export class ProcesssService implements OnModuleInit {
@@ -193,7 +194,7 @@ export class ProcesssService implements OnModuleInit {
       if (error instanceof ConflictException || error instanceof BadRequestException) {
         throw error;
       }
-      if (error.code === '23505') {
+      if (pgErrorCode(error) === '23505') {
         throw new ConflictException(`Technical parameter "${normalizedName}" already exists`);
       }
       throw error;
@@ -222,7 +223,7 @@ export class ProcesssService implements OnModuleInit {
         });
         return result[0];
       } catch (error: any) {
-        if (error.code === '23505') {
+        if (pgErrorCode(error) === '23505') {
           throw new ConflictException('Process code/id already exists');
         }
         throw error;
@@ -304,7 +305,7 @@ export class ProcesssService implements OnModuleInit {
 
         return result[0];
       } catch (error: any) {
-        if (error.code === '23505') {
+        if (pgErrorCode(error) === '23505') {
           throw new ConflictException('Process code/id already exists');
         }
         throw error;
@@ -489,7 +490,7 @@ export class ProcesssService implements OnModuleInit {
       if (error instanceof ConflictException || error instanceof BadRequestException) {
         throw error;
       }
-      if (error.code === '23505') {
+      if (pgErrorCode(error) === '23505') {
         throw new ConflictException(`Sub-process "${name}" already exists`);
       }
       throw error;

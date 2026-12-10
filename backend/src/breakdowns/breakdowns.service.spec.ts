@@ -102,6 +102,9 @@ describe('BreakdownsService', () => {
   describe('reroute - Machine-Only (Matrix 19, 20)', () => {
     it('19. should reroute machine-only to a compatible IDLE machine and keep broken machine in MAINTENANCE (Matrix 19)', async () => {
       let q = 0;
+      const setSpy = jest.fn().mockImplementation(() => ({
+        where: jest.fn().mockResolvedValue([{ id: 'updated' }]),
+      }));
       const mockTx: any = {
         select: jest.fn().mockImplementation(() => ({
           from: jest.fn().mockImplementation(() => ({
@@ -125,9 +128,7 @@ describe('BreakdownsService', () => {
           })),
         })),
         update: jest.fn().mockImplementation(() => ({
-          set: jest.fn().mockImplementation(() => ({
-            where: jest.fn().mockResolvedValue([{ id: 'updated' }]),
-          })),
+          set: setSpy,
         })),
         insert: jest.fn().mockImplementation(() => ({
           values: jest.fn().mockImplementation(() => ({
@@ -144,6 +145,8 @@ describe('BreakdownsService', () => {
       expect(res.newExecutionId).toBe('exec-new-1');
       expect(res.backupMachineId).toBe('m-backup');
       expect(res.rerouteType).toBe('MACHINE_ONLY');
+      // the execution paused on the broken machine is closed so it cannot be resumed later
+      expect(setSpy).toHaveBeenCalledWith(expect.objectContaining({ status: 'CANCELLED' }));
 
       expect(mockAuditService.logTx).toHaveBeenCalledWith(
         expect.anything(),

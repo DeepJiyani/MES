@@ -127,6 +127,27 @@ describe('ExecutionService', () => {
       }));
     });
 
+    it('should reject resuming a stale PAUSED execution whose step was already rerouted/completed', async () => {
+      const rows: any[][] = [
+        [{ id: 'exec-old', status: 'PAUSED', machine_id: 'm-broken', program_step_id: 'step-1', operator_id: 'user-1' }],
+        [{ id: 'm-broken', status: 'IDLE', is_operational: true, version: 3 }], // repaired
+        [], // no open breakdowns
+        [], // no conflicting executions
+        [{ id: 'step-1', program_id: 'prog-1', status: 'COMPLETED' }], // finished on the backup machine
+      ];
+      let call = 0;
+      mockDb.select.mockImplementation(() => {
+        const result = rows[call++] ?? [];
+        const where = jest.fn().mockReturnValue(Object.assign(Promise.resolve(result), {
+          for: jest.fn().mockResolvedValue(result),
+        }));
+        return { from: jest.fn().mockReturnValue({ where }) };
+      });
+
+      await expect(service.resumeStep('exec-old', 'user-1', 'MACHINE_OPERATOR')).rejects.toThrow('STEP_NOT_IN_BREAKDOWN');
+      expect(mockDb.update).not.toHaveBeenCalled();
+    });
+
     it('should reject resume if execution status is not PAUSED', async () => {
       mockDb.select.mockReturnValue({
         from: jest.fn().mockReturnValue({

@@ -13,6 +13,7 @@ import { getPaginationParams, buildPaginatedResult } from '../common/utils/pagin
 import * as inwardSchema from '../drizzle/schema/inward.schema';
 import * as recipesSchema from '../drizzle/schema/recipes.schema';
 import * as labSchema from '../drizzle/schema/lab.schema';
+import { pgErrorCode } from '../common/utils/pg-error';
 
 @Injectable()
 export class WeaversService implements OnModuleInit {
@@ -109,7 +110,7 @@ export class WeaversService implements OnModuleInit {
         });
         return result[0];
       } catch (error: any) {
-        if (error.code === '23505') {
+        if (pgErrorCode(error) === '23505') {
           throw new ConflictException('Weaver code/id already exists');
         }
         throw error;
@@ -246,7 +247,7 @@ export class WeaversService implements OnModuleInit {
           });
         });
       } catch (err: any) {
-        if (err.code === '23505') {
+        if (pgErrorCode(err) === '23505') {
           skipped.push({
             rowNumber,
             name: rawName,
@@ -355,7 +356,7 @@ export class WeaversService implements OnModuleInit {
 
         return result[0];
       } catch (error: any) {
-        if (error.code === '23505') {
+        if (pgErrorCode(error) === '23505') {
           throw new ConflictException('Weaver code/id already exists');
         }
         throw error;
@@ -530,7 +531,7 @@ export class WeaversService implements OnModuleInit {
       if (error instanceof ConflictException || error instanceof BadRequestException) {
         throw error;
       }
-      if (error.code === '23505') {
+      if (pgErrorCode(error) === '23505') {
         throw new ConflictException(`Loom type "${normalized}" already exists`);
       }
       throw error;
@@ -611,7 +612,7 @@ export class WeaversService implements OnModuleInit {
       if (error instanceof ConflictException || error instanceof BadRequestException) {
         throw error;
       }
-      if (error.code === '23505') {
+      if (pgErrorCode(error) === '23505') {
         throw new ConflictException(`Quality rating "${trimmed}" already exists`);
       }
       throw error;

@@ -8,6 +8,7 @@ import * as programsSchema from '../drizzle/schema/programs.schema';
 import * as qcSchema from '../drizzle/schema/qc.schema';
 import * as mastersSchema from '../drizzle/schema/masters.schema';
 import { CreateReworkDto, ApproveReworkDto } from './dto/rework.dto';
+import { pgErrorCode } from '../common/utils/pg-error';
 
 type Schema = typeof programsSchema & typeof qcSchema & typeof mastersSchema;
 
@@ -67,7 +68,7 @@ export class ReworkService {
       this.planningGateway.emitToRoom('planning', 'REWORK_REQUESTED', { reworkId: res.id, programId: res.program_id });
       return res;
     }).catch(err => {
-      if (err.code === '55P03') throw new ConflictException('LOCK_CONTENTION');
+      if (pgErrorCode(err) === '55P03') throw new ConflictException('LOCK_CONTENTION');
       throw err;
     });
   }
@@ -148,7 +149,7 @@ export class ReworkService {
       this.planningGateway.emitToRoom('planning', 'REWORK_APPROVED', res);
       return res;
     }).catch(err => {
-      if (err.code === '55P03') throw new ConflictException('LOCK_CONTENTION');
+      if (pgErrorCode(err) === '55P03') throw new ConflictException('LOCK_CONTENTION');
       throw err;
     });
   }
@@ -178,7 +179,7 @@ export class ReworkService {
 
       return rework;
     }).catch(err => {
-      if (err.code === '55P03') throw new ConflictException('LOCK_CONTENTION');
+      if (pgErrorCode(err) === '55P03') throw new ConflictException('LOCK_CONTENTION');
       throw err;
     });
   }
