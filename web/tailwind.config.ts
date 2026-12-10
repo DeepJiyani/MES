@@ -2,24 +2,20 @@ import type { Config } from "tailwindcss";
 import plugin from "tailwindcss/plugin";
 
 /*
- * Theme: Tailwind's cool slate neutrals and blue primary for content, with
- * the app chrome (sidebar, mobile header, planning class headers) in "ink",
- * a deep indigo-navy taken from indigo dye. Status colours (emerald, amber,
- * red) are reserved for machine and job state.
+ * Theme colours come from CSS variables defined in app/palettes.css, so a
+ * palette can be switched without touching components:
+ *   slate/gray -> neutrals, blue -> accent, ink and indigo -> deep accent
+ *   (chrome and secondary actions),
+ *   white -> near-white surface.
+ * Status colours (emerald, amber, red) stay Tailwind defaults and are reserved
+ * for machine and job state.
  */
-const ink = {
-  50: "#eef0f8",
-  100: "#d5daee",
-  200: "#b4bddb",
-  300: "#8f9bc8",
-  400: "#6674ad",
-  500: "#46549a",
-  600: "#344183",
-  700: "#27346a",
-  800: "#1a2550",
-  900: "#111a3a",
-  950: "#0a1026",
-};
+const steps = [50, 100, 200, 300, 400, 500, 600, 700, 800, 900, 950] as const;
+const fromVars = (prefix: string) =>
+  Object.fromEntries(
+    steps.map((s) => [s, `rgb(var(--${prefix}-${s}) / <alpha-value>)`]),
+  );
+const neutral = fromVars("n");
 
 const config: Config = {
   content: [
@@ -32,7 +28,14 @@ const config: Config = {
       colors: {
         background: "var(--background)",
         foreground: "var(--foreground)",
-        ink,
+        white: "rgb(var(--surface) / <alpha-value>)",
+        slate: neutral,
+        gray: neutral,
+        blue: fromVars("a"),
+        ink: fromVars("ink"),
+        // Secondary actions (outward, import) and some status badges: a deeper
+        // shade of the accent, so they match every palette.
+        indigo: fromVars("ink"),
       },
       fontFamily: {
         sans: [

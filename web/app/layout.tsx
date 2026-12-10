@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import localFont from "next/font/local";
+import "./palettes.css";
 import "./globals.css";
 import { AuthProvider } from "@/lib/auth/AuthContext";
 
@@ -28,7 +29,8 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en">
+    // Colour palette: lagoon, iris, plum, teal or violet (see app/palettes.css).
+    <html lang="en" data-palette="lagoon">
       <body
         className={`${inter.variable} font-sans antialiased`}
       >

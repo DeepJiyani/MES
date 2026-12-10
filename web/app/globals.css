@@ -3,8 +3,9 @@
 @tailwind utilities;
 
 :root {
-  --background: #f8fafc;
-  --foreground: #0f172a;
+  /* Palette variables live in palettes.css */
+  --background: rgb(var(--n-50));
+  --foreground: rgb(var(--n-900));
 }
 
 body {
