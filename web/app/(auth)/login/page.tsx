@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth/AuthContext';
+import { SPECTRUM, SPECTRUM_SWATCH } from '@/lib/module-colors';
 
 export default function LoginPage() {
   const [username, setUsername] = useState('');
@@ -42,8 +43,12 @@ export default function LoginPage() {
 
   return (
     <div className="flex items-center justify-center min-h-screen bg-slate-100 p-4">
-      <div className="p-6 sm:p-8 bg-white shadow-xl rounded-xl w-full max-w-md border border-slate-200">
-        <h1 className="text-2xl font-bold text-center mb-6 text-slate-900">Mill Master MES</h1>
+      <div className="relative overflow-hidden p-6 sm:p-8 bg-white shadow-xl rounded-xl w-full max-w-md border border-slate-200">
+        <span aria-hidden="true" className="absolute inset-x-0 top-0 h-1.5" style={{ background: SPECTRUM }} />
+        <h1 className="text-2xl font-bold mb-6 text-slate-900 flex items-center justify-center gap-2.5">
+          <span aria-hidden="true" className="w-7 h-7 rounded-lg ring-1 ring-black/5" style={{ background: SPECTRUM_SWATCH }} />
+          Mill Master MES
+        </h1>
         <form onSubmit={handleSubmit} className="space-y-4" autoComplete="off">
           <div>
             <label className="block text-sm font-semibold text-slate-700">Username</label>

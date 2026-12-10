@@ -4,7 +4,7 @@ import React, { useState, useEffect, useCallback } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useAuth } from '@/lib/auth/AuthContext';
-import { hueVars, SPECTRUM, SPECTRUM_SWATCH, type HueName } from '@/lib/module-colors';
+import { hueForPath, hueVars, SPECTRUM, SPECTRUM_SWATCH, type HueName } from '@/lib/module-colors';
 import {
   Users,
   Home,
@@ -341,6 +341,7 @@ export default function Sidebar({ isOpen = false, onClose }: SidebarProps) {
                         href={child.href}
                         onClick={() => onClose?.()}
                         aria-current={active ? 'page' : undefined}
+                        style={hueVars(hueForPath(child.href))}
                         className={`relative flex items-center px-3 py-1.5 text-xs rounded-md transition-colors ${
                           active
                             ? 'bg-[color-mix(in_srgb,var(--hue-dark)_20%,transparent)] text-white font-semibold'
@@ -348,7 +349,7 @@ export default function Sidebar({ isOpen = false, onClose }: SidebarProps) {
                         }`}
                       >
                         {active && <span aria-hidden="true" className="absolute -left-[17px] top-1 bottom-1 w-[3px] rounded-full bg-[var(--hue-dark)]" />}
-                        <ChildIcon className={`w-3.5 h-3.5 mr-2.5 flex-shrink-0 ${active ? 'text-[var(--hue-dark)]' : 'opacity-75'}`} />
+                        <ChildIcon className={`w-3.5 h-3.5 mr-2.5 flex-shrink-0 text-[var(--hue-dark)] ${active ? '' : 'opacity-80'}`} />
                         <span className="truncate">{child.label}</span>
                       </Link>
                     );

@@ -1,7 +1,7 @@
 "use client";
 
 import Sidebar from '@/components/ui/Sidebar';
-import { SPECTRUM } from '@/lib/module-colors';
+import { SPECTRUM, moduleStyleForPath } from '@/lib/module-colors';
 import { useAuth } from '@/lib/auth/AuthContext';
 import { useEffect, useState } from 'react';
 import { useRouter, usePathname } from 'next/navigation';
@@ -63,8 +63,8 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
         onClose={() => setMobileMenuOpen(false)}
       />
 
-      {/* Main Content Viewport */}
-      <main className="flex-1 min-w-0 overflow-x-hidden overflow-y-auto">
+      {/* Main Content Viewport: carries the current module's colour (see globals.css) */}
+      <main data-module-scope="" style={moduleStyleForPath(pathname)} className="flex-1 min-w-0 overflow-x-hidden overflow-y-auto">
         {children}
       </main>
     </div>

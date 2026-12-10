@@ -130,6 +130,40 @@ a.dash-tile:active {
   }
 }
 
+/* ---------------------------------------------------------------------------
+ * Module colour inside pages. The dashboard layout sets --hue, --hue-soft and
+ * --hue-bar on <main> from the route (lib/module-colors.ts).
+ * ------------------------------------------------------------------------- */
+/* Page title: a swatch in the module colour before the heading. */
+[data-module-scope] h1::before {
+  content: "";
+  display: inline-block;
+  flex: none;
+  width: 0.3em;
+  height: 0.95em;
+  margin-right: 0.45em;
+  border-radius: 999px;
+  background: var(--hue-bar);
+  vertical-align: -0.1em;
+}
+[data-module-scope] h1[class*="flex"]::before {
+  margin-right: 0.15em;
+}
+/* Accent-coloured icons in section headings take the module colour. */
+[data-module-scope] :is(h2, h3, h4) svg:is(.text-blue-500, .text-blue-600, .text-blue-700, .text-indigo-500, .text-indigo-600) {
+  color: var(--hue);
+}
+/* Table headers: a thin top line in the module colour. */
+[data-module-scope] thead tr:first-child th {
+  box-shadow: inset 0 2px 0 color-mix(in srgb, var(--hue) 70%, transparent);
+}
+/* Row hover takes the module tint. */
+@media (hover: hover) and (pointer: fine) {
+  [data-module-scope] tbody tr:hover {
+    background-color: color-mix(in srgb, var(--hue-soft) 70%, transparent);
+  }
+}
+
 @media print {
   /*
    * STRICT PRINT ISOLATION:

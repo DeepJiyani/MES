@@ -3,21 +3,21 @@
 import { useAuth } from '@/lib/auth/AuthContext';
 import Link from 'next/link';
 import { Users, Database, Settings, Palette, Zap, Wrench, Factory, FlaskConical } from 'lucide-react';
-import { hueVars, SPECTRUM, SPECTRUM_SWATCH, type HueName } from '@/lib/module-colors';
+import { hueForPath, hueVars, SPECTRUM, SPECTRUM_SWATCH } from '@/lib/module-colors';
 
 export default function DashboardPage() {
   const { user } = useAuth();
 
   // Each master has its own colour, like swatches on a dye card. Colors gets the full spectrum.
-  const cards: { title: string; href: string; icon: typeof Users; roles: string[]; hue: HueName; spectrum?: boolean }[] = [
-    { title: 'Customers', href: '/customers', icon: Database, roles: ['MILL_MASTER', 'GATE_CLERK'], hue: 'sky' },
-    { title: 'Weavers', href: '/weavers', icon: Factory, roles: ['MILL_MASTER', 'GATE_CLERK'], hue: 'violet' },
-    { title: 'Qualities', href: '/qualities', icon: Settings, roles: ['MILL_MASTER'], hue: 'fuchsia' },
-    { title: 'Colors', href: '/colors', icon: Palette, roles: ['MILL_MASTER'], hue: 'rose', spectrum: true },
-    { title: 'Machines', href: '/machines', icon: Wrench, roles: ['MILL_MASTER'], hue: 'orange' },
-    { title: 'Processes', href: '/processes', icon: Zap, roles: ['MILL_MASTER'], hue: 'teal' },
-    { title: 'Chemicals', href: '/chemicals', icon: FlaskConical, roles: ['MILL_MASTER'], hue: 'lime' },
-    { title: 'User Management', href: '/users', icon: Users, roles: ['MILL_MASTER'], hue: 'indigo' },
+  const cards: { title: string; href: string; icon: typeof Users; roles: string[]; spectrum?: boolean }[] = [
+    { title: 'Customers', href: '/customers', icon: Database, roles: ['MILL_MASTER', 'GATE_CLERK'] },
+    { title: 'Weavers', href: '/weavers', icon: Factory, roles: ['MILL_MASTER', 'GATE_CLERK'] },
+    { title: 'Qualities', href: '/qualities', icon: Settings, roles: ['MILL_MASTER'] },
+    { title: 'Colors', href: '/colors', icon: Palette, roles: ['MILL_MASTER'], spectrum: true },
+    { title: 'Machines', href: '/machines', icon: Wrench, roles: ['MILL_MASTER'] },
+    { title: 'Processes', href: '/processes', icon: Zap, roles: ['MILL_MASTER'] },
+    { title: 'Chemicals', href: '/chemicals', icon: FlaskConical, roles: ['MILL_MASTER'] },
+    { title: 'User Management', href: '/users', icon: Users, roles: ['MILL_MASTER'] },
   ];
 
   return (
@@ -40,7 +40,7 @@ export default function DashboardPage() {
               <Link
                 key={card.href}
                 href={card.href}
-                style={hueVars(card.hue)}
+                style={hueVars(hueForPath(card.href))}
                 className="dash-tile relative overflow-hidden p-5 sm:p-6 bg-white rounded-xl shadow-sm border border-gray-200 group"
               >
                 <div className="flex items-center justify-between mb-4">

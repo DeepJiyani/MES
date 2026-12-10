@@ -51,3 +51,60 @@ export function hueForKey(key: string): ModuleHue {
   for (const ch of key.toUpperCase()) sum = (sum * 31 + ch.charCodeAt(0)) >>> 0;
   return HUES[CLASS_HUES[sum % CLASS_HUES.length]];
 }
+
+/** The spectrum running top to bottom, for the page-title swatch. */
+const SPECTRUM_VERTICAL =
+  'linear-gradient(180deg, #22d3ee, #818cf8, #e879f9, #fb7185, #fb923c, #facc15)';
+
+/**
+ * Module colour for each route. A master's pages use the same colour as its
+ * dashboard tile; operational areas use their sidebar group's colour.
+ * Longest matching prefix wins.
+ */
+const ROUTE_HUES: { prefix: string; hue: HueName; spectrum?: boolean }[] = [
+  { prefix: '/dashboard', hue: 'lagoon', spectrum: true },
+  { prefix: '/inward', hue: 'sky' },
+  { prefix: '/outward', hue: 'sky' },
+  { prefix: '/lab', hue: 'violet' },
+  { prefix: '/recipes', hue: 'violet' },
+  { prefix: '/programs', hue: 'indigo' },
+  { prefix: '/planning', hue: 'indigo' },
+  { prefix: '/breakdowns', hue: 'rose' },
+  { prefix: '/customers', hue: 'sky' },
+  { prefix: '/weavers', hue: 'violet' },
+  { prefix: '/qualities', hue: 'indigo' },
+  { prefix: '/colors', hue: 'rose', spectrum: true },
+  { prefix: '/machines', hue: 'orange' },
+  { prefix: '/processes', hue: 'teal' },
+  { prefix: '/chemicals', hue: 'lime' },
+  { prefix: '/users', hue: 'fuchsia' },
+];
+
+function routeMatch(path: string) {
+  return ROUTE_HUES.filter((r) => path === r.prefix || path.startsWith(r.prefix + '/')).sort(
+    (a, b) => b.prefix.length - a.prefix.length,
+  )[0];
+}
+
+/** Module colour for a route, so the sidebar, dashboard tiles and pages agree. */
+export function hueForPath(path: string): HueName {
+  return routeMatch(path)?.hue ?? 'lagoon';
+}
+
+/**
+ * CSS variables for the module a route belongs to. Set on <main> by the
+ * dashboard layout; globals.css uses them for page titles, table headers and
+ * row hover. --hue-bar is the title swatch (the spectrum on Dashboard and Colors).
+ */
+export function moduleStyleForPath(pathname: string | null): CSSProperties {
+  const path = pathname ?? '';
+  const match = routeMatch(path);
+  const hue = HUES[match?.hue ?? 'lagoon'];
+  return {
+    '--hue': hue.solid,
+    '--hue-soft': hue.soft,
+    '--hue-dark': hue.onDark,
+    '--hue-bar': match?.spectrum ? SPECTRUM_VERTICAL : hue.solid,
+  } as CSSProperties;
+}
+
